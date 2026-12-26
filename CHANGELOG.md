@@ -1,5 +1,27 @@
 # What changed
 
+## 0.5
+
+**New**
+
+- **Finder, an agent that looks for paid work.** It reads public job feeds on a schedule, keeps each lead once with why it fits and
+  what looks wrong, and writes a message for the best. See "Let it find work for you" in the README.
+- **Messages for you to send.** An agent can show you a message. You approve it, or refuse it with a note and get a new version.
+  Approved messages wait under Lists with a Copy button. Agents cannot send them, and no rule can approve them for you.
+- **Add the examples** on the Agents page adds the example agents, skills and schedule to a workspace you already have. What you
+  have changed stays as it is.
+- Agents can read feeds and long lists in JSON, see where the links on a page go, and ask which items a list already holds.
+
+**To update:** put the new version in place and run `make up` (Windows: `.\desk.bat up`). Then press **Add the examples**.
+
+**Fixed**
+
+- An agent that read five adverts for AI work in 15 minutes was paused, because words like "system prompt" counted as an attack.
+- A job feed filled the whole request with one advert after another, and the newest ones were cut out of the middle.
+- A page with an arrow inside a tag showed pieces of its code as text.
+- Pages that say everything only to browsers without scripts were read as empty.
+- The same page counted as new when its address said where the visitor came from (`utm_source`).
+
 ## 0.4
 
 **New**

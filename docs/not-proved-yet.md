@@ -12,6 +12,10 @@ second list and say how it was shown.
   `EVAL_LIVE=1` (see `backend/tests/test_evals.py`).
 - **Groq and NVIDIA.** Added from their documentation of 26 December 2026 and tested with imitated answers. Whether each model
   name and its tools work with a real key is what `make check-ai` shows.
+- **The lead finder with real job sites.** A whole morning ran in Docker and in a browser, against made-up pages in the shape of
+  the three sources and with a stand-in that follows the skill by fixed rules. The feed reader also read real feeds from PyPI
+  and npm. Not shown: that the three job sites answer this program, how well a real model chooses, and whether it spots a
+  scam. Read the posts yourself. No warning means only that none was found.
 - **Slack and connected apps.** Tested against stand-ins.
 - **Load.** Nothing was measured. Say no numbers until there are some.
 

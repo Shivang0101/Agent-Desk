@@ -78,6 +78,24 @@ An agent can keep what it finds on a list (`app/lists.py`), for example leads. E
 and is kept once; the answer to a save says which rows are new. So an agent that searches every morning can report only what
 it had not found before. The list belongs to one person, who can open it, download it and delete it.
 
+Asking whether twenty addresses are already on a list gives a short answer, even when the list holds thousands of rows.
+
+## The lead finder
+
+It is not a program of its own: it is an agent, two skills and a schedule in `app/config/examples.yaml`. One morning goes like this.
+
+1. The schedule starts a session at 8, on the person's own clock.
+2. The agent loads `find-leads` (what to do) and `lead-profile` (for whom, and where to look).
+3. It fetches the sources. Job boards publish feeds of 100,000 characters and more; `app/guard/feeds.py` gives the agent the
+   newest 15 entries, each field short. For a page that lists other pages, `links` shows where each one goes.
+4. It asks which addresses are on the list already, and opens at most three new ones.
+5. It saves all three, also those it skips, so that nobody checks them twice.
+6. It shows a message with `draft_message`. That tool always waits for a person: no rule, earlier yes or automatic review can
+   answer instead. A refusal with a note brings a new version. A yes keeps the message on the list `approved messages`.
+
+Posts are outside text, so all that is said about it in [security.md](security.md) holds here. Even an agent that believes a
+bad post can only write a message that you then read.
+
 ## The parts of the database
 
 Every row belongs to a workspace, and Postgres itself filters by workspace (`0002_security.sql`), so a query that

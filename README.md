@@ -61,6 +61,21 @@ Then open http://localhost:3000. For a first try, add a **practice account**, a 
 Payments, and ask the agent *Ledger* to pay that payee. No Razorpay account is needed for that. Or ask
 *Scout* to collect a few companies on a list, and open **Lists**.
 
+## Let it find work for you
+
+*Finder* reads public job pages, checks each new post, keeps it once on a list with why it fits and what looks wrong, and
+writes a message for the best one or two. You read every message, ask for changes or approve it, and send it yourself.
+Agent Desk has no way to send it.
+
+1. **Agents**: press **Add the examples** if *Finder* is not there. Nothing you have is changed.
+2. **Skills**, `lead-profile`: replace the made-up person with your own details, and pick two or three sources.
+3. Chat with *Finder*: "Follow the find-leads skill." Drafts wait in the **Inbox**; leads are under **Lists**.
+4. When you like what it finds, turn on *Morning leads* under **Schedules**. It runs while your machine and Docker are on.
+
+A run with three sources sends the AI up to about 10,000 tokens at a time. That is more than Groq's free plan takes in a minute,
+so give Gemini or NVIDIA a key too, or keep one source. Read a site's rules before you add it as a source, and look at it
+once a day, not once an hour.
+
 ## Find your way around
 
 | Folder | What is in it |
