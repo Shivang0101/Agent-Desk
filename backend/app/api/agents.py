@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
+from app import examples
 from app.api.deps import VISIBLE, Tr, Who, agent_for, need
 from app.db import J, Row, audit
 from app.models.router import parse_chain
@@ -74,6 +75,14 @@ async def create_agent(b: AgentIn, tx: Tr, who: Who) -> Row:
     await _save_version(tx, who, a, b)
     await audit(tx, who.tenant_id, who.member_id, "agent.created", a["id"], name=b.name)
     return a
+
+
+@router.post("/examples")
+async def add_examples(tx: Tr, who: Who) -> dict[str, list[str]]:
+    need(who, "admin")  # skills belong to the whole workspace
+    new = await examples.add(tx, who.tenant_id, who.member_id)
+    await audit(tx, who.tenant_id, who.member_id, "examples.added", None, new=new)
+    return {"new": new}
 
 
 @router.get("/{agent_id}")
