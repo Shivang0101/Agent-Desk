@@ -295,7 +295,20 @@ async def test_an_archived_agent_gives_its_name_back(world: World):
 
 
 def test_a_hostile_page_cannot_keep_the_guard_busy():
-    for piece in ("<!--", "<script", "<style>", "<", "<br", "&", "</p", "\n \n"):
+    for piece in (
+        "<!--",
+        "<script",
+        "<style>",
+        "<",
+        "<br",
+        "&",
+        "</p",
+        "\n \n",
+        '<a "',
+        "<a '\">",
+        "<a \">'",
+        "<p x='>",
+    ):
         started = time.perf_counter()
         html_to_text(piece * (2_000_000 // len(piece)))
         assert time.perf_counter() - started < 3, piece
