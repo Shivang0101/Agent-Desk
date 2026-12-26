@@ -30,8 +30,11 @@ The lease runs out after 60 seconds, another worker takes the session, replays t
 
 ### When an AI provider fails
 
-A provider that is busy (too many requests, a timeout, an error of its own) is asked again up to twice, after the time it
-asks for. A wrong key or a refused request is not repeated; the next model in the list is tried. When nothing works, the
+The models stand in a list (`model_main` in `app/settings.py`), and the first one with a key answers. When it fails, the next
+one is asked at once, with the same history, so a job can start with Gemini and end with Groq. A model that is busy (too many
+requests, a timeout, an error of its own) then rests: 30 seconds, twice as long each time it fails again, or as long as it
+asked for. A wrong key rests for 15 minutes. Resting means standing at the end of the list, never being left out. Only when
+every model failed does the agent wait and ask the busy ones again, up to twice. When nothing works, the
 person gets one sentence that says what to do about it.
 
 ### Trying again

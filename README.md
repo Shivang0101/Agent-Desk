@@ -29,7 +29,7 @@ flowchart LR
   db -. outbox .-> queue[[SQS]]
   queue --> worker
   worker -->|may I? do it| guard
-  worker --> models([Claude, GPT, Gemini,<br/>Grok, or a local model])
+  worker --> models([Claude, GPT, Gemini, Grok,<br/>Groq, NVIDIA, or a local model])
   guard --> outside([Razorpay, Slack,<br/>connected apps, the web])
 ```
 
@@ -40,17 +40,22 @@ flowchart LR
 
 ## Run it on your machine
 
-You need Docker, about 3 GB of free disk, and one AI provider's key (or a local model, which is free).
+You need Docker, about 3 GB of free disk, and one AI provider's key. Gemini, Groq and NVIDIA
+give free ones for trying things out; `.env.example` says where. A local model works too.
 
 ```bash
 make setup       # makes .env, or repairs it; then put your provider's key in it
 make up          # builds and starts everything, and waits until it answers
-make check-ai    # asks your AI model one tiny question, to see whether the key works
+make check-ai    # asks each AI model one tiny question, to see which ones work
 make workspace   # prints your invitation link; open it and sign in with any name
 ```
 
 On Windows, use `.\desk.bat setup`, `up`, `check` and `workspace` instead. If a port is taken, change `WEB_PORT` or
 `SIGN_IN_PORT` in `.env`. Running any of these twice does no harm.
+
+Give two or three providers a key, and agents move to the next one when one is busy or over its limit. Free keys are for
+your own tests: Google may use what is sent with a free key to improve its products, and NVIDIA's are a trial that does not cover
+real customers.
 
 Then open http://localhost:3000. For a first try, add a **practice account**, a payee and a limit under
 Payments, and ask the agent *Ledger* to pay that payee. No Razorpay account is needed for that. Or ask

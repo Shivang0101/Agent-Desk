@@ -1,6 +1,7 @@
 @echo off
 rem The Makefile's everyday commands, for Windows. Run from this folder: .\desk.bat setup
 cd /d "%~dp0"
+set DOCKER_CLI_HINTS=false
 
 if /i "%~1"=="setup" goto setup
 if /i "%~1"=="up" goto up
@@ -13,7 +14,7 @@ echo Usage: .\desk.bat setup, up, workspace, check, logs or down
 echo   setup      make .env, or fill in what is missing in it
 echo   up         build and start everything
 echo   workspace  make a workspace and print your invitation link
-echo   check      ask your AI model one tiny question, to see whether the key works
+echo   check      ask each AI model one tiny question, to see which ones work
 echo   logs       follow the logs
 echo   down       stop everything, keep the data
 exit /b 1

@@ -36,7 +36,10 @@ def models(handler, monkeypatch, **keys):
 # ------------------------------------------------------------------ AI providers
 
 
-@pytest.mark.parametrize("only", ["anthropic", "openai", "gemini", "xai"])
+FREE = ["groq", "nvidia"]
+
+
+@pytest.mark.parametrize("only", ["anthropic", "openai", "gemini", "xai", *FREE])
 async def test_any_one_key_is_enough(only, monkeypatch):
     called = []
 
@@ -513,10 +516,14 @@ async def test_check_ai_says_which_models_work_and_what_is_wrong(monkeypatch):
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as http:
         st = settings("worker", anthropic_api_key="wrong", gemini_api_key="right")
-        found = dict(await ModelRouter(st, http).check())
-        assert found["gemini:gemini-3.8-flash"] == "" and "401" in found["anthropic:claude-sonnet-5-6"]
+        found = {name: (state, said) for name, state, said in await ModelRouter(st, http).check()}
+        assert found["gemini:gemini-3.8-flash"][0] == "works"
+        assert "did not use the tool" in found["gemini:gemini-3.8-flash"][1]
+        assert (
+            found["anthropic:claude-sonnet-5-6"][0] == "FAILS" and "401" in found["anthropic:claude-sonnet-5-6"][1]
+        )
         assert not any(m.startswith("openai") for m in found)
-        [(name, problem)] = await ModelRouter(settings("worker"), http).check()
+        [(name, _, problem)] = await ModelRouter(settings("worker"), http).check()
         assert name == "no model" and ".env" in problem
 
 
@@ -533,7 +540,7 @@ def test_an_untouched_env_file_starts_with_any_one_key(monkeypatch):
     lines = [x.split("=", 1) for x in example.read_text().splitlines() if x and x[0].isalpha()]
     for name, value in lines:
         monkeypatch.setenv(name, value.split("#")[0].strip())
-    for provider in ("anthropic", "openai", "gemini", "xai"):
+    for provider in ("anthropic", "openai", "gemini", "xai", *FREE):
         monkeypatch.setenv(f"{provider.upper()}_API_KEY", "k")
         router = ModelRouter(Settings())
         for job in ("main", "fast", "review"):

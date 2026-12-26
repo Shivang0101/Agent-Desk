@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Literal, Protocol
 
 import httpx
@@ -42,11 +43,35 @@ class ChatResponse(BaseModel):
 
 class ProviderError(Exception):
     """This provider did not give a usable answer; the router tries the next one. `temporary` means that
-    asking the same one again in a moment may work; `wait_s` is how long it asked us to wait."""
+    asking the same one again in a moment may work; `wait_s` is how long it asked us to wait; `status` is
+    the HTTP status, or 0."""
 
-    def __init__(self, message: str, temporary: bool = False, wait_s: float | None = None) -> None:
+    def __init__(
+        self, message: str, temporary: bool = False, wait_s: float | None = None, status: int = 0
+    ) -> None:
         super().__init__(message)
-        self.temporary, self.wait_s = temporary, wait_s
+        self.temporary, self.wait_s, self.status = temporary, wait_s, status
+
+
+NO_CREDIT = re.compile(
+    r"insufficient_quota|credit balance|credits? (is|are|has|have been) (depleted|exhausted|used)", re.I
+)
+
+
+def _refusal(r: httpx.Response) -> ProviderError:
+    status, after = r.status_code, r.headers.get("retry-after", "")
+    if NO_CREDIT.search(r.text):
+        status = 402  # OpenAI and Gemini say 429 for this too, but waiting does not help
+    elif status == 400 and re.search(r"api[ _]key", r.text, re.I):
+        status = 401  # what Gemini means when it does not know the key
+    elif not after and (m := re.search(r'"retryDelay":\s*"([\d.]+)s"', r.text)):
+        after = m[1]  # Gemini puts it here
+    return ProviderError(
+        f"HTTP {r.status_code}: {r.text[:400]}",
+        temporary=status in (202, 408, 409, 425, 429) or status >= 500,  # 202: NVIDIA is still at it
+        wait_s=float(after) if re.fullmatch(r"\d+(\.\d+)?", after) else None,
+        status=status,
+    )
 
 
 async def post_json(http: httpx.AsyncClient, url: str, **kw: Any) -> dict[str, Any]:
@@ -56,12 +81,7 @@ async def post_json(http: httpx.AsyncClient, url: str, **kw: Any) -> dict[str, A
     except httpx.HTTPError as e:
         raise ProviderError(f"{type(e).__name__}: {e}", temporary=True) from e
     if r.status_code != 200:
-        after = r.headers.get("retry-after", "")
-        raise ProviderError(
-            f"HTTP {r.status_code}: {r.text[:400]}",
-            temporary=r.status_code in (408, 409, 425, 429) or r.status_code >= 500,
-            wait_s=float(after) if after.isdecimal() else None,
-        )
+        raise _refusal(r)
     try:
         data = r.json()
     except ValueError:

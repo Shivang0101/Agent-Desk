@@ -1,8 +1,12 @@
-"""Pick a model for a job, fall back to the next one when it fails, and work out what it cost.
+"""Pick a model for a job, move to the next one when it fails, and work out what it cost.
 
 There are three jobs: `main` (the agent's own thinking), `fast` (summaries) and `review` (the guard's
 second opinion). Each has a chain such as "anthropic:claude-sonnet-5-6, openai:gpt-6.2-sol"; an agent
 can override its own.
+
+A model that just failed rests for a while: it goes to the end of the line, so the next question does not
+wait for it again. It is never left out, because a resting model is better than no answer. What rests is
+remembered in memory only; after a restart everything is tried again.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ from app.web.telemetry import span
 
 log = logging.getLogger(__name__)
 ROUNDS = 3  # how often a provider that is only busy is asked again
+REST_S, LONGEST_REST_S = 30, 900  # doubles each time the same model fails again
 pause = asyncio.sleep
 
 
@@ -65,22 +70,33 @@ def price(provider: str, model: str, u: Usage) -> tuple[float, bool]:
     return total / 1_000_000, known
 
 
-def _advice(failures: list[str]) -> str:
-    why = " ".join(failures)
-    if "HTTP 401" in why or "HTTP 403" in why:
-        return "The AI provider refused the key. Please check it, then ask me again."
-    if "HTTP 402" in why or "HTTP 429" in why:
-        return "The AI provider says the account is out of credit or over its limit. Please check it, then ask me again."
-    return "No AI model gave me a usable answer. Please ask me again in a few minutes."
+def _advice(last: dict[str, ProviderError]) -> str:
+    """What a person can do about it, given the newest problem of each model."""
+
+    def those(*status: int) -> str:
+        return " and ".join(dict.fromkeys(name.split(":")[0] for name, e in last.items() if e.status in status))
+
+    said = []
+    if any(e.temporary for e in last.values()):
+        said.append("The AI models are busy or over their limit right now. Please ask me again in a few minutes.")
+    if names := those(401, 403):
+        said.append(f"The AI provider refused the key ({names}). Please check it.")
+    if names := those(402):
+        said.append(f"The account at the AI provider is out of credit ({names}).")
+    return " ".join(said) or "No AI model gave me a usable answer. Please ask me again in a few minutes."
 
 
 class ModelRouter:
     def __init__(self, st: Settings, http: httpx.AsyncClient | None = None) -> None:
         self.st, self.http = st, http or httpx.AsyncClient()
+        self.rests: dict[str, tuple[float, int]] = {}  # model: (until when, how often it failed in a row)
 
     def _key(self, provider: str) -> str:
         secret = getattr(self.st, f"{provider}_api_key", None)
         return secret.get_secret_value() if secret else ""
+
+    def _usable(self, provider: str) -> bool:
+        return bool(self._key(provider) or self._conf(provider).get("no_key"))
 
     def _conf(self, provider: str) -> dict[str, Any]:
         conf = load("models.yaml")["providers"][provider]
@@ -91,60 +107,88 @@ class ModelRouter:
         first = {"main": main, "fast": st.model_fast, "review": st.model_review}[task]
         return list(dict.fromkeys(parse_chain(first) + parse_chain(main)))
 
+    def _rest(self, name: str, e: ProviderError) -> None:
+        if e.status in (401, 402, 403, 404, 410):  # the key, the account, or a model that is gone
+            self.rests[name] = (time.monotonic() + LONGEST_REST_S, 0)
+        elif e.temporary:
+            times = self.rests.get(name, (0.0, 0))[1]
+            rest = max(e.wait_s or 0, min(REST_S * 2**times, LONGEST_REST_S))
+            self.rests[name] = (time.monotonic() + rest, times + 1)
+        # Anything else was about this one question, for example too long for this model.
+
+    def _resting(self, pair: tuple[str, str]) -> float:
+        return max(self.rests.get(":".join(pair), (0.0, 0))[0] - time.monotonic(), 0.0)
+
     async def complete(
         self, task: TaskClass, req: ChatRequest, overrides: dict[str, str] | None = None
     ) -> ChatResponse:
-        """The first usable answer in the chain. When the ones that failed were only busy, wait and ask
-        those again; a wrong key or a refused request is not asked twice."""
+        """The first usable answer in the chain, resting models last. When the ones that failed were only
+        busy, wait and ask those again; a wrong key or a refused request is not asked twice."""
         wanted = self._chain(task, overrides)
-        chain = [(p, m) for p, m in wanted if self._key(p) or self._conf(p).get("free")]
+        chain = [(p, m) for p, m in wanted if self._usable(p)]
         if not chain:
             names = ", ".join(dict.fromkeys(p for p, _ in wanted))
             raise AllModelsFailed([f"no key for {names}"], self._no_key(names))
         failures: list[str] = []
+        last: dict[str, ProviderError] = {}
         until = time.monotonic() + self.st.model_timeout_s
         for attempt in range(1, ROUNDS + 1):
             busy: list[tuple[str, str]] = []
-            wait = 0.0
-            for provider, model in chain:
+            waits: list[float] = []
+            for provider, model in sorted(chain, key=self._resting):  # keeps the order among the rested
+                name = f"{provider}:{model}"
                 try:
                     resp = await self._ask(task, provider, model, req)
                 except ProviderError as e:
-                    log.warning("model call failed", extra={"model": f"{provider}:{model}", "error": str(e)[:300]})
-                    failures.append(f"{provider}:{model}: {e}")
+                    log.warning("model call failed", extra={"model": name, "error": str(e)[:300]})
+                    failures.append(f"{name}: {e}")
+                    last[name] = e
+                    self._rest(name, e)
                     if e.temporary:
                         busy.append((provider, model))
-                        wait = max(wait, e.wait_s if e.wait_s is not None else 2.0 * 4 ** (attempt - 1))
+                        waits.append(e.wait_s if e.wait_s is not None else 2.0 * 4 ** (attempt - 1))
                     continue
+                self.rests.pop(name, None)
                 resp.failovers = failures
                 return resp
             # The guard's reviewer does not wait: without it, a person is simply asked.
+            wait = min(waits, default=0.0)  # until the first of them may be back
             if not busy or attempt == ROUNDS or task == "review" or time.monotonic() + wait > until:
                 break
             chain = busy
             await pause(min(wait, 60))
-        raise AllModelsFailed(failures, _advice(failures))
+        raise AllModelsFailed(failures, _advice(last))
 
-    async def check(self) -> list[tuple[str, str]]:
-        """(model, what is wrong with it or "") for every model in the settings that has a key."""
+    async def check(self) -> list[tuple[str, str, str]]:
+        """(model, "works", "busy", "no answer" or "FAILS", what it said) for every model in the settings that has a key,
+        in the order they are used. Agents work through tools, so each one is asked to use one."""
         tasks: tuple[TaskClass, ...] = ("main", "fast", "review")
         wanted = list(dict.fromkeys(pair for t in tasks for pair in self._chain(t, None)))
-        chain = [(p, m) for p, m in wanted if self._key(p) or self._conf(p).get("free")]
+        chain = [(p, m) for p, m in wanted if self._usable(p)]
         if not chain:
-            return [("no model", self._no_key(", ".join(dict.fromkeys(p for p, _ in wanted))))]
-        out = []
-        for provider, model in chain:
-            question = ChatRequest(system="Answer with one word.", messages=[Msg(role="user", content="Say ok.")])
+            return [("no model", "FAILS", self._no_key(", ".join(dict.fromkeys(p for p, _ in wanted))))]
+        tool = {"name": "report", "description": "Report that you are ready.", "input_schema": {"type": "object"}}
+        ask = "Call the tool named report now, without arguments."
+        question = ChatRequest(system="Use tools.", messages=[Msg(role="user", content=ask)], tools=[tool])
+
+        async def one(provider: str, model: str) -> tuple[str, str, str]:
+            name = f"{provider}:{model}"
             try:
-                await self._ask("fast", provider, model, question)
-                out.append((f"{provider}:{model}", ""))
+                r = await self._ask("fast", provider, model, question)
             except ProviderError as e:
-                out.append((f"{provider}:{model}", str(e)[:300]))
-        return out
+                return name, "FAILS" if not e.temporary else "busy" if e.status else "no answer", str(e)
+            return (
+                name,
+                "works",
+                "" if r.tool_calls else "it answers, but did not use the tool it was asked to use",
+            )
+
+        return await asyncio.gather(*(one(p, m) for p, m in chain))
 
     async def _ask(self, task: TaskClass, provider: str, model: str, req: ChatRequest) -> ChatResponse:
         name, conf, key = f"{provider}:{model}", self._conf(provider), self._key(provider)
-        extra, timeout = load("models.yaml")["models"].get(name, {}).get("extra", {}), self.st.model_timeout_s
+        extra = load("models.yaml")["models"].get(name, {}).get("extra", {})
+        timeout = min(self.st.model_timeout_s, conf.get("timeout_s", self.st.model_timeout_s))
         with span("model", model=name, task=task):
             if conf["kind"] == "anthropic":
                 resp = await anthropic.complete(self.http, conf, key, model, req, timeout, extra)
@@ -157,7 +201,7 @@ class ModelRouter:
         return resp
 
     def _no_key(self, names: str) -> str:
-        unused = [p for p, c in load("models.yaml")["providers"].items() if self._key(p) and not c.get("free")]
+        unused = [p for p, c in load("models.yaml")["providers"].items() if self._key(p) and not c.get("no_key")]
         if unused:
             return (
                 f"There is a key for {unused[0]}, but the models to use are all from {names}. "

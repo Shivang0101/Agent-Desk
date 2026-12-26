@@ -1,19 +1,27 @@
 # Which providers we can call, and what each model costs (US dollars per million tokens).
 #
-# Prices were read from the providers' own pricing pages on 25 December 2026. They change: check them
+# Prices were read from the providers' own pricing pages on 25 and 26 December 2026. They change: check them
 # before relying on the spending caps. A model that is missing here is NOT free: it is charged at the
 # highest price in this file and marked, so a cap still stops it (see models/router.py).
 #
 #   cached  a token read from the provider's cache     (defaults to the input price)
 #   write   a token written to the provider's cache    (defaults to the input price)
 #   long    prices for the whole request once its input passes `above` tokens
+#
+# A free key is counted at these prices too, because we cannot see which kind it is. `free` is for a provider
+# that charges nobody. `timeout_s` and `max_tokens` keep a free provider from holding up the ones after it.
 providers:
   anthropic: { kind: anthropic, base_url: https://api.anthropic.com }
   openai: { kind: openai_compat, base_url: https://api.openai.com/v1, max_tokens_param: max_completion_tokens }
   gemini: { kind: openai_compat, base_url: https://generativelanguage.googleapis.com/v1beta/openai }
   xai: { kind: openai_compat, base_url: https://api.x.ai/v1 }
   openrouter: { kind: openai_compat, base_url: https://openrouter.ai/api/v1 }
-  local: { kind: openai_compat, free: true }  # your own machine; address in LOCAL_MODEL_URL
+  # Groq's free limit for these models is 8000 tokens a minute, and it counts the answer we allow for as well.
+  # A longer question is refused (HTTP 413) and goes to the next model.
+  groq: { kind: openai_compat, base_url: https://api.groq.com/openai/v1, max_tokens_param: max_completion_tokens, max_tokens: 3000, timeout_s: 60 }
+  # NVIDIA's hosted models are a free trial for building and testing, not for real customers.
+  nvidia: { kind: openai_compat, base_url: https://integrate.api.nvidia.com/v1, free: true, timeout_s: 90 }
+  local: { kind: openai_compat, free: true, no_key: true }  # your own machine; address in LOCAL_MODEL_URL
 
 models:
   "anthropic:claude-sonnet-5-6":
@@ -29,4 +37,8 @@ models:
   "gemini:gemini-3.1-pro-preview":
     { input: 2.0, output: 12.0, cached: 0.20, long: { above: 200000, input: 4.0, output: 18.0, cached: 0.40 } }
   "gemini:gemini-3.8-flash": { input: 1.50, output: 7.50, cached: 0.15 }  # the price from 1 January 2027
+  "gemini:gemini-3.5-flash-lite": { input: 0.30, output: 2.50, cached: 0.03 }
+  "groq:openai/gpt-oss-120b": { input: 0.33, output: 0.71, extra: { reasoning_effort: low } }
+  "nvidia:nvidia/nemotron-3-ultra-550b-a55b":
+    { input: 0, output: 0, extra: { chat_template_kwargs: { enable_thinking: false } } }
   "xai:grok-4.7": { input: 2.0, output: 6.0 }

@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -155,19 +156,34 @@ def wait(seconds: int = 60) -> None:
 def check_ai() -> None:
     """Ask every model that has a key one tiny question, so a wrong key or name shows here and not in a chat."""
 
-    async def go() -> bool:
+    async def go() -> set[str]:
         from app.models.router import ModelRouter
 
-        works = False
         async with httpx.AsyncClient() as http:
-            for name, problem in await ModelRouter(Settings(), http).check():
-                typer.echo(
-                    f"  {'works' if not problem else 'FAILS'}   {name}{'' if not problem else ': ' + problem}"
-                )
-                works = works or not problem
-        return works
+            found = await ModelRouter(Settings(), http).check()
+        for name, state, said in found:
+            message = re.search(
+                r'"(?:message|detail)":\s*"([^"]+)', said
+            )  # the sentence inside the provider's JSON
+            if message and (code := re.match(r"HTTP \d+", said)):
+                said = f"{code[0]}, {message[1]}"
+            typer.echo(f"  {state}   {name}{': ' if said else ''}{' '.join(said.split())[:200]}")
+        return {state for _, state, _ in found}
 
-    if not asyncio.run(go()):
+    states = asyncio.run(go())
+    if "works" in states:
+        typer.echo("\nReady. Agents use the first one, and move down the list when it is busy or over its limit.")
+    elif "busy" in states:
+        typer.echo(
+            "\nNothing answered just now, but busy is not a mistake of yours: the provider has too many requests, or a"
+            "\nfree limit is used up for the moment. Try again in a few minutes. A key from another provider in .env helps."
+        )
+    elif "no answer" in states:
+        typer.echo(
+            "\nNo AI provider could be reached in time. Is this machine online? A VPN or firewall may be in the way."
+        )
+        raise typer.Exit(1)
+    else:
         typer.echo("\nNo AI model answered, so agents cannot work yet. Check the keys and MODEL_ lines in .env.")
         raise typer.Exit(1)
 

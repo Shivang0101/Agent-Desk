@@ -1,5 +1,27 @@
 # What changed
 
+## 0.4
+
+**New**
+
+- **Groq and NVIDIA** can be used as AI providers. Both have free keys for trying things out.
+- **Agents change provider by themselves.** A model that is busy or over its limit rests for a while and the next one goes on, also
+  in the middle of a job. Before, every question asked the busy one again first.
+- `make check-ai` (Windows: `.\desk.bat check`) checks every model at once, asks each to use a tool, and tells "busy" apart from
+  "wrong key".
+
+**To update:** run `make setup` (Windows: `.\desk.bat setup`) once more. It adds the new lines to your `.env` and changes nothing
+that is there. Then add keys, and `make up`.
+
+**Fixed**
+
+- A job that began with another provider could not go on with Gemini, which refuses tool calls that it did not sign.
+- When several providers were busy, the longest wait counted, not the shortest.
+- A wrong Gemini key was not recognised as one, because Gemini answers it in its own way.
+- Every "too many requests" was reported as an account out of credit.
+- The Admin page did not say how much the usual AI limit is, and showed a limit of $0 as the usual one.
+- The AWS check failed on GitHub when the code was pushed from Windows.
+
 ## 0.3
 
 No new features. The whole system was built and run in Docker, stopped part by part, and used in a real browser. What broke

@@ -5,17 +5,20 @@ second list and say how it was shown.
 
 - **AWS.** The setup passes its format, type and pretend-AWS checks, and the deploy script was tried against a stand-in. It
   has never been applied to a real account.
-- **Windows.** `desk.bat` and `local/setup.ps1` repeat the everyday `make` commands. They have not been run on Windows yet. What
-  they start, the containers, has been run on Linux.
 - **Razorpay.** Tested against a stand-in written from their documentation, not with real test keys. That
   includes refunds and their webhooks.
 - **Real AI models.** Agents were tested with scripted answers; busy and broken providers were imitated. How good the leads
   are that an agent collects is not known. Run the attack cases against a real model with
   `EVAL_LIVE=1` (see `backend/tests/test_evals.py`).
+- **Groq and NVIDIA.** Added from their documentation of 26 December 2026 and tested with imitated answers. Whether each model
+  name and its tools work with a real key is what `make check-ai` shows.
 - **Slack and connected apps.** Tested against stand-ins.
 - **Load.** Nothing was measured. Say no numbers until there are some.
 
 ## Shown since version 0.3
+
+- **Windows.** Version 0.3 was set up, started and signed in to on a Windows laptop, and reached Gemini.
+- **GitHub's checks.** The backend tests, the console build and both images, built for the processor that AWS uses, passed there.
 
 - **The images and `compose.yaml`.** Both images were built and all eight services ran together on Linux, from a folder with
   spaces in its name. A chat, an approval, a payment, a checkout, a refund and a list went through.

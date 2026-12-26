@@ -35,7 +35,7 @@ export default function Admin() {
         </Card>
       )}
       <div className="grid">
-        <Card title="AI cost today"><p className="kpi">{usd(usage.data?.today_usd ?? 0)}</p><p className="muted">of {usd(w?.daily_cost_limit_usd ?? 0) === "$0.000" ? "the usual limit" : usd(w?.daily_cost_limit_usd)}</p></Card>
+        <Card title="AI cost today"><p className="kpi">{usd(usage.data?.today_usd ?? 0)}</p><p className="muted">{w && `of $${Number(w.daily_cost_limit_usd ?? w.usual_daily_limit_usd).toFixed(2)}`}{w?.daily_cost_limit_usd === null && ", the usual limit. Change it below."}</p></Card>
         <Card title="Last 30 days"><p className="kpi">{usd((usage.data?.by_day ?? []).reduce((n: number, x: Row) => n + x.cost_usd, 0))}</p></Card>
       </div>
       <Card title="People">

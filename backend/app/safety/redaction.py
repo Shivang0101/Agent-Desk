@@ -16,6 +16,7 @@ _PATTERNS = [
         r"github_pat_[A-Za-z0-9_]{40,}",
         r"(?:AKIA|ASIA)[0-9A-Z]{16}",
         r"AIza[0-9A-Za-z\-_]{30,}",
+        r"\b(?:gsk_|nvapi-)[0-9A-Za-z\-_]{20,}",
         r"rzp_(?:live|test)_[A-Za-z0-9]{10,}",
         r"(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}",
         r"ak_[0-9a-f]{12}_[A-Za-z0-9_\-]{20,}",
