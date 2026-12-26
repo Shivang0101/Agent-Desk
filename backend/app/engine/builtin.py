@@ -1,0 +1,232 @@
+"""Tools that need no credentials and run in the worker itself."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+from uuid import UUID, uuid5
+
+from app import lists
+from app.db import Db, Row, Tx, notify
+from app.domain import ToolResult
+from app.models.types import Models
+from app.sessions import append, create, start_task, wake
+from app.settings import Settings
+
+
+class Builtins:
+    def __init__(self, st: Settings, db: Db, models: Models) -> None:
+        self.st, self.db, self.models = st, db, models
+
+    async def run(self, sess: Row, agent: Row, call_id: str, name: str, args: dict[str, Any]) -> ToolResult:
+        vector = (
+            await self._embed(args.get("content") or args.get("query"))
+            if name in ("remember", "search_memory")
+            else None
+        )
+        async with self.db.tenant(sess["tenant_id"]) as tx:
+            match name:
+                case "load_skill":
+                    return await self._load_skill(tx, args)
+                case "remember":
+                    # The id comes from the call, so repeating it after a crash saves nothing twice.
+                    await tx.run(
+                        "INSERT INTO memories (id, tenant_id, agent_id, member_id, content, embedding) VALUES (:id, :t, :a, :m, :c, "
+                        "CAST(:e AS vector)) ON CONFLICT (id) DO NOTHING",
+                        id=uuid5(sess["id"], call_id),
+                        t=sess["tenant_id"],
+                        a=agent["id"],
+                        m=sess["requested_by"],
+                        c=args["content"][:2000],
+                        e=vector,
+                    )
+                    return ToolResult(content="Saved.")
+                case "search_memory":
+                    return await self._search(tx, sess, agent, args["query"], vector)
+                case "save_to_list" | "read_list":
+                    try:
+                        if name == "read_list":
+                            text = await lists.read(
+                                tx, sess["requested_by"], args["list"], args.get("limit") or 100
+                            )
+                        else:
+                            text = await lists.save(tx, sess, agent["id"], call_id, args["list"], args["rows"])
+                    except lists.ListProblem as e:
+                        return ToolResult(content=f"Not done: {e}.", is_error=True)
+                    return ToolResult(content=text)
+                case "save_skill":
+                    return await self._save_skill(tx, sess, args)
+                case "notify_human":
+                    await notify(
+                        tx,
+                        sess["tenant_id"],
+                        sess["requested_by"],
+                        "update",
+                        f"{agent['name']}: {args['text']}",
+                        ref_id=sess["id"],
+                        agent_id=agent["id"],
+                    )
+                    return ToolResult(content="Sent.")
+                case "start_task":
+                    if await self._chain_full(tx, sess):
+                        return ToolResult(content="Not started: too many tasks in the last hour.", is_error=True)
+                    task = await start_task(
+                        tx,
+                        sess["tenant_id"],
+                        agent["id"],
+                        sess["requested_by"],
+                        args["title"],
+                        args["goal"],
+                        thread_id=sess["thread_id"],
+                        surface=sess["surface"],
+                        chain_id=sess["chain_id"],
+                        hop=sess["hop"],
+                    )
+                    return ToolResult(
+                        content=f"Started (task {task['id']}). Its report will arrive in this conversation."
+                    )
+                case "ask_agent":
+                    return await self._ask_agent(tx, sess, agent, args)
+        return ToolResult(content=f"There is no tool called '{name}'.", is_error=True)
+
+    async def _chain_full(self, tx: Tx, sess: Row) -> bool:
+        """Work that starts more work must end somewhere. Counted over an hour, because a conversation can
+        last for months."""
+        n = await tx.value(
+            "SELECT count(*) FROM sessions WHERE chain_id = :c AND id <> :s AND kind = 'task' "
+            "AND created_at > now() - interval '1 hour'",
+            c=sess["chain_id"],
+            s=sess["id"],
+        )
+        return n >= self.st.max_chain_handoffs
+
+    async def _embed(self, text: str | None) -> str | None:
+        try:
+            v = await self.models.embed(text) if text else None
+        except Exception:  # noqa: BLE001 - search falls back to keywords
+            return None
+        return "[" + ",".join(f"{x:.6f}" for x in v) + "]" if v else None
+
+    async def _load_skill(self, tx: Tx, args: dict[str, Any]) -> ToolResult:
+        row = await tx.one("SELECT name, body, version FROM skills WHERE name = :n", n=args["name"])
+        return (
+            ToolResult(content=f"# {row['name']} (version {row['version']})\n\n{row['body']}")
+            if row
+            else ToolResult(content=f"There is no skill called '{args['name']}'.", is_error=True)
+        )
+
+    async def _search(self, tx: Tx, sess: Row, agent: Row, query: str, vector: str | None) -> ToolResult:
+        mine = "SELECT content FROM memories WHERE agent_id = :a AND member_id = :m"
+        ids = {"a": agent["id"], "m": sess["requested_by"]}
+        if vector:
+            rows = await tx.all(
+                f"{mine} AND embedding IS NOT NULL ORDER BY embedding <=> CAST(:v AS vector) LIMIT 8",
+                **ids,
+                v=vector,
+            )
+        else:
+            words = [f"%{w}%" for w in re.findall(r"\w{3,}", query.lower())[:8]] or [f"%{query.lower()}%"]
+            rows = await tx.all(
+                f"{mine} AND lower(content) LIKE ANY(:w) ORDER BY created_at DESC LIMIT 8", **ids, w=words
+            )
+        return ToolResult(content="\n".join(f"- {r['content']}" for r in rows) or "Nothing saved about that.")
+
+    async def _save_skill(self, tx: Tx, sess: Row, args: dict[str, Any]) -> ToolResult:
+        name = re.sub(r"[^a-z0-9]+", "-", args["name"].lower()).strip("-")[:60]
+        if not name:
+            return ToolResult(content="The skill needs a name.", is_error=True)
+        row = await tx.one(
+            "INSERT INTO skills (tenant_id, name, description, body) VALUES (:t, :n, :d, :b) ON CONFLICT (tenant_id, name) DO UPDATE SET "
+            "description = EXCLUDED.description, body = EXCLUDED.body, version = skills.version + 1, updated_at = now() RETURNING id, version",
+            t=sess["tenant_id"],
+            n=name,
+            d=args["description"][:300],
+            b=args["body"][:20_000],
+        )
+        assert row
+        await tx.run(
+            "INSERT INTO skill_versions (tenant_id, skill_id, version, body) VALUES (:t, :s, :v, :b)",
+            t=sess["tenant_id"],
+            s=row["id"],
+            v=row["version"],
+            b=args["body"][:20_000],
+        )
+        return ToolResult(content=f"Saved the skill '{name}' (version {row['version']}).")
+
+    async def _ask_agent(self, tx: Tx, sess: Row, agent: Row, args: dict[str, Any]) -> ToolResult:
+        # Two limits keep agents from talking in circles: how far a chain may go, and how many asks it may hold.
+        if sess["hop"] >= self.st.max_hops:
+            return ToolResult(
+                content="Not sent: this request has already been passed along too many times.", is_error=True
+            )
+        if await self._chain_full(tx, sess):
+            return ToolResult(
+                content="Not sent: too many requests to other agents in the last hour. Answer with what you have.",
+                is_error=True,
+            )
+        others = await tx.all(
+            "SELECT a.id, a.name FROM agents a WHERE a.status = 'active' AND a.id <> :me AND (a.visibility = 'workspace' OR a.owner_member_id = :m "
+            "OR EXISTS (SELECT 1 FROM agent_access x WHERE x.agent_id = a.id AND x.member_id = :m)) ORDER BY a.name",
+            me=agent["id"],
+            m=sess["requested_by"],
+        )
+        wanted = args["agent"].strip().lstrip("@").lower()
+        target = next((a for a in others if a["name"].lower() == wanted), None)
+        if not target:
+            return ToolResult(
+                content=f"There is no agent called '{args['agent']}'. You can ask: {', '.join(a['name'] for a in others) or 'nobody'}.",
+                is_error=True,
+            )
+        # The other agent works for the same person in the same kind of place, so asking around gains no extra access.
+        task = await create(
+            tx,
+            sess["tenant_id"],
+            target["id"],
+            "task",
+            sess["requested_by"],
+            surface=sess["surface"],
+            chain_id=sess["chain_id"],
+            hop=sess["hop"] + 1,
+            title=f"Asked by {agent['name']}",
+            unattended=True,
+            options={"reply_to": str(sess["id"])},
+        )
+        await append(
+            tx,
+            sess["tenant_id"],
+            task["id"],
+            [("agent_message", {"text": args["message"], "from_agent": agent["name"], "kind": "request"})],
+        )
+        await wake(tx, sess["tenant_id"], task["id"])
+        return ToolResult(content=f"Sent to {target['name']}. The answer will arrive as a new message.")
+
+
+async def spawn_helpers(
+    tx: Tx, st: Settings, sess: Row, agent: Row, call_id: str, tasks: list[Any], used: int, limits: dict[str, Any]
+) -> list[UUID] | str:
+    """Start one short-lived helper per part of the job. Returns their session ids, or what is wrong."""
+    if not tasks:
+        return "Give at least one task."
+    if used + len(tasks) > st.max_subagents:
+        return f"Only {max(st.max_subagents - used, 0)} more helpers are allowed in this session."
+    children = []
+    for t in tasks:
+        text = str(t.get("task", "")) + (f"\n\nContext:\n{t['context']}" if t.get("context") else "")
+        child = await create(
+            tx,
+            sess["tenant_id"],
+            agent["id"],
+            "subagent",
+            sess["requested_by"],
+            surface=sess["surface"],
+            parent=sess,
+            chain_id=sess["chain_id"],
+            hop=sess["hop"],
+            title=text[:120],
+            unattended=sess["unattended"],
+            options={"parent_call_id": call_id, "limits": limits},
+        )
+        await append(tx, sess["tenant_id"], child["id"], [("note", {"text": text})])
+        await wake(tx, sess["tenant_id"], child["id"])
+        children.append(child["id"])
+    return children

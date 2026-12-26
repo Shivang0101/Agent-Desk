@@ -1,0 +1,143 @@
+"""Agents, and who may use them."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field, field_validator
+
+from app.api.deps import VISIBLE, Tr, Who, agent_for, need
+from app.db import J, Row, audit
+from app.models.router import parse_chain
+
+router = APIRouter(prefix="/v1/agents")
+
+
+class AgentIn(BaseModel):
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$")
+    instructions: str = Field("", max_length=20_000)
+    visibility: Literal["private", "workspace"] = "private"
+    auto_review: bool = True
+    max_concurrency: int = Field(3, ge=1, le=50)
+    model_overrides: dict[Literal["main"], str] = Field(default_factory=dict)
+
+    @field_validator("model_overrides")
+    @classmethod
+    def _known(cls, v: dict[str, str]) -> dict[str, str]:
+        for chain in v.values():
+            if not parse_chain(chain):
+                raise ValueError("name at least one model, as provider:model")
+        return v
+
+
+class AccessIn(BaseModel):
+    member_id: UUID
+    role: Literal["manager", "collaborator"]
+
+
+@router.get("")
+async def list_agents(tx: Tr, who: Who) -> list[Row]:
+    return await tx.all(VISIBLE + "ORDER BY a.name", m=who.member_id, admin=who.at_least("admin"))
+
+
+async def _save_version(tx: Tr, who: Who, a: Row, b: AgentIn) -> None:
+    await tx.run(
+        "INSERT INTO agent_versions (tenant_id, agent_id, version, instructions, config, created_by) VALUES (:t, :a, :v, :i, :c, :m)",
+        t=who.tenant_id,
+        a=a["id"],
+        v=a["version"],
+        i=b.instructions,
+        c=J(b.model_dump(exclude={"instructions"})),
+        m=who.member_id,
+    )
+
+
+@router.post("", status_code=201)
+async def create_agent(b: AgentIn, tx: Tr, who: Who) -> Row:
+    need(who, "member")
+    a = await tx.one(
+        "INSERT INTO agents (tenant_id, owner_member_id, name, instructions, visibility, auto_review, max_concurrency, model_overrides) "
+        "VALUES (:t, :m, :n, :i, :v, :r, :c, :o) ON CONFLICT DO NOTHING RETURNING *",
+        t=who.tenant_id,
+        m=who.member_id,
+        n=b.name,
+        i=b.instructions,
+        v=b.visibility,
+        r=b.auto_review,
+        c=b.max_concurrency,
+        o=J(b.model_overrides),
+    )
+    if not a:
+        raise HTTPException(409, "there is already an agent with that name")
+    await _save_version(tx, who, a, b)
+    await audit(tx, who.tenant_id, who.member_id, "agent.created", a["id"], name=b.name)
+    return a
+
+
+@router.get("/{agent_id}")
+async def get_agent(agent_id: UUID, tx: Tr, who: Who) -> dict[str, Any]:
+    a = await agent_for(tx, who, agent_id)
+    access = await tx.all(
+        "SELECT x.member_id, m.display_name, x.role FROM agent_access x JOIN members m ON m.id = x.member_id WHERE x.agent_id = :a",
+        a=agent_id,
+    )
+    versions = await tx.all(
+        "SELECT version, created_at, instructions FROM agent_versions WHERE agent_id = :a ORDER BY version DESC LIMIT 20",
+        a=agent_id,
+    )
+    return {**a, "access": access, "versions": versions}
+
+
+@router.put("/{agent_id}")
+async def update_agent(agent_id: UUID, b: AgentIn, tx: Tr, who: Who) -> Row:
+    await agent_for(tx, who, agent_id, manage=True)
+    if await tx.value(
+        "SELECT 1 FROM agents WHERE lower(name) = lower(:n) AND id <> :a AND status <> 'archived'",
+        n=b.name,
+        a=agent_id,
+    ):
+        raise HTTPException(409, "there is already an agent with that name")
+    a = await tx.one(
+        "UPDATE agents SET name = :n, instructions = :i, visibility = :v, auto_review = :r, max_concurrency = :c, model_overrides = :o, "
+        "version = version + 1, updated_at = now() WHERE id = :a RETURNING *",
+        n=b.name,
+        i=b.instructions,
+        v=b.visibility,
+        r=b.auto_review,
+        c=b.max_concurrency,
+        o=J(b.model_overrides),
+        a=agent_id,
+    )
+    assert a
+    await _save_version(tx, who, a, b)
+    await audit(tx, who.tenant_id, who.member_id, "agent.updated", agent_id, version=a["version"])
+    return a
+
+
+@router.put("/{agent_id}/access")
+async def give_access(agent_id: UUID, b: AccessIn, tx: Tr, who: Who) -> dict[str, bool]:
+    await agent_for(tx, who, agent_id, manage=True)
+    if not await tx.value("SELECT 1 FROM members WHERE id = :m AND status = 'active'", m=b.member_id):
+        raise HTTPException(404, "there is no such member")
+    await tx.run(
+        "INSERT INTO agent_access (tenant_id, agent_id, member_id, role) VALUES (:t, :a, :m, :r) ON CONFLICT (agent_id, member_id) "
+        "DO UPDATE SET role = EXCLUDED.role",
+        t=who.tenant_id,
+        a=agent_id,
+        m=b.member_id,
+        r=b.role,
+    )
+    await audit(
+        tx, who.tenant_id, who.member_id, "agent.access_given", agent_id, member=str(b.member_id), role=b.role
+    )
+    return {"ok": True}
+
+
+@router.delete("/{agent_id}/access/{member_id}")
+async def take_access(agent_id: UUID, member_id: UUID, tx: Tr, who: Who) -> dict[str, bool]:
+    await agent_for(tx, who, agent_id, manage=True)
+    await tx.run("DELETE FROM agent_access WHERE agent_id = :a AND member_id = :m", a=agent_id, m=member_id)
+    await audit(tx, who.tenant_id, who.member_id, "agent.access_removed", agent_id, member=str(member_id))
+    return {"ok": True}

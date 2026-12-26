@@ -1,0 +1,122 @@
+"use client";
+import Link from "next/link";
+import { use, useEffect, useRef, useState } from "react";
+import { Btn, Card, Empty, Err } from "@/components/ui";
+import { takeDraft } from "@/lib/draft";
+import { api, useAction, useGet, type Row } from "@/lib/api";
+
+export default function Chat({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
+  const agent = useGet<Row>(`/v1/agents/${id}`);
+  const threads = useGet<Row[]>(`/v1/threads?agent_id=${id}`);
+  const [chosen, setChosen] = useState<string | null | undefined>(undefined); // undefined: not chosen, null: a new one
+  const thread = chosen === undefined ? threads.data?.[0]?.id ?? null : chosen;
+  const [working, setWorking] = useState(false);
+  const view = useGet<Row>(thread ? `/v1/threads/${thread}/messages` : null, working ? 1500 : 8000);
+  const shown = thread ? view.data : null;
+  const [older, setOlder] = useState<Row[]>([]);
+  const [more, setMore] = useState(true);
+  const newest: Row[] = shown?.messages ?? [];
+  const messages = [...older.filter((o) => !newest.some((m) => m.id === o.id)), ...newest];
+  const [text, setText] = useState("");
+  const { busy, error, run } = useAction();
+  const end = useRef<HTMLDivElement>(null);
+  const attempt = useRef(crypto.randomUUID());
+
+  useEffect(() => {
+    const t = new URLSearchParams(location.search).get("thread"); // so that a reload, or signing in again, comes back here
+    if (t) setChosen(t === "new" ? null : t);
+    setText(takeDraft("message").message ?? "");
+  }, []);
+  useEffect(() => { setOlder([]); setMore(true); }, [thread]);
+  useEffect(() => setWorking(Boolean(shown?.work.length)), [shown]);
+  useEffect(() => {
+    end.current?.scrollIntoView({ behavior: "smooth" });
+  }, [shown?.messages.length]);
+
+  const open = (t: string | null) => {
+    setChosen(t);
+    history.replaceState(null, "", `?thread=${t ?? "new"}`);
+  };
+
+  const loadOlder = () =>
+    run(async () => {
+      const got = (await api("GET", `/v1/threads/${thread}/messages?before=${encodeURIComponent(messages[0].created_at)}`)).messages;
+      setMore(got.length === 200);
+      setOlder([...got, ...messages]);
+    });
+
+  const send = () =>
+    run(async () => {
+      if (!text.trim()) return;
+      const key = attempt.current; // pressing Send again after an error cannot post twice
+      const t = thread ?? (await api("POST", "/v1/threads", { agent_id: id }, `t-${key}`)).id;
+      open(t);
+      await api("POST", `/v1/threads/${t}/messages`, { text }, `m-${key}`);
+      attempt.current = crypto.randomUUID();
+      setText((now) => (now === text ? "" : now)); // not what was typed meanwhile
+      setWorking(true);
+      await Promise.all([view.reload(), threads.reload()]);
+    });
+
+  return (
+    <main className="page" style={{ maxWidth: "none" }}>
+      <header className="page-head">
+        <div>
+          <h1>{agent.data?.name ?? "..."}</h1>
+          <p className="muted">Only you can see these conversations. Your own connected accounts are used here.</p>
+        </div>
+        <Link className="btn" href={`/agents/${id}`}>Settings</Link>
+      </header>
+      <Err error={agent.error ?? view.error ?? error} />
+      <div className="chat">
+        <div className="card" style={{ display: "flex", flexDirection: "column", margin: 0 }}>
+          <div className="messages" style={{ flex: 1 }}>
+            {!messages.length && <Empty>Ask for something you would ask a capable colleague.</Empty>}
+            {newest.length >= 200 && more && <Btn disabled={busy} onClick={loadOlder}>Older messages</Btn>}
+            {messages.map((m: Row) => (
+              <div key={m.id} className={`msg ${m.author_kind === "member" ? "me" : ""}`}>
+                <div className="who">{m.author}</div>
+                {m.content}
+              </div>
+            ))}
+            {shown?.work.map((w: Row) => (
+              <p key={w.id} className="muted">
+                {w.waiting_approvals > 0 ? <Link href="/inbox">Waiting for an approval. Open the inbox</Link> : <>Working{w.last_tool && ` (${w.last_tool})`}...</>}{" "}
+                <Link href={`/work/${w.id}`}>Details</Link>
+              </p>
+            ))}
+            <div ref={end} />
+          </div>
+          <div className="composer" data-draft="message">
+            <textarea
+              name="message"
+              value={text}
+              rows={2}
+              style={{ minHeight: 44 }}
+              placeholder="Message (Enter to send, Shift+Enter for a new line)"
+              onChange={(e) => {
+                setText(e.target.value);
+                attempt.current = crypto.randomUUID(); // another text is another message
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  if (!busy) void send();
+                }
+              }}
+            />
+            <Btn tone="primary" disabled={busy} onClick={send}>Send</Btn>
+          </div>
+        </div>
+        <Card title="Conversations" right={<Btn onClick={() => open(null)}>New</Btn>}>
+          {threads.data?.map((t) => (
+            <button key={t.id} className={`thread ${t.id === thread ? "on" : ""}`} onClick={() => open(t.id)}>
+              {t.title ?? "New conversation"} {t.busy && <small className="muted">working</small>}
+            </button>
+          ))}
+        </Card>
+      </div>
+    </main>
+  );
+}

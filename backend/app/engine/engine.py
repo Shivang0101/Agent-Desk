@@ -1,0 +1,400 @@
+"""Run a session: look at its events, do the next thing, write down what happened, repeat.
+
+Surviving a crash comes from the order things are written in, not from the worker staying alive:
+  - a model answer that was never saved is simply asked for again;
+  - a tool call is saved as `tool_call`, then `tool_started` just before it runs, then `tool_result`.
+    If a worker dies between the last two, the next one repeats the call only if repeating is harmless.
+    Otherwise it tells the model that the outcome is unknown.
+Every write carries the worker's lease (see queue/leases.py). A worker that lost its lease cannot write.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any
+from uuid import UUID, uuid5
+
+from app.db import Db, Row, Tx, notify
+from app.domain import ToolCall, ToolResult, ToolSpec
+from app.engine.builtin import Builtins, spawn_helpers
+from app.engine.guard_client import GuardClient
+from app.engine.prompt import NO_REPLY, compaction_point, offered, size, summarize, system_prompt
+from app.models.router import AllModelsFailed
+from app.models.types import ChatRequest, ChatResponse, Models
+from app.sessions import Call, Event, LostRace, State, append, close, fold, hand_back, load, set_status
+from app.settings import Settings
+from app.text import clean
+from app.tools import ALL, BY_NAME, validate_args
+from app.usage import day_budget, record_usage
+from app.web.telemetry import span
+
+log = logging.getLogger(__name__)
+
+
+def _tidy(resp: ChatResponse, state: State) -> ChatResponse:
+    """Models send the odd broken character, a tool name of a thousand letters, or the same call id twice.
+    From here on, ids are unique in the session and short enough for every provider."""
+    resp.text, seen = clean(resp.text), set(state.calls)
+    renamed: dict[int, str] = {}
+    for i, c in enumerate(resp.tool_calls):
+        cid = c.id if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", c.id) and c.id not in seen else ""
+        if not cid:
+            cid = renamed[i] = f"call_{state.last_seq}_{i}"
+        seen.add(cid)
+        resp.tool_calls[i] = ToolCall(id=cid, name=clean(c.name)[:64], args=clean(c.args))
+    if resp.raw and renamed:
+        if resp.raw.get("provider") == "anthropic":
+            resp.raw = None  # may not be edited, so it is not sent back
+        else:
+            for i, cid in renamed.items():
+                resp.raw["tool_calls"][i]["id"] = cid
+    return resp
+
+
+class Run:
+    """One session, held by one worker, from being woken until there is nothing more to do."""
+
+    def __init__(
+        self,
+        st: Settings,
+        db: Db,
+        models: Models,
+        guard: GuardClient,
+        tenant_id: UUID,
+        session_id: UUID,
+        lease: UUID,
+    ) -> None:
+        self.st, self.db, self.models, self.guard = st, db, models, guard
+        self.tenant_id, self.session_id, self.lease = tenant_id, session_id, lease
+        self.builtins = Builtins(st, db, models)
+        self.sess: Row = {}
+        self.agent: Row = {}
+        self.tools: dict[str, ToolSpec] | None = None
+
+    def _tx(self) -> Any:
+        return self.db.tenant(self.tenant_id)
+
+    async def _emit(
+        self, *events: tuple[str, dict[str, Any]], tx: Tx | None = None, expected: int | None = None
+    ) -> None:
+        if tx is None:
+            async with self._tx() as tx:
+                await append(
+                    tx, self.tenant_id, self.session_id, list(events), lease=self.lease, expected_seq=expected
+                )
+        else:
+            await append(
+                tx, self.tenant_id, self.session_id, list(events), lease=self.lease, expected_seq=expected
+            )
+
+    async def _status(self, status: str) -> None:
+        async with self._tx() as tx:
+            await set_status(tx, self.session_id, status)
+
+    async def go(self) -> str:
+        """Returns why it stopped; used by logs and tests."""
+        while True:
+            async with self._tx() as tx:
+                sess = await tx.one("SELECT * FROM sessions WHERE id = :s", s=self.session_id)
+                if not sess or sess["status"] in ("cancelled", "failed"):
+                    return "gone"
+                if sess["lease_token"] != self.lease:
+                    raise LostRace("another worker has this session")
+                agent = await tx.one("SELECT * FROM agents WHERE id = :a", a=sess["agent_id"])
+                if await tx.value(
+                    "SELECT status <> 'active' FROM members WHERE id = :m", m=sess["requested_by"]
+                ):  # their accounts and their consent went with them
+                    await close(tx, self.tenant_id, self.session_id, "the person this was for has left")
+                    await set_status(tx, self.session_id, "cancelled")
+                    return "gone"
+                stopped = await tx.value("SELECT status <> 'active' FROM tenants WHERE id = :t", t=self.tenant_id)
+                events = await load(tx, self.session_id)
+            assert agent
+            self.sess, self.agent, state = sess, agent, fold(events)
+            if stopped or agent["status"] != "active":
+                await self._status("waiting")  # picked up again when a person resumes it
+                return "paused"
+            if state.open_calls and not state.stopped:
+                if not await self._advance(state):
+                    await self._status("waiting")
+                    return "waiting"
+            elif state.needs_delivery:
+                assert state.model
+                await self._deliver(state.model.get("text", ""), state.model_seq)
+                return "done"
+            elif not state.needs_model:
+                if sess["status"] in ("running", "waiting"):
+                    await self._status("idle" if sess["kind"] == "chat" else "done")
+                return "idle"
+            elif why := await self._over_budget(state):
+                await self._stop(
+                    state,
+                    f"I stopped because {why}. So far: {state.last_text[:1200] or 'nothing finished yet'}",
+                    why,
+                )
+                return "budget"
+            elif not await self._think(events, state):
+                return "failed"
+
+    async def _load_tools(self) -> dict[str, ToolSpec]:
+        if self.tools is None:
+            specs = [t for t in ALL if t.runs_in != "guard"] + await self.guard.tools(
+                self.tenant_id, self.session_id
+            )
+            self.tools = {t.name: t for t in offered(self.sess, specs, self.st.max_depth)}
+        return self.tools
+
+    # ------------------------------------------------------------------ ask the model
+    async def _think(self, events: list[Event], state: State) -> bool:
+        tools = await self._load_tools()
+        try:
+            if size(state.messages) > self.st.compact_after_chars and (upto := compaction_point(events, state)):
+                summary = await summarize(self.models, events, upto)
+                async with self._tx() as tx:
+                    await self._emit(("compaction", {"upto_seq": upto, "summary": summary.text}), tx=tx)
+                    await record_usage(
+                        tx,
+                        self.tenant_id,
+                        self.agent["id"],
+                        self.session_id,
+                        "model",
+                        summary.served_by,
+                        summary.usage,
+                    )
+                return True
+            async with self._tx() as tx:
+                await set_status(tx, self.session_id, "running")
+                system = await system_prompt(tx, self.sess, self.agent)
+            resp = await self.models.complete(
+                "main",
+                ChatRequest(
+                    system=system,
+                    messages=state.messages,
+                    epoch=state.compacted_upto,
+                    tools=[t.model_view() for t in tools.values()],
+                ),
+                self.agent["model_overrides"],
+            )
+        except AllModelsFailed as e:
+            log.error("no model answered", extra={"error": str(e)[:500]})
+            await self._stop(state, f"I had to stop. {e.advice}", f"model error: {str(e)[:500]}", failed=True)
+            return False
+        async with self._tx() as tx:
+            await record_usage(
+                tx, self.tenant_id, self.agent["id"], self.session_id, "model", resp.served_by, resp.usage
+            )
+        resp = _tidy(resp, state)
+        try:
+            await self._emit(
+                (
+                    "model_response",
+                    {
+                        "text": resp.text,
+                        "tool_calls": [c.model_dump() for c in resp.tool_calls],
+                        "usage": resp.usage.model_dump(),
+                        "served_by": resp.served_by,
+                        "failovers": resp.failovers,
+                        "raw": resp.raw,
+                    },
+                ),
+                expected=state.last_seq,
+            )
+        except LostRace:
+            pass  # a new message arrived while thinking: look again and answer with it in view
+        return True
+
+    async def _over_budget(self, state: State) -> str | None:
+        st, lim = self.st, self.sess["options"].get("limits") or {}
+        steps, cost = int(lim.get("steps", st.run_max_steps)), float(lim.get("cost_usd", st.run_max_cost_usd))
+        if state.steps >= steps:
+            return f"this run reached its limit of {steps} steps"
+        if state.tokens >= st.run_max_tokens:
+            return "this run reached its token limit"
+        if state.cost_usd >= cost:
+            return f"this run reached its limit of ${cost:.2f}"
+        async with self._tx() as tx:
+            left = await day_budget(tx, self.tenant_id, st.daily_cost_limit_usd)
+        return None if left else "the workspace reached today's AI budget"
+
+    # ------------------------------------------------------------------ tool calls
+    async def _advance(self, state: State) -> bool:
+        """Move every open call forward as far as it can go. False when all that is left is waiting."""
+        moved, tools = False, await self._load_tools()
+        for c in state.open_calls:
+            call, spec = c.call, tools.get(c.call.name)
+            if not c.announced:
+                announce = ("tool_call", {"call_id": call.id, "name": call.name, "args": call.args})
+                moved = True
+                if spec and (wrong := validate_args(spec.input_schema, call.args)):
+                    await self._emit(
+                        announce, self._result_event(call, ToolResult(content=f"Not run: {wrong}.", is_error=True))
+                    )
+                    continue
+                await self._emit(announce)
+            if spec is None and call.name in BY_NAME:
+                await self._result(
+                    call, ToolResult(content=f"'{call.name}' is not available here.", is_error=True)
+                )
+                moved = True
+                continue
+            if c.decision is None:
+                # Unknown tools are judged too: the guard refuses them, and counts them as a warning sign.
+                c.decision = await self.guard.decide(
+                    self.tenant_id, self.session_id, call.id, call.name, call.args
+                )
+                await self._emit(("decision", {"call_id": call.id, **c.decision}))
+                moved = True
+            if spec is None or c.decision["effect"] == "deny":
+                await self._result(
+                    call,
+                    ToolResult(
+                        content=f"Refused: {c.decision['reason']}. Do not try it again; say what you wanted to do and why.",
+                        is_error=True,
+                    ),
+                )
+                moved = True
+                continue
+            if c.decision["effect"] == "ask":
+                if c.approval is None:
+                    continue
+                if c.approval["decision"] != "allow":
+                    said = "was not answered in time" if c.approval["decision"] == "expired" else "was turned down"
+                    note = f" They wrote: {c.approval['note']}" if c.approval.get("note") else ""
+                    await self._result(
+                        call,
+                        ToolResult(
+                            content=f"Not run: the request {said}.{note} Do not try it again.", is_error=True
+                        ),
+                    )
+                    moved = True
+                    continue
+            if spec.runs_in == "engine":
+                moved = await self._split_work(state, c) or moved
+                continue
+            if c.started and spec.runs_in == "worker" and not spec.repeatable and call.name != "remember":
+                await self._result(
+                    call,
+                    ToolResult(
+                        content="This was interrupted and may or may not have happened. Check before doing it again.",
+                        is_error=True,
+                        outcome="unknown",
+                    ),
+                )
+                moved = True
+                continue
+            if not c.started:
+                await self._emit(("tool_started", {"call_id": call.id}))
+            with span("tool", tool=call.name):
+                if spec.runs_in == "guard":  # the guard keeps its own record, so asking again is safe
+                    result = await self.guard.execute(
+                        self.tenant_id, self.session_id, call.id, call.name, call.args
+                    )
+                else:
+                    try:
+                        result = await self.builtins.run(self.sess, self.agent, call.id, call.name, call.args)
+                    except (KeyError, ValueError, AttributeError, TypeError) as e:  # odd arguments from the model
+                        result = ToolResult(content=f"Not run: {type(e).__name__}: {e}", is_error=True)
+            await self._result(call, result)
+            moved = True
+        return moved
+
+    def _result_event(self, call: ToolCall, r: ToolResult) -> tuple[str, dict[str, Any]]:
+        text, cap = r.content, self.st.tool_output_max_chars
+        if len(text) > cap:
+            text = f"{text[: cap * 2 // 3]}\n...[{len(text) - cap} characters left out]...\n{text[-cap // 3 :]}"
+        return "tool_result", {
+            "call_id": call.id,
+            "name": call.name,
+            "content": text,
+            "is_error": r.is_error,
+            "outcome": r.outcome or ("error" if r.is_error else "ok"),
+        }
+
+    async def _result(self, call: ToolCall, r: ToolResult) -> None:
+        await self._emit(self._result_event(call, r))
+
+    async def _split_work(self, state: State, c: Call) -> bool:
+        if c.children is None:
+            tasks = c.call.args["tasks"]
+            used = sum(len(x.children or []) for x in state.calls.values() if x.model_seq > state.run_seq)
+            share = {
+                "steps": max(5, (self.st.run_max_steps - state.steps) // max(len(tasks), 1)),
+                "cost_usd": round(max(0.05, (self.st.run_max_cost_usd - state.cost_usd) / max(len(tasks), 1)), 4),
+            }
+            async with self._tx() as tx:
+                made = await spawn_helpers(tx, self.st, self.sess, self.agent, c.call.id, tasks, used, share)
+                if not isinstance(made, str):  # the helpers and the note about them are saved together
+                    await self._emit(
+                        ("helpers_started", {"call_id": c.call.id, "children": [str(x) for x in made]}), tx=tx
+                    )
+                    return False
+            await self._result(c.call, ToolResult(content=made, is_error=True))
+            return True
+        if len(c.child_results) < len(c.children):
+            return False
+        await self._result(
+            c.call,
+            ToolResult(
+                content="\n\n".join(f"### Result {i}\n{c.child_results[k]}" for i, k in enumerate(c.children, 1))
+            ),
+        )
+        return True
+
+    # ------------------------------------------------------------------ finish
+    async def _stop(self, state: State, text: str, reason: str, failed: bool = False) -> None:
+        await self._emit(("stopped", {"reason": reason}))
+        await self._deliver(
+            text, -(state.last_seq + 1), "failed" if failed and self.sess["kind"] != "chat" else None
+        )
+
+    async def _deliver(self, text: str, model_seq: int, status: str | None = None) -> None:
+        """Hand the answer to whoever is waiting for it. One transaction, so it arrives exactly once."""
+        sess, agent, text = self.sess, self.agent, (text or "").strip()
+        if not text and sess["kind"] != "subagent":  # silence is only right when the model chose it (NO_REPLY)
+            text = "I finished without writing an answer. Ask me what I did if you expected one."
+        async with self._tx() as tx:
+            to = "nobody"
+            await self._emit(("delivered", {"model_seq": model_seq}), tx=tx)  # first: fails if we lost the lease
+            if waiting := await hand_back(tx, sess, agent["name"], text):
+                to = waiting
+            elif text != NO_REPLY:
+                to = await self._post(tx, text, model_seq)
+            await set_status(tx, sess["id"], status or ("idle" if sess["kind"] == "chat" else "done"))
+        log.info("session answered", extra={"session_id": str(sess["id"]), "to": to})
+
+    async def _post(self, tx: Tx, text: str, model_seq: int) -> str:
+        sess, agent = self.sess, self.agent
+        if sess["kind"] != "chat":
+            await notify(
+                tx,
+                self.tenant_id,
+                sess["requested_by"],
+                "task_done",
+                f"{sess['title'] or 'Task'}: {text}",
+                ref_id=sess["id"],
+                agent_id=agent["id"],
+            )
+        if not sess["thread_id"]:
+            return "inbox"
+        await tx.run(
+            "INSERT INTO messages (id, tenant_id, thread_id, author_kind, author_id, content, session_id) VALUES (:id, :t, :th, 'agent', :a, :c, :s)",
+            id=uuid5(sess["id"], str(model_seq)),
+            t=self.tenant_id,
+            th=sess["thread_id"],
+            a=agent["id"],
+            c=text,
+            s=sess["id"],
+        )
+        await tx.run("UPDATE threads SET updated_at = now() WHERE id = :th", th=sess["thread_id"])
+        ref = await tx.value(
+            "SELECT external_ref FROM threads WHERE id = :th AND channel = 'slack'", th=sess["thread_id"]
+        )
+        if ref:
+            await tx.run(
+                "INSERT INTO outbox (tenant_id, topic, payload) VALUES (:t, 'slack.send', jsonb_build_object('to', CAST(:to AS text), 'text', CAST(:x AS text)))",
+                t=self.tenant_id,
+                to=ref,
+                x=text,
+            )
+        return "thread"

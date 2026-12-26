@@ -1,0 +1,88 @@
+"use client";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useEffect, useState, type ReactNode } from "react";
+import { useGet, workspace, type Row } from "@/lib/api";
+import { signOut } from "@/lib/auth";
+import { useConfig } from "@/lib/config";
+
+const PUBLIC = ["/signin", "/join", "/pay/"];
+
+/** The side menu around every page, except sign-in, invitations and the customer's payment page. */
+export function Shell({ children }: { children: ReactNode }) {
+  const path = usePathname();
+  if (PUBLIC.some((p) => path.startsWith(p))) return <>{children}</>;
+  return (
+    <div className="shell">
+      <Menu path={path} />
+      <div>
+        <Notice />
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function Notice() {
+  const [text, setText] = useState<string | null>(null);
+  useEffect(() => {
+    setText(sessionStorage.getItem("notice"));
+    sessionStorage.removeItem("notice");
+  }, []);
+  return text ? <div className="page" style={{ paddingBottom: 0 }}><p className="notice">{text}</p></div> : null;
+}
+
+function Menu({ path }: { path: string }) {
+  const { appName } = useConfig();
+  const me = useGet<Row>("/v1/me", 20_000);
+  const spaces = useGet<Row[]>("/v1/workspaces");
+  useEffect(() => {
+    // The workspace this browser remembers may be gone, or not be ours any more.
+    if (spaces.data?.length && !spaces.data.some((s) => s.id === workspace.get()) && workspace.get()) {
+      workspace.set(spaces.data[0].id);
+      location.assign("/");
+    }
+  }, [spaces.data]);
+  const admin = ["admin", "owner"].includes(me.data?.member.role);
+  const item = (href: string, label: string, count = 0) => (
+    <Link href={href} className="nav-link" aria-current={path === href ? "page" : undefined}>
+      <span>{label}</span>
+      {count > 0 && <span className="count">{count}</span>}
+    </Link>
+  );
+  return (
+    <nav className="side">
+      <div className="brand">
+        {appName}
+        <small>{me.data?.workspace.name ?? ""}</small>
+      </div>
+      {(spaces.data?.length ?? 0) > 1 && (
+        <select
+          aria-label="Workspace"
+          value={me.data?.workspace.id ?? ""}
+          onChange={(e) => {
+            workspace.set(e.target.value);
+            location.assign("/");
+          }}
+        >
+          {spaces.data?.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select>
+      )}
+      {item("/", "Agents")}
+      {item("/inbox", "Inbox", me.data?.member.unread)}
+      {item("/work", "Work")}
+      {item("/lists", "Lists")}
+      {item("/schedules", "Schedules")}
+      {item("/skills", "Skills")}
+      {item("/connectors", "Connections")}
+      {item("/rules", "Permissions")}
+      {item("/payments", "Payments")}
+      {admin && item("/admin", "Admin")}
+      {item("/you", "You")}
+      <div className="spacer" />
+      {me.data?.workspace.status === "stopped" && <p className="warning">All agents are stopped.</p>}
+      {me.error && <p className="error">{me.error}</p>}
+      <button className="btn ghost" onClick={signOut}>Sign out</button>
+    </nav>
+  );
+}

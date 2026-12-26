@@ -1,0 +1,97 @@
+"""The api: what the console, scripts and MCP clients talk to.
+
+It can read and write a member's own workspace and queue work. It cannot approve anything, read a
+secret, or reach the guard: it has no credentials for any of that.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request
+from starlette.routing import Route
+
+from app import slack_in
+from app.api import agents, mcp_server, work, workspace
+from app.db import Db, J, make_engine
+from app.settings import Settings, get_settings
+from app.web import auth
+from app.web.http import setup
+from app.web.logging import configure_logging
+from app.web.ratelimit import Limiter, connect_cache
+from app.web.telemetry import configure_tracing
+
+
+def create_app(
+    st: Settings, *, db: Db | None = None, verifier: auth.TokenVerifier | None = None, redis: Any = None
+) -> FastAPI:
+    st.check("api")
+    db = db or Db(make_engine(st))
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        async with srv.session_manager.run():
+            yield
+        await db.close()
+
+    app = FastAPI(
+        title=st.app_name,
+        lifespan=lifespan,
+        docs_url=None if st.is_prod else "/v1/docs",
+        redoc_url=None,
+        openapi_url=None if st.is_prod else "/v1/openapi.json",
+    )
+    app.state.st, app.state.db = st, db
+    app.state.verifier = verifier or auth.TokenVerifier(st.oidc_issuer, st.oidc_client_id, st.oidc_jwks_url)
+    app.state.limiter = Limiter(redis if redis is not None else connect_cache(st.cache_url))
+    setup(app)
+    for r in (agents.router, work.router, workspace.router):
+        app.include_router(r)
+
+    @app.post("/v1/webhooks/slack")
+    async def slack(request: Request) -> dict[str, Any]:
+        raw = await request.body()
+        secret = st.slack_signing_secret.get_secret_value() if st.slack_signing_secret else ""
+        if not secret or not slack_in.signature_ok(
+            secret,
+            raw,
+            request.headers.get("x-slack-request-timestamp", ""),
+            request.headers.get("x-slack-signature", ""),
+        ):
+            raise HTTPException(401, "the signature does not match")
+        body = json.loads(raw)
+        if body.get("type") == "url_verification":
+            return {"challenge": body.get("challenge")}
+        if body.get("type") == "event_callback" and (event := slack_in.useful(body.get("event") or {})):
+            async with db.anonymous() as tx:
+                await tx.run(
+                    "SELECT receive_slack_event(:e, :t, :p)", e=body["event_id"], t=body["team_id"], p=J(event)
+                )
+        return {"ok": True}
+
+    @app.get("/healthz")
+    async def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/readyz")
+    async def readyz() -> dict[str, str]:
+        async with db.anonymous() as tx:
+            await tx.value("SELECT 1")
+        return {"status": "ok"}
+
+    srv = mcp_server.build(db, st.app_name)
+    # Two exact addresses and not a mount: a mount answers /mcp with a redirect, which would point at this
+    # container's own name instead of the public address.
+    mcp = mcp_server.McpApp(app, srv)
+    app.router.routes += [Route(p, mcp) for p in ("/mcp", "/mcp/")]
+    return app
+
+
+def main() -> FastAPI:
+    st = get_settings()
+    configure_logging("api", st.log_level)
+    configure_tracing(st, "api")
+    return create_app(st)

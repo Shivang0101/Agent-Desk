@@ -1,0 +1,171 @@
+"""Settings, read from environment variables.
+
+Each service is started with only the variables it needs. `check()` refuses to start a service that
+was handed a secret belonging to another one, so a copy-paste mistake cannot quietly undo the split
+between the servers people talk to and the guard that holds secrets and money.
+"""
+
+from __future__ import annotations
+
+import re
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+Service = Literal["api", "worker", "guard", "tools"]
+
+
+class ConfigError(RuntimeError):
+    pass
+
+
+def _text(secret: SecretStr | None) -> str:
+    return secret.get_secret_value() if secret else ""
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        extra="ignore", env_ignore_empty=True
+    )  # an empty line in .env means the default
+
+    app_name: str = "Agent Desk"
+    app_env: Literal["local", "test", "prod"] = "local"
+    log_level: str = "INFO"
+    aws_region: str = "ap-south-1"
+
+    # ---- database
+    db_host: str = "localhost"
+    db_port: int = 5432
+    db_name: str = "app"
+    db_user: str = "app_api"
+    db_password: SecretStr | None = None
+    db_auth: Literal["password", "iam"] = "password"
+    db_ca_file: str | None = None  # RDS certificate bundle; setting it turns on full verification
+    db_pool_size: int = 5
+
+    # ---- cache and queue
+    cache_url: str = ""  # redis:// or rediss://; empty = limits are kept in each process
+    queue_url: str = ""
+    queue_endpoint_url: str | None = None  # ElasticMQ on a laptop; unset on AWS
+
+    # ---- sign-in (any OpenID Connect provider; Cognito on AWS)
+    oidc_issuer: str = ""
+    oidc_jwks_url: str | None = None
+    oidc_client_id: str = ""  # the console's everyday sign-in, accepted by the api
+    oidc_approvals_client_id: str = ""  # the separate approvals sign-in, accepted only by the guard
+    step_up_max_age_s: int = 900  # how fresh that sign-in must be to approve money or change who can
+
+    # ---- addresses
+    console_url: str = "http://localhost:3000"
+    guard_internal_url: str = "http://localhost:8001"
+    guard_public_url: str = "http://localhost:8001"
+    trusted_proxy_hops: int = 0  # how many of our own proxies sit in front (for the caller's address)
+
+    # ---- guard only
+    internal_token: SecretStr | None = None  # shared by the worker and the guard, never the api
+    master_key: SecretStr | None = None
+    kms_key_id: str = ""
+    allow_private_destinations: bool = False  # tests and local connectors only
+
+    # ---- api only
+    slack_signing_secret: SecretStr | None = None
+
+    # ---- worker and guard: model providers
+    anthropic_api_key: SecretStr | None = None
+    openai_api_key: SecretStr | None = None
+    gemini_api_key: SecretStr | None = None
+    xai_api_key: SecretStr | None = None
+    openrouter_api_key: SecretStr | None = None
+    local_model_url: str = "http://localhost:11434/v1"  # Ollama, vLLM or LM Studio on your own machine
+    # Tried in this order; providers without a key are skipped, so any one key is enough.
+    model_main: str = "anthropic:claude-sonnet-5-6, openai:gpt-6.2-sol, gemini:gemini-3.8-flash, xai:grok-4.7"
+    # Smaller jobs. When none of these can answer, the models for the main job are used.
+    model_fast: str = "anthropic:claude-haiku-5-5, openai:gpt-6-luna"
+    model_review: str = "anthropic:claude-haiku-5-5, openai:gpt-6-luna"
+    embedding_model: str = ""  # e.g. openai:text-embedding-3-small; empty = keyword search
+    model_timeout_s: int = 300
+
+    # ---- limits
+    rate_limit_member_per_minute: int = 300
+    rate_limit_workspace_per_minute: int = 1500
+    rate_limit_public_per_minute: int = 60
+    run_max_steps: int = 40
+    run_max_tokens: int = 1_500_000
+    run_max_cost_usd: float = 2.0
+    daily_cost_limit_usd: float = 10.0
+    max_subagents: int = 6
+    max_depth: int = 1
+    max_hops: int = 3
+    max_chain_handoffs: int = 10
+    tool_output_max_chars: int = 30_000
+    compact_after_chars: int = 240_000
+    approval_ttl_s: int = 24 * 3600
+    monitor_window_s: int = 900
+    monitor_max_denials: int = 8
+    monitor_max_flags: int = 5
+    worker_slots: int = 4
+    session_lease_s: int = 60
+
+    otel_endpoint: str = ""
+
+    @property
+    def is_prod(self) -> bool:
+        return self.app_env == "prod"
+
+    def check(self, service: Service) -> Settings:
+        """Refuse to start with a wrong or unsafe configuration."""
+        wrong: list[str] = []
+        guard_only = {"MASTER_KEY": self.master_key, "KMS_KEY_ID": self.kms_key_id}
+        if service != "guard":
+            wrong += [
+                f"{name} belongs to the guard; remove it from the {service}" for name, v in guard_only.items() if v
+            ]
+        if service == "api":
+            if self.internal_token:
+                wrong.append(
+                    "INTERNAL_TOKEN must not be given to the api: with it, the api could act as the worker"
+                )
+            keys = (
+                self.anthropic_api_key,
+                self.openai_api_key,
+                self.gemini_api_key,
+                self.xai_api_key,
+                self.openrouter_api_key,
+            )
+            if any(keys):
+                wrong.append("model provider keys belong to the worker and the guard, not the api")
+        if service in ("api", "worker", "guard") and self.db_user != f"app_{service}":
+            wrong.append(f"DB_USER must be app_{service} for the {service}, not {self.db_user}")
+        if service in ("worker", "guard") and not re.fullmatch(r"[\w-]{16,}=*", _text(self.internal_token)):
+            wrong.append("INTERNAL_TOKEN is missing or not a real secret; the setup command makes one")
+        if service == "guard" and not self.kms_key_id and not re.fullmatch(r"[\w-]{43}=", _text(self.master_key)):
+            wrong.append("MASTER_KEY is missing or not a real key; the setup command makes one (AWS: KMS_KEY_ID)")
+        if service in ("api", "guard"):
+            if not self.oidc_issuer:
+                wrong.append("OIDC_ISSUER is required")
+            needed = self.oidc_client_id if service == "api" else self.oidc_approvals_client_id
+            if not needed:
+                wrong.append("the sign-in client id for this service is missing")
+            if self.oidc_client_id and self.oidc_client_id == self.oidc_approvals_client_id:
+                wrong.append("the everyday and approvals sign-ins must be two different clients")
+        if self.is_prod and service != "tools":
+            if self.db_auth != "iam" or not self.db_ca_file:
+                wrong.append("production needs DB_AUTH=iam and DB_CA_FILE")
+            if self.cache_url and not self.cache_url.startswith("rediss://"):
+                wrong.append("production needs an encrypted cache connection (rediss://)")
+            if service in ("api", "guard") and not self.oidc_issuer.startswith("https://"):
+                wrong.append("production needs an https OIDC_ISSUER")
+            if service == "guard" and (not self.kms_key_id or self.allow_private_destinations):
+                wrong.append("production needs KMS_KEY_ID, and must not allow private destinations")
+            if service == "worker" and not self.queue_url:
+                wrong.append("production needs QUEUE_URL")
+        if wrong:
+            raise ConfigError(f"{service} will not start:\n  - " + "\n  - ".join(wrong))
+        return self
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

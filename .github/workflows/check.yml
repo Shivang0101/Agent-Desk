@@ -1,0 +1,72 @@
+# Every pull request and every push to main. Uses no secrets and no AWS.
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
+      cache:
+        image: valkey/valkey:9.0
+        ports: ["6379:6379"]
+        options: --health-cmd "valkey-cli ping" --health-interval 5s --health-retries 20
+    defaults:
+      run: { working-directory: backend }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.13" }
+      - run: pipx install uv==0.11.32
+      - run: uv sync --locked
+      - run: uv run ruff check . && uv run ruff format --check .
+      - name: Known vulnerabilities in packages
+        run: uv export --no-dev --no-emit-project --format requirements-txt | uv run pip-audit --requirement /dev/stdin --no-deps --disable-pip
+      - name: Tests, with a real Postgres and Valkey
+        run: uv run pytest
+        env:
+          TEST_CACHE_URL: redis://localhost:6379/0
+
+  console:
+    runs-on: ubuntu-24.04
+    defaults:
+      run: { working-directory: console }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: npm ci --no-fund
+      - run: npm audit --audit-level=high
+      - run: npm run build # checks the types as well
+
+  infra:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with: { tofu_version: "1.13.13", tofu_wrapper: false }
+      - run: infra/check.sh
+      - run: shellcheck infra/*.sh
+
+  images:
+    runs-on: ubuntu-24.04-arm # the same processor as on AWS
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: docker build backend && docker build console

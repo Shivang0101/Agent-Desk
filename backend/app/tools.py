@@ -1,0 +1,266 @@
+"""Every tool an agent can have, in one place.
+
+The worker shows these to the model; the guard looks tools up here again and does not take the
+worker's word for how risky one is.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import re
+from typing import Any
+
+from app.config import load
+from app.domain import Risk, ToolSpec
+from app.safety.netguard import host_of
+
+_TYPES: dict[str, Any] = {
+    "string": str,
+    "integer": int,
+    "number": (int, float),
+    "boolean": bool,
+    "array": list,
+    "object": dict,
+}
+
+
+def obj(required: list[str], **properties: Any) -> dict[str, Any]:
+    return {"type": "object", "properties": properties, "required": required, "additionalProperties": False}
+
+
+def validate_args(schema: dict[str, Any], args: dict[str, Any]) -> str | None:
+    """A small check of the parts of JSON Schema our tools use. Returns what is wrong, or None."""
+    props, required = schema.get("properties", {}), schema.get("required", [])
+    for key in required:
+        if key not in args or (args[key] is None and props.get(key, {}).get("type") in _TYPES.keys()):
+            return f"missing '{key}'"
+    for key, value in args.items():
+        if key not in props:
+            if schema.get("additionalProperties") is False:
+                return f"unknown argument '{key}'"
+        elif value is not None and (wrong := _wrong(props[key], value)):
+            return f"'{key}' {wrong}"
+    return None
+
+
+def _wrong(schema: dict[str, Any], value: Any) -> str | None:
+    kind = schema.get("type")
+    if isinstance(kind, str) and kind in _TYPES:
+        if not isinstance(value, _TYPES[kind]) or (kind in ("integer", "number") and isinstance(value, bool)):
+            return f"must be a {kind}"
+        if kind == "object" and (inside := validate_args(schema, value)):
+            return f"is wrong inside: {inside}"
+        if kind == "array" and (item := schema.get("items")):
+            for x in value:
+                if wrong := _wrong(item, x):
+                    return f"holds something that {wrong}"
+    if (allowed := schema.get("enum")) and value not in allowed:
+        return f"must be one of {allowed}"
+    return None
+
+
+S = {"type": "string"}
+
+
+def _s(description: str) -> dict[str, str]:
+    return {"type": "string", "description": description}
+
+
+ALL: list[ToolSpec] = [
+    # ---- run by the worker
+    ToolSpec(
+        name="load_skill",
+        risk=Risk.READ,
+        repeatable=True,
+        description="Read the full instructions of a skill listed in your system prompt before following it.",
+        input_schema=obj(["name"], name=S),
+    ),
+    ToolSpec(
+        name="remember",
+        risk=Risk.WRITE,
+        description="Save a lasting fact or preference about the person you work for. Only they can see it.",
+        input_schema=obj(["content"], content=S),
+    ),
+    ToolSpec(
+        name="search_memory",
+        risk=Risk.READ,
+        repeatable=True,
+        description="Search what you have saved about this person.",
+        input_schema=obj(["query"], query=S),
+    ),
+    ToolSpec(
+        name="save_skill",
+        risk=Risk.CONFIG,
+        description="Save a procedure you just carried out as a skill every agent in the workspace can use. "
+        "Only when your human asks for it. Write clear numbered steps.",
+        input_schema=obj(["name", "description", "body"], name=S, description=S, body=S),
+    ),
+    ToolSpec(
+        name="save_to_list",
+        risk=Risk.WRITE,
+        repeatable=True,
+        description="Keep things you find, such as leads, on a list your human can open and download. `key` is what makes "
+        "a row unique, best a web address: a row saved before is updated, not added. The answer says which are new.",
+        input_schema=obj(
+            ["list", "rows"],
+            list=_s("the list's name, e.g. leads"),
+            rows={"type": "array", "items": obj(["key", "data"], key=S, data={"type": "object"})},
+        ),
+    ),
+    ToolSpec(
+        name="read_list",
+        risk=Risk.READ,
+        repeatable=True,
+        description="Read the newest rows of a list, for example to skip what you already have.",
+        input_schema=obj(["list"], list=S, limit={"type": "integer"}),
+    ),
+    ToolSpec(
+        name="notify_human",
+        risk=Risk.WRITE,
+        description="Send your human a short progress update while you keep working.",
+        input_schema=obj(["text"], text=S),
+    ),
+    ToolSpec(
+        name="start_task",
+        risk=Risk.WRITE,
+        description="Start a separate background task for yourself. Its report arrives in this conversation.",
+        input_schema=obj(["title", "goal"], title=S, goal=S),
+    ),
+    ToolSpec(
+        name="ask_agent",
+        risk=Risk.WRITE,
+        description="Ask another agent in this workspace for help. Its answer arrives later as a new message.",
+        input_schema=obj(["agent", "message"], agent=S, message=S),
+    ),
+    ToolSpec(
+        name="split_work",
+        risk=Risk.WRITE,
+        runs_in="engine",
+        description="Do several independent parts of a job at once, each by a short-lived helper with your tools. "
+        "Waits for all of them and returns their results.",
+        input_schema=obj(["tasks"], tasks={"type": "array", "items": obj(["task"], task=S, context=S)}),
+    ),
+    # ---- run by the guard
+    ToolSpec(
+        name="web_fetch",
+        risk=Risk.READ,
+        runs_in="guard",
+        repeatable=True,
+        description="Fetch a public web page and return its text.",
+        input_schema=obj(["url"], url=S),
+    ),
+    ToolSpec(
+        name="check_connections",
+        risk=Risk.READ,
+        runs_in="guard",
+        repeatable=True,
+        description="List the apps you are connected to and whether any need to be reconnected.",
+        input_schema=obj([]),
+    ),
+    ToolSpec(
+        name="list_payees",
+        risk=Risk.READ,
+        runs_in="guard",
+        repeatable=True,
+        source="payouts",
+        description="List who you may pay, and how much is left of your limits.",
+        input_schema=obj([]),
+    ),
+    ToolSpec(
+        name="pay_vendor",
+        risk=Risk.SPEND,
+        runs_in="guard",
+        repeatable=True,
+        source="payouts",
+        description="Pay a saved payee, within your limits. A person always has to approve it first.",
+        input_schema=obj(
+            ["payee", "amount", "purpose"],
+            payee=S,
+            currency=S,
+            purpose=_s("What this pays for, e.g. an invoice number"),
+            amount={"type": "number", "description": "In whole currency units, e.g. rupees, not paise"},
+        ),
+    ),
+    ToolSpec(
+        name="request_payment",
+        risk=Risk.EXTERNAL,
+        runs_in="guard",
+        repeatable=True,
+        source="checkout",
+        description="Create a payment page for a customer and return its link. Share the link yourself; nobody is charged "
+        "until the customer pays.",
+        input_schema=obj(
+            ["customer", "amount", "description"],
+            customer=S,
+            currency=S,
+            description=_s("What the customer is paying for"),
+            amount={"type": "number", "description": "In whole currency units, e.g. rupees, not paise"},
+        ),
+    ),
+    ToolSpec(
+        name="refund_payment",
+        risk=Risk.SPEND,
+        runs_in="guard",
+        repeatable=True,
+        source="checkout",
+        description="Give a customer back all or part of what they paid. A person always has to approve it first.",
+        input_schema=obj(
+            ["request_id", "reason"],
+            request_id=S,
+            reason=_s("Why, in a few words"),
+            amount={
+                "type": "number",
+                "description": "In whole currency units. Leave out to refund all that is left",
+            },
+        ),
+    ),
+    ToolSpec(
+        name="check_payment",
+        risk=Risk.READ,
+        runs_in="guard",
+        repeatable=True,
+        source="checkout",
+        description="Check whether a customer has paid a payment request.",
+        input_schema=obj(["request_id"], request_id=S),
+    ),
+]
+BY_NAME = {t.name: t for t in ALL}
+
+
+def never_allowed(tool: str) -> str | None:
+    for rule in load("policy.yaml")["never"]:
+        if fnmatch.fnmatchcase(tool.lower(), rule["pattern"]):
+            return rule["reason"]
+    return None
+
+
+def looks_like_money(tool: str) -> bool:
+    p, name = load("policy.yaml"), tool.lower()
+    return not any(fnmatch.fnmatchcase(name, x) for x in p["money_exempt"]) and any(
+        fnmatch.fnmatchcase(name, x) for x in p["money_words"]
+    )
+
+
+def connector_risk(tool: str, read_only: bool | None, destructive: bool | None) -> Risk:
+    if looks_like_money(tool):
+        return Risk.SPEND
+    if read_only:
+        return Risk.READ
+    return Risk.DESTRUCTIVE if destructive else Risk.EXTERNAL
+
+
+def connector_tool_name(connector: str, tool: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_-]", "_", f"mcp_{connector}_{tool}")[:64]
+
+
+def destination(spec: ToolSpec, args: dict[str, Any]) -> str:
+    """Where an action goes. Consent given for one destination does not cover another."""
+    if spec.name == "web_fetch":
+        return host_of(str(args.get("url", ""))) or "*"
+    if spec.name == "refund_payment":
+        return f"payment:{args.get('request_id')}"
+    if spec.name == "pay_vendor":
+        return f"payee:{str(args.get('payee', '')).strip().lower()}"
+    if spec.source.startswith("mcp:"):
+        return f"connector:{spec.source.split(':')[1]}"
+    return "*"

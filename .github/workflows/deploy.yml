@@ -1,0 +1,82 @@
+# Puts the main branch on AWS, after the checks passed. Does nothing until the repository variables from
+# `tofu output github_settings` are set. There is no AWS key here: GitHub vouches for this run, and AWS
+# hands out access for an hour.
+name: deploy
+
+on:
+  workflow_run:
+    workflows: [check]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy # one at a time, never cut off half way
+  cancel-in-progress: false
+
+jobs:
+  newest: # the checks of an older commit can finish last; they must not put the older version back
+    if: vars.AWS_DEPLOY_ROLE != '' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-24.04
+    permissions: { actions: read }
+    outputs:
+      commit: ${{ steps.find.outputs.commit }}
+    steps:
+      - id: find
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs?branch=main&event=push&status=success&per_page=1"
+          echo "commit=$(gh api "$runs" --jq '.workflow_runs[0].head_sha')" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: newest
+    if: needs.newest.outputs.commit == github.event.workflow_run.head_sha
+    runs-on: ubuntu-24.04-arm
+    env:
+      APP: ${{ vars.APP }}
+      REGISTRY: ${{ vars.REGISTRY }}
+      SUBNETS: ${{ vars.SUBNETS }}
+      TASK_FIREWALL: ${{ vars.TASK_FIREWALL }}
+      PUBLIC_ADDRESS: ${{ vars.PUBLIC_ADDRESS }}
+      SITE: ${{ vars.SITE }}
+      TAG: sha-${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+      - name: Build and push the images
+        run: |
+          for part in backend console; do
+            image="$REGISTRY/$APP/$part"
+            aws ecr describe-images --repository-name "$APP/$part" --image-ids "imageTag=$TAG" >/dev/null 2>&1 && continue # a re-run
+            docker build --provenance=false --tag "$image:$TAG" "$part"
+            docker push "$image:$TAG"
+          done
+      - name: Stop if an image has a critical, known weakness
+        run: |
+          for part in backend console; do
+            for _ in 1 2 3 4 5; do # the scan starts a moment after the push, and waiting for it fails until then
+              aws ecr wait image-scan-complete --repository-name "$APP/$part" --image-id "imageTag=$TAG" && break
+              sleep 5
+            done
+            n=$(aws ecr describe-image-scan-findings --repository-name "$APP/$part" --image-id "imageTag=$TAG" \
+              --query 'imageScanFindings.findingSeverityCounts.CRITICAL' --output text)
+            if [ "$n" != None ] && [ "$n" -gt 0 ]; then echo "::error::$part has $n critical weaknesses"; exit 1; fi
+          done
+      - name: Migrate and update the services
+        run: infra/deploy.sh "$TAG"
+      - name: Is it answering?
+        run: |
+          curl -fsS --retry 10 --retry-delay 6 --retry-all-errors "$SITE/healthz"
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$SITE/v1/me")" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$SITE/guard/approvals")" = 401
+          echo "Live: $SITE ($TAG)" >> "$GITHUB_STEP_SUMMARY"

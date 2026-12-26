@@ -1,0 +1,21 @@
+# Rules that hold in every workspace, before any rule a person can write. If this file cannot be
+# read, the guard does not start.
+
+# Never done by an agent, whoever approves. Patterns match tool names.
+never:
+  - { pattern: "*change_password*", reason: "Passwords are changed by a person." }
+  - { pattern: "*reset_password*", reason: "Passwords are reset by a person." }
+  - { pattern: "*trade*", reason: "Agents never trade securities." }
+  - { pattern: "*place_order_stock*", reason: "Agents never trade securities." }
+  - { pattern: "*transfer_between_accounts*", reason: "Agents never move money between your own accounts." }
+  - { pattern: "*withdraw*", reason: "Agents never withdraw funds." }
+  - { pattern: "*crypto*send*", reason: "Agents never send crypto." }
+  - { pattern: "*delete_account*", reason: "Accounts are deleted by a person." }
+
+# A connected app's tool whose name looks like it moves money is refused: money moves only through
+# pay_vendor, which has limits, a named payee and a person's approval. A list of names cannot catch
+# everything, so also choose the tools an agent may use when connecting an app that handles money.
+money_words: ["*payout*", "*transfer*", "*send_money*", "*charge*", "*refund*", "*purchase*", "*wire_*", "pay", "pay_*", "*_pay", "*_pay_*",
+              "*send_payment*", "*make_payment*", "*create_payment*", "*capture_payment*"]
+# These only read, or ask someone else to pay.
+money_exempt: ["*payment_link*", "list_*", "get_*", "fetch_*", "search_*", "*_list_*", "*_get_*", "*_fetch_*", "*_search_*"]

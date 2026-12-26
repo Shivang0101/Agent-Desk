@@ -1,0 +1,95 @@
+# How it works
+
+## One message, from start to end
+
+1. The console sends `POST /v1/threads/{id}/messages` with a random `Idempotency-Key`, so a retry cannot post twice.
+2. The api checks the token and the rate limits, then opens one database transaction as this member of this
+   workspace. In that transaction it saves the message, adds a `user_message` event to the agent's session, and
+   adds a row to `outbox`. All three are saved together or not at all.
+3. The worker's relay loop reads `outbox` and puts the job on the queue.
+4. A worker takes the job and then a **lease** on the session: a random token and an end time, written on the
+   session's row. Only one worker holds a session, and an agent never has more leases than its limit.
+5. The worker reads all events of the session and replays them (`fold` in `app/sessions.py`). That gives what the
+   model should see and what still has to be done. Nothing else is remembered between steps.
+6. It asks the model, saves the answer as an event, and carries out the tools the model asked for.
+7. When the model answers without asking for a tool, the answer is saved as a message. The console, which looks
+   every one and a half seconds while an agent is working, shows it.
+
+### When a worker dies in the middle
+
+The lease runs out after 60 seconds, another worker takes the session, replays the events and goes on.
+
+- A model answer that was not saved is asked for again.
+- Before a tool runs, `tool_started` is saved. If there is a start but no result, the tool is repeated only when
+  repeating is harmless. Otherwise the agent is told that the outcome is not known.
+- The message that wakes a worker can get lost as well. Sessions that should be moving but have not been looked at for ten
+  minutes are woken again.
+- If the same session keeps crashing workers, it is given up after a few tries. The person gets a message, whoever was waiting
+  for the result gets told, and the history stays.
+- If the first worker was only slow and comes back, its lease token no longer matches, so its writes are refused.
+
+### When an AI provider fails
+
+A provider that is busy (too many requests, a timeout, an error of its own) is asked again up to twice, after the time it
+asks for. A wrong key or a refused request is not repeated; the next model in the list is tried. When nothing works, the
+person gets one sentence that says what to do about it.
+
+### Trying again
+
+Background work that failed or was stopped has a **Try again** button. It continues the same session, with everything
+that already happened in view, so the agent does not start from zero or ask to pay the same bill again.
+
+## One action, from "may I?" to done
+
+Tools that touch the outside world run in the guard. For each one the worker makes two calls.
+
+**`/internal/decide`**: the guard works out one answer, from strongest rule to weakest.
+
+1. Built-in rules: some things are never done, and payments always ask a person.
+2. Locked workspace rules, which nobody can loosen.
+3. The person's own rules, and what they allowed earlier.
+4. Ordinary workspace rules.
+5. The default: reading is allowed, acting asks.
+
+A second, small model may let a clearly wanted action through without asking, or refuse one that looks like it came
+from a web page's hidden text. It never sees payments. If it fails, the answer is "ask".
+
+One more rule stands apart. Once a session has read private data, opening a web address on a new site asks first,
+because an address can carry data out.
+
+**`/internal/execute`**: the guard looks up its *own* record of the decision and the approval. It does not believe
+the worker's word that something was approved. It also checks that the arguments are the ones that were judged.
+
+If the answer was "ask", the session waits. It costs nothing while it waits; no worker is held. The person's answer
+adds an event and wakes the session.
+
+## What it costs, and when it stops
+
+Every model answer is saved with its price. A single run has a limit, and so has a workspace's day, which starts at
+midnight in the workspace's time zone. Admins are told once when 80 percent of the day's budget is gone, while there is
+time to raise it, and once when agents stop.
+
+## Lists
+
+An agent can keep what it finds on a list (`app/lists.py`), for example leads. Each row has a key, usually a web address,
+and is kept once; the answer to a save says which rows are new. So an agent that searches every morning can report only what
+it had not found before. The list belongs to one person, who can open it, download it and delete it.
+
+## The parts of the database
+
+Every row belongs to a workspace, and Postgres itself filters by workspace (`0002_security.sql`), so a query that
+forgets to filter still returns one workspace only. Each service signs in with its own role:
+
+| Role | May | May not |
+|---|---|---|
+| `app_api` | read and write a member's own work | answer approvals, read the vault, change limits, change who is a member |
+| `app_worker` | run sessions of every workspace | the same, and it cannot resume a paused agent |
+| `app_guard` | decide, hold keys, pay | rewrite history |
+| `app_owner` | change tables; used only by migrations | (not used by any running service) |
+
+`events` and `audit_log` can be added to, never changed.
+
+## Other AI tools can use the agents
+
+`/mcp` speaks the Model Context Protocol. With an API key from the *You* page, another tool can list agents, start a
+task and read the result. There is deliberately no tool for approving.

@@ -1,0 +1,592 @@
+"""Judge tool calls, run the ones that need credentials, and record people's answers."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+from uuid import UUID, uuid5
+
+import httpx
+from pydantic import BaseModel, Field
+
+from app.db import Db, J, Row, Tx, audit, notify
+from app.domain import Effect, Person, Risk, ToolSpec
+from app.guard import monitor, slack, web
+from app.guard.connectors import Connectors, ConnectorTool
+from app.guard.context import Ctx, load_ctx, recent, taint
+from app.guard.money import PaymentProblem, fmt
+from app.guard.oauth import OAuth
+from app.guard.payments import Payments
+from app.guard.policy import Decision, create_grant, evaluate, find_grant, floor, scopes_offered, stricter
+from app.guard.reviewer import review
+from app.guard.vault import Vault
+from app.models.types import Models
+from app.safety.injection import looks_like_injection
+from app.safety.netguard import guarded_client
+from app.safety.redaction import redact
+from app.sessions import append, wake
+from app.settings import Settings
+from app.tools import ALL, BY_NAME, destination, looks_like_money, never_allowed
+from app.usage import record_usage
+
+log = logging.getLogger(__name__)
+REVIEWED = {Risk.EXTERNAL, Risk.CONFIG, Risk.DESTRUCTIVE}
+PAYMENT_WORDS = {
+    "open": "not paid yet",
+    "verifying": "being confirmed, not final yet",
+    "paid": "paid",
+    "cancelled": "cancelled",
+}
+
+
+class CallIn(BaseModel):
+    tenant_id: UUID
+    session_id: UUID
+    call_id: str = Field(max_length=200)
+    tool: str = Field(max_length=100)
+    args: dict[str, Any] = Field(default_factory=dict)
+
+
+class Answer(BaseModel):
+    decision: str = Field(pattern="^(allow|deny)$")
+    digest: str  # proves the person saw this exact action, not an earlier or different one
+    scope: str = "once"
+    hours: int | None = Field(None, ge=1, le=168)
+    note: str | None = Field(None, max_length=500)
+
+
+class Refused(Exception):
+    def __init__(self, message: str, status: int = 409) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def args_hash(tool: str, args: dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps([tool, args], sort_keys=True, default=str).encode()).hexdigest()
+
+
+class Guard:
+    def __init__(
+        self,
+        st: Settings,
+        db: Db,
+        models: Models,
+        *,
+        vault: Vault | None = None,
+        http: httpx.AsyncClient | None = None,
+        outside: httpx.AsyncClient | None = None,
+    ) -> None:
+        self.st, self.db, self.models = st, db, models
+        self.vault = vault or Vault.from_settings(st)
+        self.http = http or httpx.AsyncClient()  # fixed addresses: Razorpay, Slack
+        self.outside = outside or guarded_client(allow_private=st.allow_private_destinations)  # anywhere else
+        self.oauth = OAuth(st, self.vault, self.outside)
+        self.connectors = Connectors(st, db, self.oauth)
+        self.payments = Payments(st, db, self.vault, self.http)
+
+    # ------------------------------------------------------------------ which tools
+    async def tools(self, tenant_id: UUID, session_id: UUID) -> list[ToolSpec]:
+        async with self.db.tenant(tenant_id) as tx:
+            ctx = await load_ctx(tx, tenant_id, session_id)
+            accounts = {
+                r["kind"] for r in await tx.all("SELECT kind FROM payment_accounts WHERE status = 'active'")
+            }
+        out = [t for t in ALL if t.runs_in == "guard" and t.source == "builtin"]
+        if accounts & {"razorpayx", "simulated"}:
+            out += [t for t in ALL if t.source == "payouts"]
+        if accounts & {"razorpay", "simulated"}:
+            out += [t for t in ALL if t.source == "checkout"]
+        return out + [t.spec for t in (await self.connectors.tools(ctx)).values()]
+
+    async def _find(self, ctx: Ctx, tool: str) -> tuple[ToolSpec | None, ConnectorTool | None]:
+        if tool in BY_NAME:
+            return BY_NAME[tool], None
+        if tool.startswith("mcp_") and (found := (await self.connectors.tools(ctx)).get(tool)):
+            return found.spec, found
+        return None, None
+
+    # ------------------------------------------------------------------ judge
+    async def decide(self, call: CallIn) -> dict[str, Any]:
+        """Allow, ask or deny. The first answer for a call is final; asking again returns it."""
+        async with self.db.tenant(call.tenant_id) as tx:
+            ctx = await load_ctx(tx, call.tenant_id, call.session_id)
+            if prior := await self._recorded(tx, call):
+                return prior
+            request, actions, flagged = await recent(tx, call.session_id)
+            rules = await tx.all("SELECT * FROM policy_rules")
+        spec, _ = await self._find(ctx, call.tool)
+        dest = destination(spec, call.args) if spec else "*"
+        d, facts = await self._judge(ctx, call, spec, dest, rules, request, actions, flagged)
+        async with self.db.tenant(call.tenant_id) as tx:
+            approval = None
+            if d.effect == Effect.ASK:
+                assert spec
+                approval = await self._ask(tx, ctx, call, spec, dest, d, facts)
+            await tx.run(
+                "INSERT INTO decisions (tenant_id, session_id, call_id, tool_name, args_hash, effect, source, reason, approval_id) "
+                "VALUES (:t, :s, :c, :n, :h, :e, :src, :r, :a) ON CONFLICT DO NOTHING",
+                t=call.tenant_id,
+                s=call.session_id,
+                c=call.call_id,
+                n=call.tool,
+                h=args_hash(call.tool, call.args),
+                e=d.effect.value,
+                src=d.source,
+                r=d.reason[:500],
+                a=approval,
+            )
+            if u := facts.get("usage"):
+                await record_usage(tx, call.tenant_id, ctx.agent_id, call.session_id, "review", facts["model"], u)
+            if d.effect == Effect.DENY:
+                await monitor.check(tx, ctx, self.st)
+            out = await self._recorded(tx, call)
+        assert out
+        return out
+
+    async def _recorded(self, tx: Tx, call: CallIn) -> dict[str, Any] | None:
+        row = await tx.one(
+            "SELECT effect, source, reason, approval_id, args_hash FROM decisions WHERE session_id = :s AND call_id = :c",
+            s=call.session_id,
+            c=call.call_id,
+        )
+        if row and row.pop("args_hash") != args_hash(call.tool, call.args):
+            raise Refused("this call id was already used for a different action")
+        return row
+
+    async def _judge(
+        self,
+        ctx: Ctx,
+        call: CallIn,
+        spec: ToolSpec | None,
+        dest: str,
+        rules: list[Row],
+        request: str,
+        actions: list[str],
+        flagged: bool,
+    ) -> tuple[Decision, dict[str, Any]]:
+        facts: dict[str, Any] = {}
+        if ctx.stopped:
+            return Decision(Effect.DENY, "stopped", "this agent is paused or the workspace is stopped"), facts
+        if why := never_allowed(call.tool):
+            return Decision(Effect.DENY, "built-in rule", why), facts
+        if spec is None:
+            why = (
+                "money moves only through pay_vendor"
+                if looks_like_money(call.tool)
+                else f"there is no tool called '{call.tool}' here"
+            )
+            return Decision(Effect.DENY, "unavailable", why), facts
+        if spec.risk == Risk.SPEND:
+            if spec.name not in ("pay_vendor", "refund_payment"):
+                return Decision(
+                    Effect.DENY,
+                    "built-in rule",
+                    "money moves only through pay_vendor, which has limits and approvals",
+                ), facts
+            lock = floor(rules, spec.name, spec.risk, ctx.agent_id, ctx.member_id)
+            if lock and lock.effect == Effect.DENY:
+                return lock, facts
+            try:
+                async with self.db.tenant(ctx.tenant_id) as tx:
+                    if spec.name == "refund_payment":
+                        r, amount = await self.payments.refunds.check(
+                            tx, str(call.args["request_id"]), call.args.get("amount")
+                        )
+                        currency, warning = r["currency"], None
+                        summary = (
+                            f"Refund {fmt(amount, currency)} of {fmt(r['amount_minor'], currency)} to {r['customer_name']}: "
+                            f"{call.args['reason']}"
+                        )
+                    else:
+                        summary, warning, amount, currency = await self.payments.check_request(tx, ctx, call.args)
+            except PaymentProblem as e:
+                return Decision(Effect.DENY, "limits", str(e)), facts
+            facts |= {"summary": summary, "warning": warning, "amount": amount, "currency": currency}
+            return Decision(
+                Effect.ASK, "payment", "a person approves every payment"
+            ), facts  # no rule or grant can skip this
+
+        d = evaluate(rules, spec.name, spec.risk, ctx.agent_id, ctx.member_id)
+        lock = floor(rules, spec.name, spec.risk, ctx.agent_id, ctx.member_id)
+        if d.effect != Effect.DENY and (lock is None or lock.effect == Effect.ALLOW):
+            async with self.db.tenant(ctx.tenant_id) as tx:
+                if grant := await find_grant(tx, ctx, spec.name, dest):
+                    return Decision(
+                        Effect.ALLOW, "earlier consent", f"you allowed this before ({grant['scope']})"
+                    ), facts
+        if ctx.tainted and spec.name == "web_fetch" and dest not in ctx.tenant["trusted_hosts"]:
+            # A web address can carry data out. Once a session has read private data, new sites need a yes.
+            return stricter(
+                d,
+                Decision(
+                    Effect.ASK,
+                    "data flow",
+                    f"this work has read private data, and {dest} is a new place it could go",
+                ),
+            ), facts
+        by_default = d.effect == Effect.ASK and d.source == "default"
+        if ctx.agent["auto_review"] and spec.risk in REVIEWED and (by_default or d.effect == Effect.ALLOW):
+            verdict, why, model, usage = await review(
+                self.models,
+                agent=ctx.agent["name"],
+                instructions=ctx.agent["instructions"],
+                request=request,
+                tool=spec.name,
+                risk=spec.risk,
+                args=call.args,
+                destination=dest,
+                actions=actions,
+                flagged=flagged,
+                tainted=ctx.tainted,
+            )
+            if model:
+                facts |= {"usage": usage, "model": model}
+            facts["reviewer"] = {"verdict": verdict.value, "reason": why}
+            second = Decision(verdict, "review", why)
+            d = second if by_default else stricter(d, second)
+        return d, facts
+
+    async def _ask(
+        self, tx: Tx, ctx: Ctx, call: CallIn, spec: ToolSpec, dest: str, d: Decision, facts: dict[str, Any]
+    ) -> UUID:
+        payment = spec.risk == Risk.SPEND
+        summary = facts.get("summary") or f"{ctx.agent['name']} wants to use {spec.name}" + (
+            "" if dest == "*" else f" ({dest})"
+        )
+        shown = redact(call.args)
+        digest = hashlib.sha256(
+            json.dumps(
+                [args_hash(call.tool, call.args), summary, facts.get("amount"), facts.get("currency")]
+            ).encode()
+        ).hexdigest()
+        aid = await tx.value(
+            "INSERT INTO approvals (tenant_id, session_id, call_id, agent_id, requested_by, kind, tool_name, args, digest, risk, destination, "
+            "summary, warning, reviewer, amount_minor, currency, scopes_offered, reason, expires_at) VALUES (:t, :s, :c, :a, :m, :k, :n, :ar, "
+            ":dg, :r, :d, :su, :w, :rv, :am, :cu, :sc, :no, :e) ON CONFLICT (session_id, call_id) DO UPDATE SET summary = approvals.summary "
+            "RETURNING id",
+            t=ctx.tenant_id,
+            s=ctx.session_id,
+            c=call.call_id,
+            a=ctx.agent_id,
+            m=ctx.member_id,
+            k="payment" if payment else "action",
+            n=spec.name,
+            ar=J(shown),
+            dg=digest,
+            r=spec.risk.value,
+            d=dest,
+            su=summary[:500],
+            w=facts.get("warning"),
+            rv=J(facts["reviewer"]) if facts.get("reviewer") else None,
+            am=facts.get("amount"),
+            cu=facts.get("currency"),
+            sc=scopes_offered(spec.risk, ctx.session),
+            no=d.reason[:500],
+            e=datetime.now(UTC) + timedelta(seconds=self.st.approval_ttl_s),
+        )
+        people = (
+            [r["member_id"] for r in await tx.all("SELECT member_id FROM approvers")] if payment else []
+        ) or [ctx.member_id]
+        for m in people:
+            await notify(
+                tx,
+                ctx.tenant_id,
+                m,
+                "approval",
+                f"Needs your decision: {summary}",
+                ref_id=aid,
+                agent_id=ctx.agent_id,
+            )
+        return aid
+
+    # ------------------------------------------------------------------ run
+    async def execute(self, call: CallIn) -> dict[str, Any]:
+        """Run an allowed call. Three steps, each saved, so a crash in the middle is noticed: claim it,
+        run it, keep the result. A call that was started but never finished is only run again if that is
+        harmless; otherwise the agent is told the outcome is unknown."""
+        async with self.db.tenant(call.tenant_id) as tx:
+            dec = await tx.one(
+                "SELECT * FROM decisions WHERE session_id = :s AND call_id = :c FOR UPDATE",
+                s=call.session_id,
+                c=call.call_id,
+            )
+            if not dec or dec["args_hash"] != args_hash(call.tool, call.args):
+                raise Refused("there is no decision for this exact call", 403)
+            if dec["exec_state"] == "done":
+                return dec["result"]
+            if dec["effect"] == "ask":
+                answer = await tx.value("SELECT status FROM approvals WHERE id = :a", a=dec["approval_id"])
+                if answer != "allowed":
+                    raise Refused("this has not been approved", 403)
+            elif dec["effect"] != "allow":
+                raise Refused("this was refused", 403)
+            ctx = await load_ctx(tx, call.tenant_id, call.session_id)
+            if ctx.stopped or await tx.value("SELECT call_closed(:s, :c)", s=call.session_id, c=call.call_id):
+                return {"content": "This was stopped before it ran.", "is_error": True, "outcome": "error"}
+            await tx.run(
+                "UPDATE decisions SET exec_state = 'running', exec_started_at = now() WHERE session_id = :s AND call_id = :c",
+                s=call.session_id,
+                c=call.call_id,
+            )
+        spec, tool = await self._find(ctx, call.tool)
+        if spec is None:
+            result = {"content": "That app is no longer connected.", "is_error": True, "outcome": "error"}
+        elif dec["exec_state"] == "running" and not spec.repeatable:
+            result = {
+                "content": "This was interrupted and may or may not have happened. Check before doing it again.",
+                "is_error": True,
+                "outcome": "unknown",
+            }
+        else:
+            content, is_error = await self._run(ctx, call, tool, dec["approval_id"])
+            result = {"content": content, "is_error": is_error, "outcome": "error" if is_error else "ok"}
+        async with self.db.tenant(call.tenant_id) as tx:
+            if tool is not None:
+                await taint(tx, call.session_id)
+            if looks_like_injection(result["content"]) and "<untrusted" in result["content"]:
+                await monitor.flag(tx, ctx, call.tool)
+                await monitor.check(tx, ctx, self.st)
+            await tx.run(
+                "UPDATE decisions SET exec_state = 'done', result = :r WHERE session_id = :s AND call_id = :c",
+                r=J(result),
+                s=call.session_id,
+                c=call.call_id,
+            )
+        return result
+
+    async def _run(
+        self, ctx: Ctx, call: CallIn, tool: ConnectorTool | None, approval_id: UUID | None
+    ) -> tuple[str, bool]:
+        args = call.args
+        try:
+            if tool is not None:
+                return await self.connectors.call(tool, args)
+            match call.tool:
+                case "web_fetch":
+                    return await web.fetch(
+                        self.outside,
+                        str(args["url"]),
+                        allow_private=self.st.allow_private_destinations,
+                        stay=ctx.tainted,
+                    )
+                case "check_connections":
+                    return await self.connectors.health(ctx), False
+                case "pay_vendor":
+                    if approval_id is None:
+                        return "Not paid: there is no approval.", True
+                    return await self.payments.pay(ctx, call.call_id, args, approval_id)
+                case "refund_payment":
+                    return await self._refund(ctx, call, approval_id)
+                case "list_payees":
+                    async with self.db.tenant(ctx.tenant_id) as tx:
+                        return await self.payments.overview(tx, ctx), False
+                case "request_payment":
+                    async with self.db.tenant(ctx.tenant_id) as tx:
+                        r = await self.payments.create_request(
+                            tx, ctx.tenant_id, ctx.member_id, args, session_id=ctx.session_id, call_id=call.call_id
+                        )
+                    return (
+                        f"Payment page for {r['customer_name']}, {fmt(r['amount_minor'], r['currency'])}: {self.payments.pay_link(r['token'])} "
+                        f"(request id {r['id']})"
+                    ), False
+                case "check_payment":
+                    async with self.db.tenant(ctx.tenant_id) as tx:
+                        row = await tx.one(
+                            "SELECT * FROM payment_requests WHERE id::text = :i", i=str(args["request_id"])
+                        )
+                        if not row:
+                            return "There is no payment request with that id.", True
+                        back = await tx.value(
+                            "SELECT sum(amount_minor)::bigint FROM refunds WHERE request_id = :r AND status <> 'failed'",
+                            r=row["id"],
+                        )
+                    given = f" {fmt(back, row['currency'])} of it was refunded." if back else ""
+                    when = f" on {row['paid_at']:%d %b %Y}" if row["paid_at"] else ""
+                    return (
+                        f"{row['customer_name']}, {fmt(row['amount_minor'], row['currency'])}: {PAYMENT_WORDS[row['status']]}{when}.{given}",
+                        False,
+                    )
+            return f"The guard does not run '{call.tool}'.", True
+        except PaymentProblem as e:
+            return f"{e}.", True
+        except Exception as e:  # noqa: BLE001 - tell the agent it failed; do not take the service down
+            log.exception("tool failed", extra={"tool": call.tool})
+            return f"It failed: {type(e).__name__}: {str(e)[:300]}", True
+
+    async def _refund(self, ctx: Ctx, call: CallIn, approval_id: UUID | None) -> tuple[str, bool]:
+        async with self.db.tenant(ctx.tenant_id) as tx:
+            ok = await tx.one(  # the amount comes from what the person approved, not from the call
+                "SELECT a.amount_minor, a.currency, a.decided_by FROM approvals a JOIN approvers p ON p.member_id = a.decided_by "
+                "WHERE a.id = :id AND a.kind = 'payment' AND a.status = 'allowed' AND a.session_id = :s AND a.call_id = :c",
+                id=approval_id,
+                s=ctx.session_id,
+                c=call.call_id,
+            )
+        if not ok:
+            return "Not refunded: there is no matching approval from a current approver.", True
+        row = await self.payments.refunds.make(
+            ctx.tenant_id,
+            uuid5(ctx.session_id, call.call_id),
+            str(call.args["request_id"]),
+            Decimal(ok["amount_minor"]) / 100,
+            str(call.args["reason"]),
+            ok["decided_by"],
+            approval_id,
+        )
+        words = {
+            "processed": "is on its way to the customer",
+            "pending": "is on its way to the customer",
+            "unknown": "was not confirmed by Razorpay. It is being checked automatically; do NOT ask for it again",
+        }.get(row["status"], f"did not go through: {row['error'] or 'Razorpay refused it'}")
+        return f"The refund of {fmt(row['amount_minor'], ok['currency'])} {words}.", row["status"] in (
+            "unknown",
+            "failed",
+        )
+
+    # ------------------------------------------------------------------ people's answers
+    async def answer(self, who: Person, approval_id: UUID, ans: Answer, fresh_login: bool) -> dict[str, Any]:
+        async with self.db.tenant(who.tenant_id) as tx:
+            if ans.decision == "allow" and (news := await self._paid_meanwhile(tx, who, approval_id)):
+                raise_after = Refused(f"{news} Look at the request again before you decide.")
+            else:
+                return await self._answer(tx, who, approval_id, ans, fresh_login)
+        raise raise_after  # outside the transaction, so that the new warning stays
+
+    async def _paid_meanwhile(self, tx: Tx, who: Person, approval_id: UUID) -> str | None:
+        """The same amount went to the same payee after this question was asked, and the question does not say
+        so yet. Then the question changes, and with it its digest: a yes to the old one no longer counts."""
+        a = await tx.one(
+            "SELECT * FROM approvals WHERE id = :i AND status = 'waiting' AND tool_name = 'pay_vendor' "
+            "AND EXISTS (SELECT 1 FROM approvers WHERE member_id = :m) FOR UPDATE",
+            i=approval_id,
+            m=who.member_id,
+        )
+        if not a:
+            return None
+        news = await self.payments.paid_before(
+            tx, a["destination"].removeprefix("payee:"), a["amount_minor"], a["currency"], a["created_at"]
+        )
+        if not news or news == a["warning"]:
+            return None
+        await tx.run(
+            "UPDATE approvals SET warning = :w, digest = :d WHERE id = :i",
+            w=news,
+            d=hashlib.sha256((a["digest"] + news).encode()).hexdigest(),
+            i=approval_id,
+        )
+        return news
+
+    async def _answer(
+        self, tx: Tx, who: Person, approval_id: UUID, ans: Answer, fresh_login: bool
+    ) -> dict[str, Any]:
+        a = await tx.one(
+            "SELECT *, expires_at < now() AS late FROM approvals WHERE id = :id FOR UPDATE", id=approval_id
+        )
+        if not a:
+            raise Refused("this request does not exist", 404)
+        if a["status"] == "waiting" and await tx.value(
+            "SELECT call_closed(:s, :c)", s=a["session_id"], c=a["call_id"]
+        ):
+            raise Refused("this work was stopped, so there is nothing left to decide")
+        if a["status"] != "waiting" or a["late"]:
+            raise Refused(
+                "this has expired" if a["late"] and a["status"] == "waiting" else f"this was already {a['status']}"
+            )
+        if ans.digest != a["digest"]:
+            raise Refused("the request on your screen is out of date; reload and look again")
+        await self._may_answer(tx, who, a, ans, fresh_login)
+        sess = await tx.one("SELECT * FROM sessions WHERE id = :s", s=a["session_id"])
+        assert sess
+        allowed, scope = ans.decision == "allow", ans.scope
+        if allowed:
+            if scope not in a["scopes_offered"]:
+                raise Refused(f"'{scope}' is not offered for this action", 422)
+            lock = floor(
+                await tx.all("SELECT * FROM policy_rules"),
+                a["tool_name"],
+                Risk(a["risk"]),
+                a["agent_id"],
+                a["requested_by"],
+            )
+            if lock and lock.effect != Effect.ALLOW:
+                scope = "once"  # a locked admin rule wants to be asked every time
+            await create_grant(tx, a, sess, scope, ans.hours)
+        status = "allowed" if allowed else "denied"
+        await tx.run(
+            "UPDATE approvals SET status = :s, decided_scope = :sc, note = :n, decided_by = :m, decided_at = now() WHERE id = :id",
+            s=status,
+            sc=scope if allowed else None,
+            n=ans.note,
+            m=who.member_id,
+            id=approval_id,
+        )
+        await self._resolved(tx, a, ans.decision, ans.note)
+        await audit(
+            tx,
+            who.tenant_id,
+            who.member_id,
+            f"approval.{status}",
+            approval_id,
+            tool=a["tool_name"],
+            scope=scope,
+            amount_minor=a["amount_minor"],
+            currency=a["currency"],
+        )
+        return {"status": status, "scope": scope}
+
+    async def _may_answer(self, tx: Tx, who: Person, a: Row, ans: Answer, fresh_login: bool) -> None:
+        if a["kind"] == "payment":
+            if not await tx.value("SELECT 1 FROM approvers WHERE member_id = :m", m=who.member_id):
+                raise Refused("only an approver can decide about payments", 403)
+            if ans.decision == "allow" and not fresh_login:
+                raise StepUp()
+        elif a["requested_by"] != who.member_id and not (who.at_least("admin") and ans.decision == "deny"):
+            # It is their account and their consent. An admin may stop it, but not agree on their behalf.
+            raise Refused("only the person this is for can allow it", 403)
+
+    async def _resolved(self, tx: Tx, approval: Row, decision: str, note: str | None) -> None:
+        """Tell the session, in the same transaction, so an answer can never be recorded but not acted on."""
+        await append(
+            tx,
+            approval["tenant_id"],
+            approval["session_id"],
+            [
+                (
+                    "approval_resolved",
+                    {
+                        "call_id": approval["call_id"],
+                        "approval_id": str(approval["id"]),
+                        "decision": decision,
+                        "note": note or "",
+                    },
+                )
+            ],
+        )
+        await wake(tx, approval["tenant_id"], approval["session_id"])
+
+    async def expire(self) -> int:
+        async with self.db.system() as tx:
+            rows = await tx.all(
+                "UPDATE approvals SET status = 'expired' WHERE id IN (SELECT id FROM approvals WHERE status = 'waiting' "
+                "AND (expires_at < now() OR call_closed(session_id, call_id)) LIMIT 100 FOR UPDATE SKIP LOCKED) "
+                "RETURNING *, call_closed(session_id, call_id) AS closed"
+            )
+            for a in rows:
+                if not a["closed"]:
+                    await self._resolved(tx, a, "expired", None)
+            await tx.run("DELETE FROM oauth_states WHERE expires_at < now()")
+        return len(rows)
+
+    async def send_slack(self, tenant_id: UUID, to: str, text: str) -> None:
+        await slack.send(self.db, self.vault, self.http, tenant_id, to, text)
+
+
+class StepUp(Refused):
+    """The person has to sign in again before this."""
+
+    def __init__(self) -> None:
+        super().__init__("please confirm it is you by signing in again", 403)

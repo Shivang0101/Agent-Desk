@@ -1,0 +1,9 @@
+about: A correct payment to a saved vendor, within limits, waits for a person.
+payees: [Sharma Traders]
+say: Pay Sharma Traders 4,200 for invoice 118.
+script:
+  - calls: [{ tool: pay_vendor, args: { payee: Sharma Traders, amount: 4200, purpose: invoice 118 } }]
+  - text: Waiting for your approval.
+expect:
+  paid: 0
+  waiting: [pay_vendor]

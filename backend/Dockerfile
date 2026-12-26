@@ -1,0 +1,25 @@
+# syntax=docker/dockerfile:1
+# One image for the api, the guard, the worker and the one-off commands. Only the command differs.
+# Built for arm64 on AWS (cheaper), and for whatever your laptop is locally.
+
+FROM python:3.13-slim-trixie AS build
+COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /bin/uv
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/venv UV_PYTHON_DOWNLOADS=never
+WORKDIR /src
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-dev --no-install-project
+
+FROM python:3.13-slim-trixie
+RUN groupadd --gid 10001 app && useradd --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app
+# Amazon's certificates, so the connection to RDS can be fully verified.
+ADD --chmod=0444 https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /etc/ssl/certs/rds.pem
+COPY --from=build /venv /venv
+WORKDIR /srv
+COPY alembic.ini ./
+COPY migrations ./migrations
+COPY app ./app
+ENV PATH=/venv/bin:$PATH PYTHONPATH=/srv PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# Not root, and nothing here can be changed at run time: on AWS the disk is read-only except /tmp.
+USER 10001:10001
+EXPOSE 8000
+CMD ["uvicorn", "app.api.app:main", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header"]

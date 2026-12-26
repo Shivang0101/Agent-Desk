@@ -1,0 +1,143 @@
+# Everything on your laptop: the same images, database roles, migrations and token checks as on AWS.
+#
+#   make setup && make up && make workspace
+#
+# Then open http://localhost:3000 (WEB_PORT in .env changes the 3000). Read each `environment` block to see what a service can and cannot do:
+# only the guard has the vault key, and the api has neither the vault key nor the internal token.
+
+name: agent-desk
+
+x-backend: &backend
+  build: ./backend
+  image: agent-desk-backend:local
+  read_only: true
+  tmpfs: [/tmp]
+  restart: unless-stopped
+
+x-db: &db
+  DB_HOST: postgres
+  DB_NAME: app
+  DB_AUTH: password
+  APP_NAME: ${APP_NAME:-Agent Desk}
+  CONSOLE_URL: http://localhost:${WEB_PORT:-3000}
+
+x-sign-in: &sign-in
+  OIDC_ISSUER: http://localhost:${SIGN_IN_PORT:-8080}
+  OIDC_JWKS_URL: http://sign-in:8080/.well-known/jwks.json
+  OIDC_CLIENT_ID: console
+  OIDC_APPROVALS_CLIENT_ID: approvals
+  CACHE_URL: redis://cache:6379/0
+
+x-models: &models
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  XAI_API_KEY: ${XAI_API_KEY:-}
+  OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+  LOCAL_MODEL_URL: ${LOCAL_MODEL_URL:-http://host.docker.internal:11434/v1}
+  MODEL_MAIN: ${MODEL_MAIN:-} # empty: the defaults in backend/app/settings.py, which work with any one key
+  MODEL_FAST: ${MODEL_FAST:-}
+  MODEL_REVIEW: ${MODEL_REVIEW:-}
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment: { POSTGRES_DB: app, POSTGRES_PASSWORD: local-admin }
+    ports: ["127.0.0.1:15432:5432"] # only for `make test`; not 5432, where a Postgres of your own may be
+    volumes: [database:/var/lib/postgresql/data]
+    # -h: while it sets itself up the first time, it answers on its own socket but not on the network yet
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d app"], interval: 2s, retries: 60 }
+
+  cache:
+    image: valkey/valkey:9.0
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+
+  queue: # speaks the same language as Amazon SQS
+    image: softwaremill/elasticmq-native:1.7.1
+    volumes: ["./local/elasticmq.conf:/opt/elasticmq.conf:ro"]
+
+  sign-in: # stands in for Cognito
+    <<: *backend
+    command: ["uvicorn", "app.devissuer:main", "--factory", "--host", "0.0.0.0", "--port", "8080"]
+    ports: ["127.0.0.1:${SIGN_IN_PORT:-8080}:8080"]
+    environment:
+      APP_ENV: local
+      OIDC_ISSUER: http://localhost:${SIGN_IN_PORT:-8080}
+      CONSOLE_URL: http://localhost:${WEB_PORT:-3000}
+
+  # ---- run once, in this order
+  database-roles:
+    <<: *backend
+    command: ["python", "-m", "app.cli", "bootstrap-db"]
+    restart: "no"
+    environment:
+      <<: *db
+      DB_ADMIN_USER: postgres
+      DB_ADMIN_PASSWORD: local-admin
+      APP_OWNER_PASSWORD: local-owner
+      APP_API_PASSWORD: local-api
+      APP_WORKER_PASSWORD: local-worker
+      APP_GUARD_PASSWORD: local-guard
+    depends_on: { postgres: { condition: service_healthy } }
+
+  migrate:
+    <<: *backend
+    command: ["python", "-m", "app.cli", "migrate"]
+    restart: "no"
+    environment: { <<: *db, DB_PASSWORD: local-owner }
+    depends_on: { database-roles: { condition: service_completed_successfully } }
+
+  # ---- the product
+  api:
+    <<: *backend
+    environment:
+      <<: [*db, *sign-in]
+      DB_USER: app_api
+      DB_PASSWORD: local-api
+      SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-}
+    depends_on: { migrate: { condition: service_completed_successfully } }
+
+  guard:
+    <<: *backend
+    command: ["uvicorn", "app.guard.app:main", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header"]
+    environment:
+      <<: [*db, *sign-in, *models]
+      DB_USER: app_guard
+      DB_PASSWORD: local-guard
+      MASTER_KEY: ${MASTER_KEY:?run "make setup" first}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?run "make setup" first}
+      GUARD_PUBLIC_URL: http://localhost:${WEB_PORT:-3000}
+    extra_hosts: ["host.docker.internal:host-gateway"] # to reach a model running on this machine
+    depends_on: { migrate: { condition: service_completed_successfully } }
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.worker"]
+    environment:
+      <<: [*db, *models]
+      DB_USER: app_worker
+      DB_PASSWORD: local-worker
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?run "make setup" first}
+      GUARD_INTERNAL_URL: http://guard:8000
+      QUEUE_URL: http://queue:9324/000000000000/jobs
+      QUEUE_ENDPOINT_URL: http://queue:9324
+      AWS_ACCESS_KEY_ID: local # not real; the client library insists on something
+      AWS_SECRET_ACCESS_KEY: local
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+
+  console:
+    build: ./console
+    image: agent-desk-console:local
+    restart: unless-stopped
+    ports: ["127.0.0.1:${WEB_PORT:-3000}:3000"]
+    environment:
+      APP_NAME: ${APP_NAME:-Agent Desk}
+      LOGIN_URL: http://localhost:${SIGN_IN_PORT:-8080}
+      OIDC_CLIENT_ID: console
+      OIDC_APPROVALS_CLIENT_ID: approvals
+      API_URL: http://api:8000 # on AWS the load balancer does this routing, not the console
+      GUARD_URL: http://guard:8000
+
+volumes:
+  database:

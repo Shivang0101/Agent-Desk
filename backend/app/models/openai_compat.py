@@ -1,0 +1,112 @@
+"""Everyone who speaks the OpenAI chat format: OpenAI, Gemini, Grok, OpenRouter, and local servers."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import httpx
+
+from app.domain import Msg, ToolCall
+from app.models.types import ChatRequest, ChatResponse, ProviderError, Usage, post_json
+
+
+def to_messages(system: str, msgs: list[Msg], provider: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = [{"role": "system", "content": system}]
+    for m in msgs:
+        if m.role == "user":
+            out.append({"role": "user", "content": m.content})
+        elif m.role == "tool":
+            out.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": m.tool_call_id,
+                    "content": f"ERROR: {m.content}" if m.is_error else m.content,
+                }
+            )
+        else:
+            msg: dict[str, Any] = {"role": "assistant", "content": m.content or None}
+            if m.raw and m.raw.get("provider") == provider and m.raw.get("tool_calls"):
+                msg["tool_calls"] = m.raw["tool_calls"]  # Gemini signs its tool calls and wants them back as sent
+            elif m.tool_calls:
+                msg["tool_calls"] = [
+                    {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": json.dumps(c.args)}}
+                    for c in m.tool_calls
+                ]
+            out.append(msg)
+    return out
+
+
+async def complete(
+    http: httpx.AsyncClient,
+    provider: str,
+    conf: dict[str, Any],
+    key: str,
+    model: str,
+    req: ChatRequest,
+    timeout: float,
+    extra: dict[str, Any],
+) -> ChatResponse:
+    body: dict[str, Any] = {
+        "model": model,
+        "messages": to_messages(req.system, req.messages, provider),
+        conf.get("max_tokens_param", "max_tokens"): req.max_tokens,
+        **extra,
+    }
+    if req.tools:
+        body["tools"] = [
+            {
+                "type": "function",
+                "function": {"name": t["name"], "description": t["description"], "parameters": t["input_schema"]},
+            }
+            for t in req.tools
+        ]
+    if req.json_mode:
+        body["response_format"] = {"type": "json_object"}
+    data = await post_json(
+        http,
+        f"{conf['base_url']}/chat/completions",
+        json=body,
+        timeout=timeout,
+        headers={"Authorization": f"Bearer {key}"} if key else {},
+    )
+    try:
+        return _read(provider, data)
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError) as e:
+        raise ProviderError(f"an answer in an unknown shape ({type(e).__name__})") from e
+
+
+def _read(provider: str, data: dict[str, Any]) -> ChatResponse:
+    choice = data["choices"][0]
+    if choice.get("finish_reason") in ("length", "content_filter"):
+        raise ProviderError(f"stopped early: {choice['finish_reason']}")
+    msg = choice["message"]
+    raw_calls = msg.get("tool_calls") or []
+    calls = []
+    for c in raw_calls:
+        fn = c["function"]
+        args = json.loads(fn.get("arguments") or "{}")
+        calls.append(ToolCall(id=c.get("id") or "", name=fn["name"], args=args if isinstance(args, dict) else {}))
+    u = data.get("usage") or {}
+    return ChatResponse(
+        text=(msg.get("content") or "").strip(),
+        tool_calls=calls,
+        usage=Usage(
+            tokens_in=int(u.get("prompt_tokens") or 0),
+            tokens_out=int(u.get("completion_tokens") or 0),
+            tokens_cached=int((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0),
+        ),
+        raw={"provider": provider, "tool_calls": raw_calls} if raw_calls else None,
+    )
+
+
+async def embed(http: httpx.AsyncClient, conf: dict[str, Any], key: str, model: str, text: str) -> list[float]:
+    r = await http.post(
+        f"{conf['base_url']}/embeddings",
+        json={"model": model, "input": [text]},
+        timeout=30,
+        headers={"Authorization": f"Bearer {key}"} if key else {},
+    )
+    if r.status_code != 200:
+        raise ProviderError(f"embeddings: HTTP {r.status_code}")
+    return r.json()["data"][0]["embedding"]

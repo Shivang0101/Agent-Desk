@@ -1,0 +1,98 @@
+# Why it is built this way
+
+Each entry: the choice, the reason, what else was possible, and what it costs.
+
+### A separate guard service
+Agents read things strangers wrote. Sooner or later one will be talked into asking for something bad, so the part
+that decides must not be the part that can be talked to. The guard is a small service with its own database role, its
+own sign-in and the only copy of the keys. *Instead:* checks inside the api. Simpler, but then one bug in the largest
+service opens everything. *Cost:* one more service, and two more calls for every action.
+
+### Two sign-ins
+The api and the guard accept tokens from two different sign-in clients. A taken-over api sees everyday tokens all day,
+and none of them can approve a payment. People rarely notice: the second sign-in passes through by itself, and asks
+for the password again only for money, people and rules. *Instead:* one token for both, or a shared key between the services. Then whoever
+holds the api can approve, and the approval proves nothing.
+
+### Python with FastAPI
+The work is mostly waiting for databases and AI providers, which Python's `async` handles well, and the libraries for
+AI work appear in Python first. *Instead:* Go would use less memory. That matters at a size this is not at.
+
+### Postgres for nearly everything
+Work, history, approvals, and search by meaning (pgvector) sit in one database, so they can change in one transaction,
+and there is one thing to back up. *Instead:* a separate vector database. Worth it at millions of memories, not here.
+
+### Row-level security, and plain SQL
+The database enforces who sees what, not only the code. SQL is written by hand, because the rules, locks and
+`SKIP LOCKED` queries that make this safe are easier to check as SQL than through a mapper. SQLAlchemy is used for
+connections and transactions, Alembic for running the numbered files. *Cost:* a renamed column is found by tests, not
+by an editor.
+
+### An agent's session is a list of events
+Nothing is updated; things are added, and replayed. That is what lets any worker continue after a crash, and it gives a
+full record of what an agent did and why. *Cost:* long sessions are summarised so that they fit the model.
+
+### SQS, fed by an outbox table
+Saving to the database and sending to a queue are two steps, and a crash between them would lose or invent work. So
+code only writes to `outbox`, in the same transaction as the change, and a loop passes it on. A job may arrive twice;
+every handler copes. *Instead:* Celery with Redis, which can lose work when Redis restarts, or only Postgres as a queue,
+which would also be fine at this size. SQS adds waiting, retries and a place for failed jobs without a server to run.
+
+### Direct calls to AI providers
+Two short files cover Claude and everyone who speaks OpenAI's format. The next provider in the list takes over when one
+fails. *Instead:* a framework such as LangChain, which hides exactly the parts that matter here: what is sent, what it
+costs, and what happens on failure. *Cost:* new provider features are added by hand.
+
+### A model without a known price is charged at the highest price
+Otherwise a new model looks free, and the daily limit never stops it.
+
+### Asking every second and a half, not streaming
+The console asks for news. *Instead:* a live stream, which needs long connections, a message bus between servers, and
+care at every deploy. *Cost:* answers appear in one piece, up to one and a half seconds late.
+
+### Valkey for rate limits, and only that
+Several servers must share one count. If Valkey is down, each server counts for itself: looser limits, no outage.
+Valkey is the open-source continuation of Redis, and the smaller machine on AWS costs less with it.
+
+### Next.js for the console
+The most common choice for this kind of site. Pages here do little on the server, on purpose: tokens stay in the
+browser and go straight to the api and the guard.
+
+### ECS Fargate, not Kubernetes
+Four containers need to be kept running, updated without a gap, and rolled back when unhealthy. ECS does that with
+nothing to operate. Kubernetes adds a control plane, its own networking and its own permissions, for problems this
+does not have.
+
+### One AWS account, one environment, no NAT gateway
+Containers sit in public subnets with firewall rules that let in only the load balancer. A NAT gateway gives the same
+protection plus one fixed outgoing address, for about 30 dollars a month more; `use_nat_gateway = true` turns it on. A
+second account for testing is the first thing to add when other people depend on this.
+
+### CloudFront without a domain
+Browsers allow the sign-in code only on https, and CloudFront gives a free https address. That is its only job for now.
+
+### OpenTofu, in flat files
+Everything on AWS is in `infra/*.tf`, one file per topic, with one module for the thing that repeats (a service). The
+open-source fork of Terraform, same language. *Instead:* many small modules, better for several teams, harder to read.
+
+### GitHub deploys versions, a person changes infrastructure
+The GitHub role can push an image, run the migration and update a service. It cannot create anything or touch
+permissions. Changes to `infra/` are applied from a laptop, after reading the plan. *Cost:* one manual step.
+
+### Trying again continues the same session
+*Instead:* start the task once more from the beginning. Simpler, but then the agent has forgotten that it already sent
+the first email or asked for the payment. *Cost:* if the history itself is the problem, a new task is the better choice.
+
+### Lists are rows with a key and free columns
+Leads need a name and a website, suppliers a price. One table with a JSON column fits both, and the unique key does the
+real work: nothing is kept twice. *Instead:* a table per use, or a spreadsheet connection. *Cost:* no sorting or
+filtering by column in the database; download it for that.
+
+### Razorpay, test keys only
+One company covers paying vendors (RazorpayX) and getting paid (Checkout) in India. The code refuses live keys. Real
+money needs more than code: agreements, reconciliation with the bank statement, and someone on call.
+
+## Left out, on purpose
+
+Kubernetes, several AWS accounts, a second region, a web firewall and gradual rollouts (later, when there is traffic to
+protect), email, WhatsApp and Teams, voice, client libraries, and computers for agents to use.

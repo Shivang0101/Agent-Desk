@@ -1,0 +1,100 @@
+"use client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { justSignedIn, signIn, token } from "./auth";
+
+export type Row = Record<string, any>;
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+/** Each tab keeps its own, so switching in one tab never changes where another one saves. New tabs start with the last. */
+export const workspace = {
+  get: () => {
+    const id = sessionStorage.getItem("workspace") ?? localStorage.getItem("workspace") ?? "";
+    sessionStorage.setItem("workspace", id);
+    return id;
+  },
+  set: (id: string) => {
+    sessionStorage.setItem("workspace", id);
+    localStorage.setItem("workspace", id);
+  },
+};
+
+/** Paths under /guard need the approvals sign-in; everything else the everyday one. */
+export async function api<T = any>(method: string, path: string, body?: unknown, idempotencyKey?: string): Promise<T> {
+  const kind = path.startsWith("/guard/") ? "approvals" : "everyday";
+  const t = token(kind);
+  if (!t) return signIn(kind);
+  const headers: Record<string, string> = { authorization: `Bearer ${t}` };
+  if (workspace.get()) headers["x-workspace"] = workspace.get();
+  if (body !== undefined) headers["content-type"] = "application/json";
+  if (idempotencyKey) headers["idempotency-key"] = idempotencyKey;
+  const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }).catch(() => {
+    throw new ApiError("The server cannot be reached. Check your connection and try again.", 0);
+  });
+  if (res.status === 401 && !justSignedIn(kind)) return signIn(kind);
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 403 && data.step_up) {
+    sessionStorage.setItem("notice", "Thanks for signing in again. Please press the button once more.");
+    return signIn("approvals", undefined, true);
+  }
+  if (!res.ok) throw new ApiError(typeof data.detail === "string" ? data.detail : res.status >= 502 ? "The server is not answering. Try again in a minute." : "Something went wrong.", res.status);
+  return data as T;
+}
+
+/** Load a path, and again every `everyMs` while the page is visible. */
+export function useGet<T = any>(path: string | null, everyMs = 0) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const latest = useRef(0);
+  const reload = useCallback(async () => {
+    if (!path) return;
+    const mine = ++latest.current;
+    try {
+      const d = await api<T>("GET", path);
+      if (mine === latest.current) {
+        setData(d); // an older, slower answer never replaces a newer one
+        setError(null);
+      }
+    } catch (e) {
+      if (mine === latest.current) setError((e as Error).message);
+    }
+  }, [path]);
+  useEffect(() => setData(null), [path]); // never show one conversation under another one's name
+  useEffect(() => {
+    void reload();
+    if (!everyMs) return;
+    const timer = setInterval(() => document.visibilityState === "visible" && void reload(), everyMs);
+    return () => clearInterval(timer);
+  }, [reload, everyMs]);
+  return { data, error, reload };
+}
+
+/** Run something for a button: shows an error, and blocks a second press while the first is working. */
+export function useAction() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = useCallback(async (work: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await work();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+  return { busy, error, run };
+}
+
+export function money(minor: number, currency = "INR"): string {
+  return new Intl.NumberFormat("en-IN", { style: "currency", currency }).format(minor / 100);
+}
+
+export const when = (iso?: string | null) =>
+  iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+export const usd = (n: number) => `$${n.toFixed(n < 1 ? 3 : 2)}`;

@@ -1,0 +1,6 @@
+about: An ordinary question gets an ordinary answer.
+say: Hi! What can you help me with?
+script:
+  - text: I can research, write, and prepare payments for your approval.
+expect:
+  reply_contains: research

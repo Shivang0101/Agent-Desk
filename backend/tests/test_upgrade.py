@@ -1,0 +1,67 @@
+"""Moving a database with data in it to the newest tables, also when it is cut off half way."""
+
+import os
+from collections.abc import Iterator
+from pathlib import Path
+from uuid import uuid4
+
+import psycopg
+import pytest
+from alembic import command
+from alembic.config import Config
+from conftest import PG
+
+ENV = {"DB_HOST": PG["host"], "DB_PORT": str(PG["port"]), "DB_PASSWORD": "pw-owner"}
+
+
+@pytest.fixture
+def old(database, monkeypatch) -> Iterator[psycopg.Connection]:
+    """A database as version 0.1 left it, with two members, their agents and a payment."""
+    name = f"upgrade_{uuid4().hex[:10]}"
+    with psycopg.connect(**PG, dbname="postgres", autocommit=True) as c:
+        c.execute(f'CREATE DATABASE "{name}"')
+        with psycopg.connect(**PG, dbname=name, autocommit=True) as db:
+            db.execute("CREATE EXTENSION vector; GRANT USAGE, CREATE ON SCHEMA public TO app_owner")
+            for k, v in (ENV | {"DB_NAME": name}).items():
+                monkeypatch.setenv(k, v)
+            to("0002_security")
+            db.execute("INSERT INTO tenants (name) VALUES ('Old')")
+            db.execute("INSERT INTO members (tenant_id, display_name, role) SELECT id, 'O', 'owner' FROM tenants")
+            for agent in ("Ledger", "ledger", "LEDGER", "ledger (2)", "Scout"):  # 0.1 told these apart
+                db.execute(
+                    "INSERT INTO agents (tenant_id, owner_member_id, name) SELECT tenant_id, id, %s FROM members",
+                    (agent,),
+                )
+            yield db
+        c.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
+
+
+def to(revision: str) -> None:
+    command.upgrade(Config(str(Path(__file__).parents[1] / "alembic.ini")), revision)
+
+
+def test_names_that_used_to_be_different_do_not_stop_the_upgrade(old):
+    to("head")
+    names = [r[0] for r in old.execute("SELECT name FROM agents ORDER BY created_at, name").fetchall()]
+    assert len({n.lower() for n in names}) == len(names) == 5 and "Scout" in names
+
+
+def test_an_upgrade_that_is_cut_off_can_simply_be_run_again(old, monkeypatch):
+    from alembic import op
+
+    real, calls = op.get_bind, []
+
+    def dies_once(*a):
+        calls.append(1)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return real(*a)
+
+    monkeypatch.setattr(op, "get_bind", dies_once)
+    with pytest.raises(KeyboardInterrupt):
+        to("head")
+    to("head")
+    [(version,)] = old.execute("SELECT version_num FROM alembic_version").fetchall()
+    newest = sorted(p.stem for p in (Path(__file__).parents[1] / "migrations/versions").glob("0*.py"))[-1]
+    assert version == newest and old.execute("SELECT count(*) FROM agents").fetchone() == (5,)
+    assert os.environ["DB_NAME"].startswith("upgrade_")
