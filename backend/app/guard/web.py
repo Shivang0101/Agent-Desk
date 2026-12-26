@@ -33,8 +33,9 @@ def _address(tag: str, page: str) -> str:
 
 
 def html_to_text(raw: str, page: str = "") -> str:
-    """The readable text of a page; with the page's own address, also where each link goes. Goes through it once from start to end: patterns that look ahead for
-    a closing tag can be made to take hours by a page that never closes any."""
+    """The readable text of a page; with the page's own address, also where each link goes. Goes through it
+    once from start to end: patterns that look ahead for a closing tag can be made to take hours by a page
+    that never closes any."""
     out: list[str] = []
     at, goes_to = 0, ""
     while (tag := raw.find("<", at)) >= 0:
