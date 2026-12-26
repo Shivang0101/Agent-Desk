@@ -41,7 +41,7 @@ class WorkspaceIn(BaseModel):
 
 
 @router.get("/me")
-async def me(tx: Tr, who: Who) -> dict[str, Any]:
+async def me(tx: Tr, who: Who, request: Request) -> dict[str, Any]:
     m = await tx.one(
         "SELECT id, display_name, role, timezone, (SELECT count(*) FROM notifications n WHERE n.member_id = members.id AND n.read_at IS NULL) "
         "AS unread FROM members WHERE id = :m",
@@ -50,7 +50,8 @@ async def me(tx: Tr, who: Who) -> dict[str, Any]:
     t = await tx.one(
         "SELECT id, name, status, timezone, daily_cost_limit_usd::float AS daily_cost_limit_usd, trusted_hosts FROM tenants"
     )
-    return {"member": m, "workspace": t}
+    assert t
+    return {"member": m, "workspace": {**t, "usual_daily_limit_usd": request.app.state.st.daily_cost_limit_usd}}
 
 
 @router.get("/workspaces")
