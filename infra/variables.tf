@@ -38,8 +38,8 @@ variable "model_providers" {
   type        = set(string)
   default     = ["anthropic"]
   validation {
-    condition     = length(var.model_providers) > 0 && alltrue([for p in var.model_providers : contains(["anthropic", "openai", "gemini", "xai", "openrouter"], p)])
-    error_message = "Choose at least one of: anthropic, openai, gemini, xai, openrouter."
+    condition     = length(var.model_providers) > 0 && alltrue([for p in var.model_providers : contains(["anthropic", "openai", "gemini", "xai", "groq", "nvidia", "openrouter"], p)])
+    error_message = "Choose at least one of: anthropic, openai, gemini, xai, groq, nvidia, openrouter."
   }
 }
 

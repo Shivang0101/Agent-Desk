@@ -33,6 +33,8 @@ x-models: &models
   OPENAI_API_KEY: ${OPENAI_API_KEY:-}
   GEMINI_API_KEY: ${GEMINI_API_KEY:-}
   XAI_API_KEY: ${XAI_API_KEY:-}
+  GROQ_API_KEY: ${GROQ_API_KEY:-}
+  NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
   OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
   LOCAL_MODEL_URL: ${LOCAL_MODEL_URL:-http://host.docker.internal:11434/v1}
   MODEL_MAIN: ${MODEL_MAIN:-} # empty: the defaults in backend/app/settings.py, which work with any one key

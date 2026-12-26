@@ -77,10 +77,17 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
     xai_api_key: SecretStr | None = None
+    groq_api_key: SecretStr | None = None
+    nvidia_api_key: SecretStr | None = None
     openrouter_api_key: SecretStr | None = None
     local_model_url: str = "http://localhost:11434/v1"  # Ollama, vLLM or LM Studio on your own machine
-    # Tried in this order; providers without a key are skipped, so any one key is enough.
-    model_main: str = "anthropic:claude-sonnet-5-6, openai:gpt-6.2-sol, gemini:gemini-3.8-flash, xai:grok-4.7"
+    # Tried in this order; providers without a key are skipped, so any one key is enough. The fifth and
+    # later ones are smaller or free: they keep agents going while the better ones are busy.
+    model_main: str = (
+        "anthropic:claude-sonnet-5-6, openai:gpt-6.2-sol, gemini:gemini-3.8-flash, xai:grok-4.7, "
+        "gemini:gemini-3.5-flash-lite, groq:openai/gpt-oss-120b, "
+        "nvidia:nvidia/nemotron-3-ultra-550b-a55b, nvidia:z-ai/glm-5.3-flash"
+    )
     # Smaller jobs. When none of these can answer, the models for the main job are used.
     model_fast: str = "anthropic:claude-haiku-5-5, openai:gpt-6-luna"
     model_review: str = "anthropic:claude-haiku-5-5, openai:gpt-6-luna"
@@ -132,6 +139,8 @@ class Settings(BaseSettings):
                 self.openai_api_key,
                 self.gemini_api_key,
                 self.xai_api_key,
+                self.groq_api_key,
+                self.nvidia_api_key,
                 self.openrouter_api_key,
             )
             if any(keys):
