@@ -73,7 +73,7 @@ jobs:
             if [ "$n" != None ] && [ "$n" -gt 0 ]; then echo "::error::$part has $n critical weaknesses"; exit 1; fi
           done
       - name: Migrate and update the services
-        run: infra/deploy.sh "$TAG"
+        run: bash infra/deploy.sh "$TAG"
       - name: Is it answering?
         run: |
           curl -fsS --retry 10 --retry-delay 6 --retry-all-errors "$SITE/healthz"
