@@ -16,6 +16,7 @@ const SCOPES: Record<string, string> = {
 export function Approval({ a, onDone }: { a: Row; onDone: () => void }) {
   const { busy, error, run } = useAction();
   const [note, setNote] = useState("");
+  const draft = a.tool_name === "draft_message"; // nothing runs: a yes only keeps the message for you to send
   const answer = (decision: "allow" | "deny", scope = "once") =>
     run(async () => {
       await api("POST", `/guard/approvals/${a.id}`, { decision, scope, digest: a.digest, hours: scope === "hours" ? 8 : undefined, note: note || undefined });
@@ -25,20 +26,21 @@ export function Approval({ a, onDone }: { a: Row; onDone: () => void }) {
     <section className="card approval">
       <div className="card-head">
         <h2>{a.summary}</h2>
-        <Badge tone={a.kind === "payment" ? "bad" : "warn"}>{a.kind === "payment" ? "payment" : a.risk}</Badge>
+        <Badge tone={a.kind === "payment" ? "bad" : "warn"}>{draft ? "draft" : a.kind === "payment" ? "payment" : a.risk}</Badge>
       </div>
       {a.amount && <p className="big">{a.amount}</p>}
       {a.warning && <p className="warning">{a.warning}</p>}
-      <p className="muted">Asked by {a.agent} for {a.requested_by_name}, {when(a.created_at)}. {a.reason}.</p>
+      <p className="muted">Asked by {a.agent} for {a.requested_by_name}, {when(a.created_at)}. {a.reason.charAt(0).toUpperCase() + a.reason.slice(1)}.</p>
       {a.reviewer && <p className="muted">Automatic review: {a.reviewer.verdict}. {a.reviewer.reason}</p>}
       <pre>{Object.entries(a.args).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n")}</pre>
+      {draft && /^https?:\/\//.test(a.args.about) && <p><a href={a.args.about} target="_blank" rel="noreferrer nofollow">Open the page it answers</a></p>}
       {a.you_can_allow ? (
         <>
-          <input aria-label="Note" placeholder="Note for the agent (optional)" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+          <input aria-label="Note" placeholder={draft ? "What to change, then press Refuse" : "Note for the agent (optional)"} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
           <div className="row" style={{ marginTop: 10 }}>
             {a.scopes_offered.map((s: string) => (
               <Btn key={s} tone={s === "once" ? "primary" : undefined} disabled={busy} onClick={() => answer("allow", s)}>
-                {a.amount && s === "once" ? `Approve ${a.amount}` : SCOPES[s] ?? s}
+                {draft ? "Approve" : a.amount && s === "once" ? `Approve ${a.amount}` : SCOPES[s] ?? s}
               </Btn>
             ))}
             <Btn tone="danger" disabled={busy} onClick={() => answer("deny")}>Refuse</Btn>

@@ -260,12 +260,13 @@ class Run:
                     continue
                 if c.approval["decision"] != "allow":
                     said = "was not answered in time" if c.approval["decision"] == "expired" else "was turned down"
-                    note = f" They wrote: {c.approval['note']}" if c.approval.get("note") else ""
+                    note = f' They wrote: "{c.approval["note"]}".' if c.approval.get("note") else ""
+                    again = "Do not try it again."
+                    if note and spec.always_asks:  # a draft: the note is what to change
+                        again = "If that says what to change, show them a new version."
                     await self._result(
                         call,
-                        ToolResult(
-                            content=f"Not run: the request {said}.{note} Do not try it again.", is_error=True
-                        ),
+                        ToolResult(content=f"Not run: the request {said}.{note} {again}", is_error=True),
                     )
                     moved = True
                     continue

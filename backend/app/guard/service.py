@@ -180,6 +180,14 @@ class Guard:
                 else f"there is no tool called '{call.tool}' here"
             )
             return Decision(Effect.DENY, "unavailable", why), facts
+        if spec.always_asks:
+            d = evaluate(rules, spec.name, spec.risk, ctx.agent_id, ctx.member_id)
+            facts["summary"] = (
+                f"{ctx.agent['name']} wrote a message for you to send to {str(call.args.get('to'))[:100]}"
+            )
+            if d.effect == Effect.DENY:
+                return d, facts
+            return Decision(Effect.ASK, "draft", "you read every draft. Agents cannot send it; you do"), facts
         if spec.risk == Risk.SPEND:
             if spec.name not in ("pay_vendor", "refund_payment"):
                 return Decision(
@@ -284,7 +292,7 @@ class Guard:
             rv=J(facts["reviewer"]) if facts.get("reviewer") else None,
             am=facts.get("amount"),
             cu=facts.get("currency"),
-            sc=scopes_offered(spec.risk, ctx.session),
+            sc=["once"] if spec.always_asks else scopes_offered(spec.risk, ctx.session),
             no=d.reason[:500],
             e=datetime.now(UTC) + timedelta(seconds=self.st.approval_ttl_s),
         )
@@ -370,6 +378,7 @@ class Guard:
                     return await web.fetch(
                         self.outside,
                         str(args["url"]),
+                        links=bool(args.get("links")),
                         allow_private=self.st.allow_private_destinations,
                         stay=ctx.tainted,
                     )
