@@ -39,6 +39,7 @@ def values(text: str) -> dict[str, str]:
         None,
         "MASTER_KEY=        # locks the vault\r\nINTERNAL_TOKEN=    # proves\r\nGEMINI_API_KEY=mine\r\n",  # 0.2's example, copied by hand
         "MASTER_KEY=\nINTERNAL_TOKEN=\nANTHROPIC_API_KEY=\nGEMINI_API_KEY=mine",
+        "GEMINI_API_KEY=mine\nWEB_PORT=3000\nMY_OWN=1\n",
         "\ufeffGEMINI_API_KEY=mine",  # saved by Notepad
     ],
 )
@@ -48,5 +49,8 @@ def test_setup_fills_in_what_is_missing_and_nothing_else(setup, before):
     settings(
         "guard", master_key=SecretStr(got["MASTER_KEY"]), internal_token=SecretStr(got["INTERNAL_TOKEN"])
     ).check("guard")
+    assert (
+        got["GROQ_API_KEY"] == got["NVIDIA_API_KEY"] == "" and got["WEB_PORT"] == "3000"
+    )  # new settings are added
     assert got["GEMINI_API_KEY"] == ("mine" if before else "")
     assert setup() == made  # a second time changes nothing: a new key could not open the vault

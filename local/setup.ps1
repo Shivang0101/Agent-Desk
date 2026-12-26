@@ -1,5 +1,5 @@
 # Makes .env from .env.example, or fills in what is missing in the one you have. The same as setup.py, for
-# Windows. A secret that is already there is never changed: a new MASTER_KEY could not open what the old one locked.
+# Windows. What is already there is never changed: a new MASTER_KEY could not open what the old one locked.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $target = Join-Path $root '.env'
@@ -26,6 +26,10 @@ foreach ($name in $wanted.Keys) {
     $line = "$name=" + (New-Secret)
     if ($text -match "(?m)^$name=") { $text = $text -replace "(?m)^$name=.*$", $line }
     else { $text = $text + "`n" + $line + "`n" }
+}
+foreach ($new in [regex]::Matches([IO.File]::ReadAllText($example).Replace("`r`n", "`n"), '(?m)^([A-Z_]+)=.*$')) {
+    # settings that are newer than this .env
+    if ($text -notmatch "(?m)^$($new.Groups[1].Value)=") { $text = $text.TrimEnd() + "`n" + $new.Value + "`n" }
 }
 [IO.File]::WriteAllText($target, $text)
 Write-Host '.env is ready. Open it in Notepad, put one AI key in it, then run: .\desk.bat up'
