@@ -97,6 +97,8 @@ services:
       DB_USER: app_api
       DB_PASSWORD: local-api
       SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-}
+      ROBBERY_GAME: ${ROBBERY_GAME:-true} # the page /rob; app/practice.py
+      CRASH_BUTTON: "true" # the page /crash; refused in production
     depends_on: { migrate: { condition: service_completed_successfully } }
 
   guard:
@@ -115,10 +117,13 @@ services:
   worker:
     <<: *backend
     command: ["python", "-m", "app.worker"]
+    deploy: { replicas: 2 } # so that one can die while the other goes on
     environment:
       <<: [*db, *models]
       DB_USER: app_worker
       DB_PASSWORD: local-worker
+      CRASH_BUTTON: "true"
+      SESSION_LEASE_S: "20" # how long a dead worker's job waits; 60 unless set
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:?run "make setup" first}
       GUARD_INTERNAL_URL: http://guard:8000
       QUEUE_URL: http://queue:9324/000000000000/jobs

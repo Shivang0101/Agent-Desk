@@ -132,7 +132,7 @@ async def test_no_address_shows_or_changes_another_workspace(world: World):
     owner, ids = await furnished(world)
     stranger = await world.workspace("Elsewhere")
     await world.agent(stranger, "Mine")
-    tables = "agents members threads messages schedules skills api_keys memories alerts grants policy_rules approvals payouts payment_requests payment_accounts payment_limits payees connector_installs agent_connectors slack_links refunds list_rows".split()
+    tables = "agents members threads messages schedules skills api_keys memories alerts grants policy_rules approvals payouts payment_requests payment_accounts payment_limits payees connector_installs agent_connectors slack_links refunds list_rows drills".split()
 
     async def snapshot():
         return {
@@ -191,6 +191,11 @@ async def test_every_address_needs_a_sign_in(world: World):
                 continue
             url = re.sub(r"\{\w+\}", str(uuid4()), path)
             r = await client.request(method, url, json={})
+            if path in ("/v1/practice", "/v1/practice/robberies", "/v1/practice/{session_id}"):
+                assert r.status_code in (200, 404, 422), (
+                    path
+                )  # the game for visitors; test_practice.py has its rules
+                continue
             assert r.status_code == 401, f"{method} {path}: {r.status_code}"
 
 

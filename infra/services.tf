@@ -59,7 +59,7 @@ locals {
     api = {
       image       = "backend", port = 8000, paths = ["/v1/*", "/mcp", "/mcp/*"], health = "/readyz", database_user = "app_api"
       command     = concat(local.uvicorn, ["app.api.app:main"])
-      environment = merge(local.database, local.sign_in, { DB_USER = "app_api" })
+      environment = merge(local.database, local.sign_in, { DB_USER = "app_api", ROBBERY_GAME = tostring(var.robbery_game) })
       secrets     = merge({ CACHE_URL = local.secret["cache-url"] }, var.use_slack ? { SLACK_SIGNING_SECRET = local.secret["slack-signing-secret"] } : {})
     }
     guard = {
