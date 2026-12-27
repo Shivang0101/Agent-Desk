@@ -97,4 +97,5 @@ export function money(minor: number, currency = "INR"): string {
 
 export const when = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+export const clock = (iso?: string | null) => (iso ? new Date(iso).toLocaleTimeString() : "");
 export const usd = (n: number) => `$${n.toFixed(n < 1 ? 3 : 2)}`;

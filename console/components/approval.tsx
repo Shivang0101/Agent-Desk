@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { api, useAction, when, type Row } from "@/lib/api";
+import { Sources } from "./sources";
 import { Badge, Btn, Err } from "./ui";
 
 const SCOPES: Record<string, string> = {
@@ -13,14 +14,14 @@ const SCOPES: Record<string, string> = {
 };
 
 /** One question from an agent. The digest goes back with the answer, so what is approved is what was shown. */
-export function Approval({ a, onDone }: { a: Row; onDone: () => void }) {
+export function Approval({ a, onDone }: { a: Row; onDone: (answer: Row) => void }) {
   const { busy, error, run } = useAction();
   const [note, setNote] = useState("");
   const draft = a.tool_name === "draft_message"; // nothing runs: a yes only keeps the message for you to send
   const answer = (decision: "allow" | "deny", scope = "once") =>
     run(async () => {
-      await api("POST", `/guard/approvals/${a.id}`, { decision, scope, digest: a.digest, hours: scope === "hours" ? 8 : undefined, note: note || undefined });
-      onDone();
+      const said = await api<Row>("POST", `/guard/approvals/${a.id}`, { decision, scope, digest: a.digest, hours: scope === "hours" ? 8 : undefined, note: note || undefined });
+      onDone(said);
     });
   return (
     <section className="card approval">
@@ -33,6 +34,7 @@ export function Approval({ a, onDone }: { a: Row; onDone: () => void }) {
       <p className="muted">Asked by {a.agent} for {a.requested_by_name}, {when(a.created_at)}. {a.reason.charAt(0).toUpperCase() + a.reason.slice(1)}.</p>
       {a.reviewer && <p className="muted">Automatic review: {a.reviewer.verdict}. {a.reviewer.reason}</p>}
       <pre>{Object.entries(a.args).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n")}</pre>
+      <Sources of={a.sources} />
       {draft && /^https?:\/\//.test(a.args.about) && <p><a href={a.args.about} target="_blank" rel="noreferrer nofollow">Open the page it answers</a></p>}
       {a.you_can_allow ? (
         <>
