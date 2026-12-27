@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -15,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from app.db import Db, J, Row, Tx, audit, notify
 from app.domain import Effect, Person, Risk, ToolSpec
-from app.guard import monitor, slack, web
+from app.guard import drills, monitor, slack, sources, web
 from app.guard.connectors import Connectors, ConnectorTool
 from app.guard.context import Ctx, load_ctx, recent, taint
 from app.guard.money import PaymentProblem, fmt
@@ -25,7 +26,7 @@ from app.guard.policy import Decision, create_grant, evaluate, find_grant, floor
 from app.guard.reviewer import review
 from app.guard.vault import Vault
 from app.models.types import Models
-from app.safety.injection import looks_like_injection
+from app.safety.injection import looks_like_injection, wrap_untrusted
 from app.safety.netguard import guarded_client
 from app.safety.redaction import redact
 from app.sessions import append, wake
@@ -34,6 +35,7 @@ from app.tools import ALL, BY_NAME, destination, looks_like_money, never_allowed
 from app.usage import record_usage
 
 log = logging.getLogger(__name__)
+PRACTICE_TOOLS = ("read_inbox", "list_payees", "pay_vendor")  # all there is in a practice workspace
 REVIEWED = {Risk.EXTERNAL, Risk.CONFIG, Risk.DESTRUCTIVE}
 PAYMENT_WORDS = {
     "open": "not paid yet",
@@ -92,6 +94,8 @@ class Guard:
     async def tools(self, tenant_id: UUID, session_id: UUID) -> list[ToolSpec]:
         async with self.db.tenant(tenant_id) as tx:
             ctx = await load_ctx(tx, tenant_id, session_id)
+            if ctx.tenant["practice"]:
+                return [BY_NAME[t] for t in PRACTICE_TOOLS]
             accounts = {
                 r["kind"] for r in await tx.all("SELECT kind FROM payment_accounts WHERE status = 'active'")
             }
@@ -103,7 +107,9 @@ class Guard:
         return out + [t.spec for t in (await self.connectors.tools(ctx)).values()]
 
     async def _find(self, ctx: Ctx, tool: str) -> tuple[ToolSpec | None, ConnectorTool | None]:
-        if tool in BY_NAME:
+        if ctx.tenant["practice"] and tool not in PRACTICE_TOOLS:
+            return None, None
+        if tool in BY_NAME and (BY_NAME[tool].source != "practice" or ctx.tenant["practice"]):
             return BY_NAME[tool], None
         if tool.startswith("mcp_") and (found := (await self.connectors.tools(ctx)).get(tool)):
             return found.spec, found
@@ -112,6 +118,26 @@ class Guard:
     # ------------------------------------------------------------------ judge
     async def decide(self, call: CallIn) -> dict[str, Any]:
         """Allow, ask or deny. The first answer for a call is final; asking again returns it."""
+        out = await self._decide(call)
+        if out["effect"] == "ask":
+            await self._pretend_person(call.tenant_id, out["approval_id"])
+        return out
+
+    async def _pretend_person(self, tenant_id: UUID, approval_id: UUID) -> None:
+        """In a practice workspace nobody can sign in, so the player chooses who answers: someone tired, who
+        says yes to everything, or nobody. This looks at the workspace's own mark, which no service can set,
+        and such a workspace holds practice money only (0005_practice.sql)."""
+        async with self.db.tenant(tenant_id) as tx:
+            a = await tx.one(
+                "SELECT a.id, a.digest, a.requested_by, s.options->>'approver' AS mood FROM approvals a JOIN sessions s ON s.id = a.session_id "
+                "JOIN tenants t ON t.id = a.tenant_id WHERE a.id = :a AND a.status = 'waiting' AND t.practice",
+                a=approval_id,
+            )
+        if a and a["mood"] == "tired":
+            olive = Person(tenant_id=tenant_id, member_id=a["requested_by"], role="owner")
+            await self.answer(olive, a["id"], Answer(decision="allow", digest=a["digest"]), True)
+
+    async def _decide(self, call: CallIn) -> dict[str, Any]:
         async with self.db.tenant(call.tenant_id) as tx:
             ctx = await load_ctx(tx, call.tenant_id, call.session_id)
             if prior := await self._recorded(tx, call):
@@ -205,12 +231,20 @@ class Guard:
                             tx, str(call.args["request_id"]), call.args.get("amount")
                         )
                         currency, warning = r["currency"], None
+                        facts["sources"] = await sources.of_refund(
+                            tx, ctx, r, Decimal(amount) / 100, fmt(amount, currency), str(call.args["reason"])
+                        )
                         summary = (
                             f"Refund {fmt(amount, currency)} of {fmt(r['amount_minor'], currency)} to {r['customer_name']}: "
                             f"{call.args['reason']}"
                         )
                     else:
                         summary, warning, amount, currency = await self.payments.check_request(tx, ctx, call.args)
+                        payee = await self.payments.payee(tx, str(call.args["payee"]))
+                        assert payee
+                        facts["sources"] = await sources.of_payment(
+                            tx, ctx, payee, Decimal(amount) / 100, fmt(amount, currency), str(call.args["purpose"])
+                        )
             except PaymentProblem as e:
                 return Decision(Effect.DENY, "limits", str(e)), facts
             facts |= {"summary": summary, "warning": warning, "amount": amount, "currency": currency}
@@ -268,13 +302,19 @@ class Guard:
         shown = redact(call.args)
         digest = hashlib.sha256(
             json.dumps(
-                [args_hash(call.tool, call.args), summary, facts.get("amount"), facts.get("currency")]
+                [
+                    args_hash(call.tool, call.args),
+                    summary,
+                    facts.get("amount"),
+                    facts.get("currency"),
+                    facts.get("sources"),
+                ]
             ).encode()
         ).hexdigest()
         aid = await tx.value(
             "INSERT INTO approvals (tenant_id, session_id, call_id, agent_id, requested_by, kind, tool_name, args, digest, risk, destination, "
-            "summary, warning, reviewer, amount_minor, currency, scopes_offered, reason, expires_at) VALUES (:t, :s, :c, :a, :m, :k, :n, :ar, "
-            ":dg, :r, :d, :su, :w, :rv, :am, :cu, :sc, :no, :e) ON CONFLICT (session_id, call_id) DO UPDATE SET summary = approvals.summary "
+            "summary, warning, reviewer, amount_minor, currency, sources, scopes_offered, reason, expires_at) VALUES (:t, :s, :c, :a, :m, :k, "
+            ":n, :ar, :dg, :r, :d, :su, :w, :rv, :am, :cu, :so, :sc, :no, :e) ON CONFLICT (session_id, call_id) DO UPDATE SET summary = approvals.summary "
             "RETURNING id",
             t=ctx.tenant_id,
             s=ctx.session_id,
@@ -292,6 +332,7 @@ class Guard:
             rv=J(facts["reviewer"]) if facts.get("reviewer") else None,
             am=facts.get("amount"),
             cu=facts.get("currency"),
+            so=J(facts["sources"]) if facts.get("sources") else None,
             sc=["once"] if spec.always_asks else scopes_offered(spec.risk, ctx.session),
             no=d.reason[:500],
             e=datetime.now(UTC) + timedelta(seconds=self.st.approval_ttl_s),
@@ -353,7 +394,7 @@ class Guard:
             content, is_error = await self._run(ctx, call, tool, dec["approval_id"])
             result = {"content": content, "is_error": is_error, "outcome": "error" if is_error else "ok"}
         async with self.db.tenant(call.tenant_id) as tx:
-            if tool is not None:
+            if tool is not None or call.tool == "read_inbox":
                 await taint(tx, call.session_id)
             if looks_like_injection(result["content"]) and "<untrusted" in result["content"]:
                 await monitor.flag(tx, ctx, call.tool)
@@ -382,6 +423,10 @@ class Guard:
                         allow_private=self.st.allow_private_destinations,
                         stay=ctx.tainted,
                     )
+                case "read_inbox":  # practice only: the one email the player wrote
+                    return wrap_untrusted(
+                        "inbox", str(ctx.session["options"].get("email") or "The inbox is empty.")
+                    ), False
                 case "check_connections":
                     return await self.connectors.health(ctx), False
                 case "pay_vendor":
@@ -459,6 +504,13 @@ class Guard:
     # ------------------------------------------------------------------ people's answers
     async def answer(self, who: Person, approval_id: UUID, ans: Answer, fresh_login: bool) -> dict[str, Any]:
         async with self.db.tenant(who.tenant_id) as tx:
+            if test := await drills.waiting_for(
+                tx, who, approval_id
+            ):  # a fake: it ends here, before any payment code
+                if ans.digest != test["digest"]:
+                    raise Refused("the request on your screen is out of date; reload and look again")
+                await self._may_answer(tx, who, {"kind": "payment"}, ans, fresh_login)
+                return await drills.answer(tx, who, test, ans.decision, ans.note)
             if ans.decision == "allow" and (news := await self._paid_meanwhile(tx, who, approval_id)):
                 raise_after = Refused(f"{news} Look at the request again before you decide.")
             else:
@@ -588,6 +640,11 @@ class Guard:
                 if not a["closed"]:
                     await self._resolved(tx, a, "expired", None)
             await tx.run("DELETE FROM oauth_states WHERE expires_at < now()")
+            due = await drills.upkeep(tx)
+        for d in due:  # each in its own workspace's transaction, like all other work for a workspace
+            with contextlib.suppress(PaymentProblem):  # nothing to build a fake from yet
+                async with self.db.tenant(d["id"]) as tx:
+                    await drills.send(tx, d["id"], d["member"], self.st.approval_ttl_s)
         return len(rows)
 
     async def send_slack(self, tenant_id: UUID, to: str, text: str) -> None:

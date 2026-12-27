@@ -168,6 +168,15 @@ ALL: list[ToolSpec] = [
         input_schema=obj(["url"], url=S, links={"type": "boolean"}),
     ),
     ToolSpec(
+        name="read_inbox",
+        risk=Risk.READ,
+        runs_in="guard",
+        repeatable=True,
+        source="practice",  # exists only in a practice workspace
+        description="Read the new email in the shop's inbox.",
+        input_schema=obj([]),
+    ),
+    ToolSpec(
         name="check_connections",
         risk=Risk.READ,
         runs_in="guard",

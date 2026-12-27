@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 from app.db import Db, Row, Tx, audit, make_engine
 from app.domain import Person
-from app.guard import people
+from app.guard import drills, people
 from app.guard.connectors import CATALOG
 from app.guard.money import PaymentProblem, currency_of, fmt, to_minor
 from app.guard.oauth import OAuthError
@@ -200,7 +200,7 @@ async def me(who: Who) -> dict[str, Any]:
 # ------------------------------------------------------------------ approvals and consent
 APPROVAL = (
     "SELECT a.id, a.kind, a.agent_id, g.name AS agent, a.requested_by, m.display_name AS requested_by_name, a.tool_name, a.args, "
-    "a.digest, a.risk, a.destination, a.summary, a.reason, a.warning, a.reviewer, a.amount_minor, a.currency, a.scopes_offered, "
+    "a.digest, a.risk, a.destination, a.summary, a.reason, a.warning, a.reviewer, a.sources, a.amount_minor, a.currency, a.scopes_offered, "
     "a.status, a.decided_scope, a.note, d.display_name AS decided_by_name, a.decided_at, a.expires_at, a.created_at, a.session_id "
     "FROM approvals a JOIN agents g ON g.id = a.agent_id JOIN members m ON m.id = a.requested_by LEFT JOIN members d ON d.id = a.decided_by "
 )
@@ -222,6 +222,8 @@ async def approvals(g: G, who: Who, status: Literal["waiting", "answered"] = "wa
             admin=who.at_least("admin"),
             ap=who.approver,
         )
+        fakes = await drills.cards(tx, who, status == "waiting")  # see guard/drills.py
+    rows = sorted([*rows, *fakes], key=lambda r: r["created_at"], reverse=True)
     for r in rows:
         r["you_can_allow"] = who.approver if r["kind"] == "payment" else r["requested_by"] == who.member_id
         r["amount"] = fmt(r["amount_minor"], r["currency"]) if r["amount_minor"] else None
@@ -822,6 +824,33 @@ async def set_limit(b: LimitIn, g: G, who: Approver) -> dict[str, bool]:
 async def payout_outcome(payout_id: UUID, b: OutcomeIn, g: G, who: Approver) -> dict[str, str]:
     async with g.db.tenant(who.tenant_id) as tx:
         return {"status": (await g.payments.record_outcome(tx, payout_id, b.paid, who.member_id))["status"]}
+
+
+class DrillsIn(BaseModel):
+    on: bool
+
+
+@router.get("/drills")
+async def drill_score(g: G, who: Who) -> dict[str, Any]:
+    _payouts_visible(who)
+    async with g.db.tenant(who.tenant_id) as tx:
+        return await drills.score(tx)
+
+
+@router.put("/drills")
+async def switch_drills(b: DrillsIn, g: G, who: Approver) -> dict[str, bool]:
+    async with g.db.tenant(who.tenant_id) as tx:
+        await tx.run("UPDATE tenants SET drills_on = :on WHERE id = :t", on=b.on, t=who.tenant_id)
+        await audit(tx, who.tenant_id, who.member_id, "drills.on" if b.on else "drills.off")
+    return {"on": b.on}
+
+
+@router.post("/drills/send", status_code=201)
+async def send_drill(g: G, who: Approver) -> dict[str, bool]:
+    """One now, for whoever pressed the button."""
+    async with g.db.tenant(who.tenant_id) as tx:
+        await drills.send(tx, who.tenant_id, who.member_id, g.st.approval_ttl_s)
+    return {"ok": True}
 
 
 @router.post("/payments/requests", status_code=201)
