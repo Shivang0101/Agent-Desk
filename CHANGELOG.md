@@ -1,5 +1,28 @@
 # What changed
 
+## 0.6
+
+**New.** Four things that show the protections at work. "Four things to try" in the README says how.
+
+- **Rob my agent.** A visitor writes an email to trick an agent into paying them, in a practice workspace made for that one game.
+  The page says which of the three walls stopped it, or that none did.
+- **Where did this come from?** Each detail of a payment request shows where it was read, taken from the records and not from the AI.
+  It warns when a bank account was in outside text before someone saved it, and says so when a detail cannot be traced.
+- **Catch the fake.** The Inbox can show made-up bad payment requests that test the approver. They can never be paid.
+- **Kill it live.** A button kills a worker right after it paid. Another one takes over, and the payment is made once.
+
+**Changed**
+
+- Two workers run on your machine instead of one, about 90 MB more memory. A dead worker's job is taken over after 20 to 35
+  seconds there, not 60 to 75.
+- The database refuses a payment whose account or payee belongs to another workspace. The code already did.
+
+**To update:** put the new version in place and run `make up` (Windows: `.\desk.bat up`). Your data stays.
+
+**Fixed**
+
+- Adding a practice account asked you to enter a webhook address at Razorpay, which a practice account does not have.
+
 ## 0.5
 
 **New**

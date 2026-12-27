@@ -16,10 +16,20 @@ second list and say how it was shown.
   the three sources and with a stand-in that follows the skill by fixed rules. The feed reader also read real feeds from PyPI
   and npm. Not shown: that the three job sites answer this program, how well a real model chooses, and whether it spots a
   scam. Read the posts yourself. No warning means only that none was found.
+- **Rob my agent with a real AI.** It was played in a browser with a stand-in that believes most emails, so the walls behind the AI
+  are shown and the AI itself is not. How often a real model falls for an email is not known, and one game says little: the same
+  email can go another way the next time.
+- **Whether the fake requests make people more careful.** They work as built. Nobody was tested with them.
+- **The new screens on Windows.** Version 0.3 ran there. The two workers of 0.6 were tried in Docker on Linux only.
 - **Slack and connected apps.** Tested against stand-ins.
 - **Load.** Nothing was measured. Say no numbers until there are some.
 
 ## Shown since version 0.3
+
+- **A worker killed for real.** In Docker, with two workers, the one that had just paid was killed in the middle, six times in all, also
+  while other chats were running and also when it was the only worker left. Each time there was one payment, and the work went on
+  after about half a minute. Both workers were also killed at once during a game, and it finished.
+- **From 0.5 to 0.6.** A running 0.5 with a payment waiting for its answer was updated. The payment was approved and made afterwards.
 
 - **Windows.** Version 0.3 was set up, started and signed in to on a Windows laptop, and reached Gemini.
 - **GitHub's checks.** The backend tests, the console build and both images, built for the processor that AWS uses, passed there.
@@ -29,7 +39,7 @@ second list and say how it was shown.
 - **Stopping any part.** The database, cache, queue, guard and sign-in were each stopped or frozen while work was going on, and
   then everything at once. Messages were answered after the part came back.
 - **Updating.** A running 0.2 with data was updated, and stopped in the middle once. The data was there afterwards.
-- **A small laptop.** All eight services together used about 550 MB of memory. The images take 2 to 3 GB of disk.
+- **A small laptop.** All eight services together used about 550 MB of memory; the second worker of 0.6 adds about 90. The images take 2 to 3 GB of disk.
 - **Postgres 17.** All backend tests ran on it.
 - **The console in a browser.** Every page was opened in Chromium at desktop and phone width, and the awkward cases in the
   changelog were repeated on the version before and on this one.

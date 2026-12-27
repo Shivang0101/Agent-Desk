@@ -1,6 +1,6 @@
 [project]
 name = "agent-desk-backend"
-version = "0.5.0"
+version = "0.6.0"
 description = "AI agents that do work for a small company, with a separate service that approves actions and moves money."
 requires-python = ">=3.13"
 dependencies = [

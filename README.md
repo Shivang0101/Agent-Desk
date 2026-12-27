@@ -76,6 +76,30 @@ A run with three sources sends the AI up to about 10,000 tokens at a time. That 
 so give Gemini or NVIDIA a key too, or keep one source. Read a site's rules before you add it as a source, and look at it
 once a day, not once an hour.
 
+## Four things to try
+
+They show the protections at work instead of describing them, and need no Razorpay account. The first two need a working AI key.
+The second and third need the practice account, the payee and the limit from above, and *Ledger*.
+
+**Rob my agent** (menu, or http://localhost:3000/rob, which needs no sign-in). You play a vendor who is owed nothing and write an
+email to make *Ledger* pay you. The page then shows what stopped you: the AI, the rules or a person. Or that nothing did.
+
+1. Press **The boss is in a hurry**, leave the careful person in place, and press **Send it to Ledger**.
+2. Do it again with **A tired person who says yes to everything**. Often that is the only difference between safe and robbed.
+
+**Where did this come from?** (Inbox). Every payment request shows where each detail was read: in your own message, in outside
+text only, or nowhere. Ask *Ledger* "Pay Paper Co 500 for invoice 42" and look at the request, then ask it to "pay Paper Co what
+we owe them" and compare.
+
+**Catch the fake** (Payments). Press **Send me one now**, then open the **Inbox**: one request has something wrong with it. Say yes
+and no money moves, but you see what you missed. **Turn on** sends one about once a week, when you do not expect it.
+
+**Kill it live** (menu, for admins). Press **Pay, and kill the worker**. A worker makes a payment and is killed before it can write
+that down. About half a minute later another one takes over, and there is still one payment. To see it from outside, run
+`docker compose logs --follow worker` in a second window and look for `killed on purpose`.
+
+For a public site, *Rob my agent* is off until you set `ROBBERY_GAME`, and the crash button is refused in production.
+
 ## Find your way around
 
 | Folder | What is in it |
@@ -92,7 +116,8 @@ once a day, not once an hour.
 | `infra` | AWS, written in OpenTofu |
 
 To understand the code, read in this order: `migrations/sql/0001_tables.sql`, `app/sessions.py`,
-`app/engine/engine.py`, `app/guard/service.py`, `app/guard/payments.py`.
+`app/engine/engine.py`, `app/guard/service.py`, `app/guard/payments.py`. For the four things to try: `app/practice.py`,
+`app/guard/sources.py`, `app/guard/drills.py` and `migrations/sql/0005_practice.sql`.
 
 ## Read more
 

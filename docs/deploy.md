@@ -41,7 +41,7 @@ You need an AWS account with a sign-in for the command line, OpenTofu, and this 
 - **Code:** merge to main. Checks run, images are built and scanned, migrations run, services are replaced one by one. A
   service that does not become healthy goes back to the version before, and the deploy fails.
 - **Infrastructure:** `tofu plan`, read, `tofu apply`, then push or re-run a deploy so that services pick up new settings.
-- **Database:** add `migrations/sql/0005_....sql` and its small Python file. The old version is still running while a
+- **Database:** add `migrations/sql/0006_....sql` and its small Python file. The old version is still running while a
   migration runs, so first add, and remove only in a later deploy.
 
 ## When something is wrong
