@@ -1,0 +1,31 @@
+# HTTPS for one address. Caddy gets the certificate by itself and renews it.
+{
+	admin off
+}
+
+{$SITE} {
+	encode zstd gzip
+	request_body {
+		max_size 2MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+		-Via
+	}
+
+	# The same routing as the load balancer on AWS. The guard's /internal addresses are not in this list.
+	@api path /v1/* /mcp /mcp/*
+	handle @api {
+		reverse_proxy api:8000
+	}
+	handle /guard/* {
+		reverse_proxy guard:8000
+	}
+	handle_path /login/* {
+		reverse_proxy sign-in:8080
+	}
+	handle {
+		reverse_proxy console:3000
+	}
+}

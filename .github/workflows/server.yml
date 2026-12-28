@@ -1,0 +1,83 @@
+# Puts the main branch on one small server, after the checks passed. Does nothing until the secret SERVER is set;
+# server/setup.sh prints it. By hand: Actions, server, Run workflow, to update now or to go back a version.
+name: server
+
+on:
+  workflow_run:
+    workflows: [check]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      what:
+        description: What to do
+        type: choice
+        options: [update, go back to the version before]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server # one at a time, never cut off half way
+  cancel-in-progress: false
+
+jobs:
+  look:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-24.04
+    permissions: { actions: read }
+    outputs:
+      commit: ${{ steps.find.outputs.commit }}
+      runner: ${{ steps.find.outputs.runner }}
+      site: ${{ steps.find.outputs.site }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERVER: ${{ secrets.SERVER }}
+          WHAT: ${{ inputs.what }}
+          CHECKED: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ -z "$SERVER" ]; then echo "No server yet: the secret SERVER is not set." >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          base64 -d <<<"$SERVER" > all; sed -n 2p all > hosts; (umask 077; tail -n +3 all > key)
+          server() { ssh -n -i key -o UserKnownHostsFile=hosts -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "$(head -1 all)" "$@"; }
+          if [ "$WHAT" = "go back to the version before" ]; then server back; exit 0; fi
+          # The newest commit whose checks passed. An older one can finish last; it must not replace a newer one.
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs?branch=main&event=push&status=success&per_page=1"
+          commit=$(gh api "$runs" --jq '.workflow_runs[0].head_sha')
+          if [ -n "$CHECKED" ] && [ "$commit" != "$CHECKED" ]; then echo "A newer version is on its way."; exit 0; fi
+          read -r processor site <<<"$(server about)"
+          case $processor in aarch64) runner=ubuntu-24.04-arm ;; x86_64) runner=ubuntu-24.04 ;; *) exit 1 ;; esac
+          printf '%s\n' "commit=$commit" "runner=$runner" "site=$site" >> "$GITHUB_OUTPUT"
+      - if: always()
+        run: rm -f all key hosts
+
+  update:
+    needs: look
+    if: needs.look.outputs.commit != ''
+    runs-on: ${{ needs.look.outputs.runner }} # the same processor as the server
+    env:
+      COMMIT: ${{ needs.look.outputs.commit }}
+      SITE: ${{ needs.look.outputs.site }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.look.outputs.commit }}
+          persist-credentials: false
+      - name: Build
+        run: bash server/pack.sh "$COMMIT" new.tar
+      - name: Send it and switch over
+        env: { SERVER: "${{ secrets.SERVER }}" }
+        run: |
+          cd "$RUNNER_TEMP"
+          base64 -d <<<"$SERVER" > all; sed -n 2p all > hosts; (umask 077; tail -n +3 all > key)
+          trap 'rm -f all key hosts' EXIT
+          ssh -i key -o UserKnownHostsFile=hosts -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
+            "$(head -1 all)" update "$COMMIT" < "$GITHUB_WORKSPACE/new.tar"
+      - name: Is it answering, from outside?
+        run: |
+          curl -fsS --retry 10 --retry-delay 6 --retry-all-errors "https://$SITE/healthz"
+          for path in /v1/me /guard/approvals; do
+            test "$(curl -s -o /dev/null -w '%{http_code}' "https://$SITE$path")" = 401
+          done
+          echo "Live: https://$SITE ($COMMIT)" >> "$GITHUB_STEP_SUMMARY"
