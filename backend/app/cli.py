@@ -27,6 +27,7 @@ from app.settings import Settings
 
 cli = typer.Typer(add_completion=False, no_args_is_help=True, help=__doc__)
 SERVICE_ROLES = ("app_api", "app_worker", "app_guard")
+NEWER = 3  # exit code of `migrate`; server/desk.sh knows it
 
 
 def _connect(st: Settings, user: str, password: str | None) -> dict[str, Any]:
@@ -96,8 +97,18 @@ def migrate() -> None:
     """Bring the tables up to date."""
     from alembic import command
     from alembic.config import Config
+    from alembic.util import CommandError
 
-    command.upgrade(Config(str(Path(__file__).parents[1] / "alembic.ini")), "head")
+    try:
+        command.upgrade(Config(str(Path(__file__).parents[1] / "alembic.ini")), "head")
+    except CommandError as e:
+        if not (newer := re.search(r"Can't locate revision identified by '(\w+)'", str(e))):
+            raise
+        typer.echo(
+            f"The database already has the change {newer[1]}, which this version does not know. An older version can run"
+            " on it, but a newer one must bring the file migrations/sql/ of that name: never delete one that has run."
+        )
+        raise typer.Exit(NEWER) from None
     typer.echo("the database is up to date")
 
 

@@ -1,0 +1,191 @@
+# Everything on one small public server, for a demo and a few people. `desk.sh` starts it; docs/server.md explains it.
+#
+# It is not compose.yaml with a different address. There are no default passwords here (setup.sh makes them all),
+# the sign-in asks for one, APP_ENV=server refuses unsafe settings, and only Caddy can be reached from outside.
+# The images come ready-made from GitHub, because building them needs more memory than this server has.
+
+name: agent-desk
+
+x-every: &every
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging: { driver: json-file, options: { max-size: 5m, max-file: "3" } } # or the logs fill the disk one day
+
+x-backend: &backend
+  <<: *every
+  image: agent-desk-backend:${VERSION:?use the desk command}
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  mem_limit: 256m
+
+x-common: &common
+  APP_ENV: server
+  APP_NAME: ${APP_NAME:-Agent Desk}
+  CONSOLE_URL: https://${SITE:?}
+  TRUSTED_PROXY_HOPS: "1" # Caddy
+  MALLOC_ARENA_MAX: "2" # less memory lost between requests
+
+x-db: &db
+  DB_HOST: postgres
+  DB_NAME: app
+
+x-sign-in: &sign-in
+  OIDC_ISSUER: https://${SITE:?}/login
+  OIDC_JWKS_URL: http://sign-in:8080/.well-known/jwks.json
+  OIDC_CLIENT_ID: console
+  OIDC_APPROVALS_CLIENT_ID: approvals
+  CACHE_URL: redis://cache:6379/0
+
+x-models: &models
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  XAI_API_KEY: ${XAI_API_KEY:-}
+  GROQ_API_KEY: ${GROQ_API_KEY:-}
+  NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+  OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+  MODEL_MAIN: ${MODEL_MAIN:-}
+  MODEL_FAST: ${MODEL_FAST:-}
+  MODEL_REVIEW: ${MODEL_REVIEW:-}
+
+services:
+  caddy: # the only door: gets the certificate, renews it, and passes each address on to its service
+    <<: *every
+    image: caddy:2.11-alpine
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment: { SITE: "${SITE:?}" }
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "certificates:/data"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    mem_limit: 96m
+    networks: [front]
+
+  console:
+    <<: *every
+    image: agent-desk-console:${VERSION:?}
+    environment:
+      APP_NAME: ${APP_NAME:-Agent Desk}
+      LOGIN_URL: https://${SITE:?}/login
+      OIDC_CLIENT_ID: console
+      OIDC_APPROVALS_CLIENT_ID: approvals
+      WELCOME: "true" # visitors see what this is before they are asked to sign in
+      REPO_URL: ${REPO_URL:-}
+      NODE_OPTIONS: --max-old-space-size=128
+    cap_drop: [ALL]
+    mem_limit: 256m
+    networks: [front]
+
+  sign-in: # passwords; app/signin.py. On AWS, Cognito does this
+    <<: *backend
+    command: ["uvicorn", "app.signin:main", "--factory", "--host", "0.0.0.0", "--port", "8080", "--no-access-log", "--no-server-header"]
+    environment: { <<: [*common, *sign-in] }
+    volumes: ["people:/state"]
+    networks: [front]
+
+  api:
+    <<: *backend
+    environment:
+      <<: [*common, *db, *sign-in]
+      DB_USER: app_api
+      DB_PASSWORD: ${APP_API_PASSWORD:?}
+      SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-}
+      ROBBERY_GAME: ${ROBBERY_GAME:-true}
+      ROBBERY_MODEL: ${ROBBERY_MODEL:-}
+    depends_on: { postgres: { condition: service_healthy } }
+    networks: [front, back]
+
+  guard:
+    <<: *backend
+    command: ["uvicorn", "app.guard.app:main", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header"]
+    environment:
+      <<: [*common, *db, *sign-in, *models]
+      DB_USER: app_guard
+      DB_PASSWORD: ${APP_GUARD_PASSWORD:?}
+      MASTER_KEY: ${MASTER_KEY:?}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?}
+      GUARD_PUBLIC_URL: https://${SITE:?}
+    depends_on: { postgres: { condition: service_healthy } }
+    networks: [front, back]
+
+  worker: # one, to save memory. If it dies it is started again, and goes on where it was
+    <<: *backend
+    command: ["python", "-m", "app.worker"]
+    environment:
+      <<: [*common, *db, *models]
+      DB_USER: app_worker
+      DB_PASSWORD: ${APP_WORKER_PASSWORD:?}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?}
+      GUARD_INTERNAL_URL: http://guard:8000
+      QUEUE_URL: http://queue:9324/000000000000/jobs
+      QUEUE_ENDPOINT_URL: http://queue:9324
+      AWS_ACCESS_KEY_ID: local # not real; the client library insists on something
+      AWS_SECRET_ACCESS_KEY: local
+    depends_on: { postgres: { condition: service_healthy } }
+    networks: [back]
+
+  postgres:
+    <<: *every
+    image: pgvector/pgvector:pg17
+    command: # sized for a server with 1 GB
+      - postgres
+      - -cshared_buffers=64MB
+      - -ceffective_cache_size=256MB
+      - -cmaintenance_work_mem=32MB
+      - -cmax_connections=50
+      - -cmax_parallel_workers_per_gather=0
+      - -cjit=off
+    environment: { POSTGRES_DB: app, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?}" }
+    volumes: ["database:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d app"], interval: 30s, start_period: 90s, start_interval: 2s }
+    mem_limit: 256m
+    networks: [back]
+
+  cache:
+    <<: *every
+    image: valkey/valkey:9.0
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "32mb", "--maxmemory-policy", "allkeys-lru"]
+    mem_limit: 64m
+    networks: [back]
+
+  queue: # speaks the same language as Amazon SQS
+    <<: *every
+    image: softwaremill/elasticmq-native:1.7.1
+    volumes: ["../local/elasticmq.conf:/opt/elasticmq.conf:ro"]
+    mem_limit: 128m
+    networks: [back]
+
+  # ---- run by desk.sh when a new version arrives, never by themselves
+  database-roles:
+    <<: *backend
+    profiles: [once]
+    command: ["python", "-m", "app.cli", "bootstrap-db"]
+    restart: "no"
+    environment:
+      <<: [*common, *db]
+      DB_ADMIN_USER: postgres
+      DB_ADMIN_PASSWORD: ${POSTGRES_PASSWORD:?}
+      APP_OWNER_PASSWORD: ${APP_OWNER_PASSWORD:?}
+      APP_API_PASSWORD: ${APP_API_PASSWORD:?}
+      APP_WORKER_PASSWORD: ${APP_WORKER_PASSWORD:?}
+      APP_GUARD_PASSWORD: ${APP_GUARD_PASSWORD:?}
+    depends_on: { postgres: { condition: service_healthy } }
+    networks: [back]
+
+  migrate:
+    <<: *backend
+    profiles: [once]
+    command: ["python", "-m", "app.cli", "migrate"]
+    restart: "no"
+    environment: { <<: [*common, *db], DB_PASSWORD: "${APP_OWNER_PASSWORD:?}" }
+    depends_on: { postgres: { condition: service_healthy } }
+    networks: [back]
+
+networks:
+  front: # what Caddy can reach
+  back: # where the data is; Caddy, the console and the sign-in page are not on it
+
+volumes:
+  database:
+  people:
+  certificates:

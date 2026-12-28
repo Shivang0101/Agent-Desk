@@ -62,7 +62,8 @@ jobs:
       - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         with: { tofu_version: "1.13.13", tofu_wrapper: false }
       - run: bash infra/check.sh # bash: git on Windows forgets which files may be run
-      - run: shellcheck infra/*.sh
+      - run: shellcheck infra/*.sh server/*.sh
+      - run: SITE=desk.example docker run --rm --env SITE --volume "$PWD/server/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile
 
   images:
     runs-on: ubuntu-24.04-arm # the same processor as on AWS

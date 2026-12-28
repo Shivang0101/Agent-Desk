@@ -92,3 +92,7 @@ input[type="checkbox"] { width: auto; }
 .verdict h2 { font-size: 20px; }
 .ev p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 860px) { .game .card-head { flex-wrap: wrap; } .source { grid-template-columns: 1fr; gap: 0; } }
+.welcome h1 { font-size: 30px; line-height: 1.25; max-width: 24em; }
+.welcome { font-size: 15px; }
+.welcome li { margin: 8px 0; }
+.welcome > .row { margin: 18px 0; }

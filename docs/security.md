@@ -55,7 +55,19 @@ only the name, so a name that points inside our network is refused, also after a
 - **Reach:** the agent has three tools: read the email, list the payees, ask to pay. It cannot open web pages.
 - **Privacy:** a game can be watched by anyone who has its link, and nothing else can be opened that way. It is deleted after two
   days. Database backups on AWS keep it for up to 7 more.
-- **Off** unless `ROBBERY_GAME` is set. `CRASH_BUTTON` makes a service refuse to start in production.
+- **Off** unless `ROBBERY_GAME` is set. `CRASH_BUTTON` makes a service refuse to start on a public site.
+
+## On one small server
+
+- **Doors:** only Caddy has public ports, beside SSH, which takes keys only when the server is made as described. The database, cache and queue have no address outside.
+  Caddy, the console and the sign-in page are on a network without them.
+- **Settings:** `APP_ENV=server` refuses to start with a default password, without HTTPS, with the crash button, or when apps may be
+  at private addresses. `setup.sh` makes every password; none is in the repository.
+- **Sign-in:** nobody can sign up. Passwords are made by the program (98 random bits) and kept as scrypt hashes. One address may try
+  twice, then once every five seconds. A new password ends the sign-ins made with the old one. A token lasts up to an hour more.
+- **Weaker than AWS:** the key that locks saved app keys is in a file on the server, not in KMS. Whoever becomes administrator there has
+  everything. There is no second factor. Use it for a demo with practice money and test keys, not for a real company's bank account.
+- **GitHub:** whoever can merge to `main`, or reads the secret `SERVER`, decides what runs on the server. Protect `main`.
 
 ## Known limits
 

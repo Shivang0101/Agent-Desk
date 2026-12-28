@@ -31,7 +31,8 @@ class Settings(BaseSettings):
     )  # an empty line in .env means the default
 
     app_name: str = "Agent Desk"
-    app_env: Literal["local", "test", "prod"] = "local"
+    # server: one small public server (server/compose.yaml). prod: AWS.
+    app_env: Literal["local", "test", "server", "prod"] = "local"
     log_level: str = "INFO"
     aws_region: str = "ap-south-1"
 
@@ -120,13 +121,18 @@ class Settings(BaseSettings):
     robbery_per_minute: int = 6  # from one address
     robbery_most_a_day: int = 60
     robbery_most_usd_a_day: float = 1.0  # for all games together; never taken from a real workspace's budget
-    crash_button: bool = False  # lets an admin kill a worker; refused in production
+    robbery_model: str = ""  # like model_main, for visitors only; empty = the same models as everyone
+    crash_button: bool = False  # lets an admin kill a worker; refused where the public can reach it
 
     otel_endpoint: str = ""
 
     @property
     def is_prod(self) -> bool:
         return self.app_env == "prod"
+
+    @property
+    def is_public(self) -> bool:
+        return self.app_env in ("server", "prod")
 
     def check(self, service: Service) -> Settings:
         """Refuse to start with a wrong or unsafe configuration."""
@@ -166,8 +172,23 @@ class Settings(BaseSettings):
                 wrong.append("the sign-in client id for this service is missing")
             if self.oidc_client_id and self.oidc_client_id == self.oidc_approvals_client_id:
                 wrong.append("the everyday and approvals sign-ins must be two different clients")
-        if self.is_prod and self.crash_button:
-            wrong.append("CRASH_BUTTON kills workers on purpose and is not allowed in production")
+        if self.is_public and self.crash_button:
+            wrong.append("CRASH_BUTTON kills workers on purpose and is not allowed on a public site")
+        if self.app_env == "server" and service != "tools":
+            # Here the database, the cache and the queue have no address outside this one machine, so they
+            # need no encryption. Everything that the public can reach or guess is as strict as on AWS.
+            if not re.fullmatch(r"[\w-]{32,}", _text(self.db_password)):
+                wrong.append("DB_PASSWORD is missing or too short; server/setup.sh makes one")
+            if not self.console_url.startswith("https://"):
+                wrong.append("a public server needs an https CONSOLE_URL")
+            if service in ("api", "guard") and not self.oidc_issuer.startswith("https://"):
+                wrong.append("a public server needs an https OIDC_ISSUER")
+            if service in ("api", "guard") and not self.trusted_proxy_hops:
+                wrong.append("TRUSTED_PROXY_HOPS is 0, so all visitors would share one rate limit")
+            if service == "guard" and self.allow_private_destinations:
+                wrong.append("a public server must not allow private destinations")
+            if service == "worker" and not self.queue_url:
+                wrong.append("a public server needs QUEUE_URL")
         if self.is_prod and service != "tools":
             if self.db_auth != "iam" or not self.db_ca_file:
                 wrong.append("production needs DB_AUTH=iam and DB_CA_FILE")

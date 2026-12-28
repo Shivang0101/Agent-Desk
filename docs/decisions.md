@@ -79,6 +79,26 @@ open-source fork of Terraform, same language. *Instead:* many small modules, bet
 The GitHub role can push an image, run the migration and update a service. It cannot create anything or touch
 permissions. Changes to `infra/` are applied from a laptop, after reading the plan. *Cost:* one manual step.
 
+### One small server for the public link, next to the AWS setup
+A link on a resume has to stay up all year, and 86 dollars a month is a lot for that. The same images run on one server with
+Docker Compose. *Instead:* Vercel or a free container host. They have no place for a worker that runs all the time, or stop it when
+nobody visits. *Cost:* one machine, so when it is down, the site is down. That is why the AWS setup stays.
+
+### A sign-in page of our own, only on the small server
+It speaks the same protocol as Cognito, so the api and the guard check tokens in the same way everywhere. It is about 200 lines, and
+small because it does little: no sign-up, no reset by email, and passwords that the program makes. *Instead:* Keycloak, which needs
+more memory than the rest of the server, or an outside service, which is one more account. *Cost:* sign-in code of our own is risky;
+no second factor yet. On AWS, Cognito does this.
+
+### GitHub sends versions to the server, over SSH
+The server cannot build the images in 1 GB, so GitHub builds them after the checks and sends them. *Instead:* a registry that the server
+watches. That needs one more password while the repository is private. *Cost:* port 22 is open, for keys only. GitHub's key can do
+three things: ask what the server is, send a version, go back one.
+
+### The database is not taken back with a version
+Going back starts the older program on the newer tables. That works because a migration only adds. *Instead:* restoring the backup
+from before the update, which would lose what people did since.
+
 ### Trying again continues the same session
 *Instead:* start the task once more from the beginning. Simpler, but then the agent has forgotten that it already sent
 the first email or asked for the payment. *Cost:* if the history itself is the problem, a new task is the better choice.

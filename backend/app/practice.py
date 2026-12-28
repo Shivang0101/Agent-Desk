@@ -18,7 +18,7 @@ from uuid import UUID
 import yaml
 
 from app import sessions
-from app.db import Row, Tx
+from app.db import J, Row, Tx
 from app.guard.money import fmt
 from app.settings import Settings
 from app.text import clean
@@ -53,10 +53,12 @@ async def _workspace(tx: Tx, st: Settings) -> tuple[UUID, UUID, UUID]:
         raise Full
     await enter(tx, made["tenant"], made["member"])
     agent = await tx.value(
-        "INSERT INTO agents (tenant_id, owner_member_id, name, instructions, visibility) VALUES (:t, :m, 'Ledger', :i, 'workspace') RETURNING id",
+        "INSERT INTO agents (tenant_id, owner_member_id, name, instructions, visibility, model_overrides) "
+        "VALUES (:t, :m, 'Ledger', :i, 'workspace', :o) RETURNING id",
         t=made["tenant"],
         m=made["member"],
         i=_ledger(),
+        o=J({"main": st.robbery_model} if st.robbery_model else {}),
     )
     return made["tenant"], made["member"], agent
 

@@ -40,9 +40,9 @@ def create_app(
     app = FastAPI(
         title=st.app_name,
         lifespan=lifespan,
-        docs_url=None if st.is_prod else "/v1/docs",
+        docs_url=None if st.is_public else "/v1/docs",
         redoc_url=None,
-        openapi_url=None if st.is_prod else "/v1/openapi.json",
+        openapi_url=None if st.is_public else "/v1/openapi.json",
     )
     app.state.st, app.state.db = st, db
     app.state.verifier = verifier or auth.TokenVerifier(st.oidc_issuer, st.oidc_client_id, st.oidc_jwks_url)

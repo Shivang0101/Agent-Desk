@@ -5,6 +5,12 @@ second list and say how it was shown.
 
 - **AWS.** The setup passes its format, type and pretend-AWS checks, and the deploy script was tried against a stand-in. It
   has never been applied to a real account.
+- **The small public server.** Everything in `server/` ran in Docker on a machine here, set up by its own script for a made-up address:
+  a visitor's game, a sign-in, a payment, updates, broken updates, going back, backup and restore. Not shown: a real server, a real
+  certificate, SSH from GitHub, the Azure steps, `desk.bat server` on Windows, and an Arm processor.
+- **Whether 1 GB is enough.** All parts together ran with 650 MB and nothing was stopped, also with six games, 400 page views and a
+  backup at once. With 500 MB, parts were stopped for lack of memory. A server with 1 GB has about 650 MB left beside Ubuntu, so it should
+  just fit, with 2 GB of disk as reserve. Only the real server shows it.
 - **Razorpay.** Tested against a stand-in written from their documentation, not with real test keys. That
   includes refunds and their webhooks.
 - **Real AI models.** Agents were tested with scripted answers; busy and broken providers were imitated. How good the leads

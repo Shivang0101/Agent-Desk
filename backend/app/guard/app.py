@@ -957,7 +957,7 @@ def create_app(
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,
-        openapi_url=None if st.is_prod else "/guard/openapi.json",
+        openapi_url=None if st.is_public else "/guard/openapi.json",
     )
     app.state.guard = guard or Guard(st, Db(make_engine(st)), models or ModelRouter(st))
     app.state.verifier = verifier or auth.TokenVerifier(
