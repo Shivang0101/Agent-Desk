@@ -31,13 +31,14 @@ export function justSignedIn(kind: Kind): boolean {
 const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 const random = () => b64(crypto.getRandomValues(new Uint8Array(32)));
 
-/** Leave for the sign-in page. `fresh` asks for the password again, even if the person is still signed in. */
-export async function signIn(kind: Kind, back = location.pathname + location.search, fresh = false): Promise<never> {
+/** Leave for the sign-in page. With `again` it asks for the password also when the person is still signed in, and says these
+ * words when they are back. */
+export async function signIn(kind: Kind, back = location.pathname + location.search, again?: { card?: string; text: string }): Promise<never> {
   const c = config();
   keepDraft();
   const state = random();
   const verifier = random();
-  sessionStorage.setItem(`signin.${state}`, JSON.stringify({ kind, verifier, back }));
+  sessionStorage.setItem(`signin.${state}`, JSON.stringify({ kind, verifier, back, again }));
   const challenge = b64(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
   const q = new URLSearchParams({
     response_type: "code",
@@ -48,7 +49,7 @@ export async function signIn(kind: Kind, back = location.pathname + location.sea
     code_challenge: challenge,
     code_challenge_method: "S256",
   });
-  if (fresh) q.set("prompt", "login");
+  if (again) q.set("prompt", "login");
   location.assign(`${c.loginUrl}/oauth2/authorize?${q}`);
   return new Promise<never>(() => {}); // the page is going away
 }
@@ -59,7 +60,7 @@ export async function finishSignIn(params: URLSearchParams): Promise<string> {
   const saved = sessionStorage.getItem(`signin.${state}`);
   sessionStorage.removeItem(`signin.${state}`);
   if (!saved) throw new Error("This sign-in was not started here. Please try again.");
-  const { kind, verifier, back } = JSON.parse(saved) as { kind: Kind; verifier: string; back: string };
+  const { kind, verifier, back, again } = JSON.parse(saved);
   const code = params.get("code");
   if (!code) throw new Error(params.get("error_description") ?? "The sign-in was cancelled.");
   const c = config();
@@ -77,6 +78,7 @@ export async function finishSignIn(params: URLSearchParams): Promise<string> {
   if (!res.ok) throw new Error("The sign-in could not be completed. Please try again.");
   const t = await res.json();
   sessionStorage.setItem(KEY(kind), JSON.stringify({ token: t.access_token, until: Date.now() + t.expires_in * 1000, since: Date.now() }));
+  if (again) sessionStorage.setItem("notice", JSON.stringify({ path: back.split("?")[0], ...again }));
   return back.startsWith("/") && !back.startsWith("//") ? back : "/";
 }
 

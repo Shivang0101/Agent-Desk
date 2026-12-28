@@ -1,8 +1,9 @@
 "use client";
-import Link from "next/link";
+import Link from "@/components/link";
 import { useRouter } from "next/navigation";
 import { use, useState } from "react";
 import { Badge, Btn, Card, Err, Form, Page, Table } from "@/components/ui";
+import { ask } from "@/lib/ask";
 import { api, useAction, useGet, when, type Row } from "@/lib/api";
 
 export default function Agent({ params }: { params: Promise<{ id: string }> }) {
@@ -26,7 +27,7 @@ export default function Agent({ params }: { params: Promise<{ id: string }> }) {
           <Link className="btn" href={`/chat/${id}`}>Chat</Link>
           <Link className="btn" href="/limits">Limits</Link>
           {mine && <Btn disabled={busy} onClick={() => status(a.status === "active" ? "paused" : "active")}>{a.status === "active" ? "Pause" : "Resume"}</Btn>}
-          {mine && <Btn tone="danger" disabled={busy} onClick={() => confirm(`Archive ${a.name}? It stops working and leaves this list.`) && status("archived")}>Archive</Btn>}
+          {mine && <Btn tone="danger" disabled={busy} onClick={async () => (await ask({ title: `Archive ${a.name}?`, text: "It stops working and leaves the list. Its conversations stay in the records.", yes: "Archive", danger: true })) && status("archived")}>Archive</Btn>}
         </>
       }
     >

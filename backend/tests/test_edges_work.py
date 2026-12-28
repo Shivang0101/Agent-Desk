@@ -270,7 +270,13 @@ async def test_a_payment_survives_a_death_at_every_step(world: World, monkeypatc
         last = req.messages[-1]
         if last.role == "tool":
             return says("Reported.")
-        return says("", ("pay_vendor", {"payee": "Paper Co", "amount": 500, "purpose": "Bill"}))
+        return says(
+            "",
+            (
+                "pay_vendor",
+                {"payee": "Paper Co", "amount": 500, "purpose": f"Bill {len(world.models.asked()):03}"},
+            ),
+        )
 
     world.models.script = [model]
     step, died = 1, True

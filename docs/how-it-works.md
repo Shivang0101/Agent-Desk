@@ -17,7 +17,7 @@
 
 ### When a worker dies in the middle
 
-The lease runs out after 60 seconds, another worker takes the session, replays the events and goes on.
+The lease runs out after 20 seconds (a living worker renews it), another worker takes the session, replays the events and goes on.
 
 - A model answer that was not saved is asked for again.
 - Before a tool runs, `tool_started` is saved. If there is a start but no result, the tool is repeated only when

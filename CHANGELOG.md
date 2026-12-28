@@ -1,5 +1,42 @@
 # What changed
 
+## 0.9
+
+What gets in the way when you use it every day.
+
+**New**
+
+- **Schedules in words.** Choose "Monday to Friday at 09:00" instead of writing `0 9 * * 1-5`. Change a schedule, run it now, and get asked
+  before it is deleted.
+- **Where the time went.** The record of each piece of work shows how long the AI, the tools and the wait for a person took, and the time of
+  every step. A link under each answer in a chat opens it.
+- **The score of Rob my agent.** How many emails the AI, the rules and a person stopped, and how many got through.
+- **Agents can search the web**, with a key for Tavily. **Backups can be copied** to Azure Storage, locked. **GitHub can watch the site**
+  and send an email when it is down. All three are off until you switch them on: `docs/server.md`.
+- Payees and payment limits can be removed, and an account that was turned off can be turned on again.
+- *Ready agents* shows the limits that your agent really has, and gives an older one the ready limits with a press.
+
+**Changed**
+
+- **After the password, it says what is still to do.** Before, someone could type the password and believe that the payment was approved.
+  Now they come back to the same request, which says that nothing is paid yet and that it needs one more press. What they typed is still there.
+- **A bill cannot be split** into pieces that each fit under the limit for one payment. See `docs/payments.md`.
+- Work of a worker that died goes on after about 20 seconds, not a minute.
+- When all agents are stopped, or one is paused, its chat says so instead of "Working". The menu shows it at once.
+- A wrong field in a form is named in a plain sentence.
+- *Catch the fake* names the letter that was wrong.
+- The menu fetches a page when you point at it, not all thirteen at once, and shows when one is on its way.
+- Nothing opens in a browser pop-up any more.
+- The sign-in page says so when nobody was added yet, and why money has a sign-in of its own.
+- The schedules of the ready agents follow the clock of the person who joins, not UTC.
+
+**Fixed**
+
+- Lists said "Nothing here yet" while they were still loading.
+- "Paid from" was empty when a payee was added right after its account.
+
+**To update:** merge to `main`; the server follows by itself. On your laptop: `make up` (Windows: `.\desk.bat up`). Your data stays.
+
 ## 0.8
 
 What the first real server showed, and what a visitor and an administrator missed there.

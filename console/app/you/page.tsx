@@ -21,12 +21,12 @@ export default function You() {
           fields={[{ name: "display_name", label: "Name", value: m.display_name }, { name: "timezone", label: "Time zone", value: m.timezone }]} />}
       </Card>
       <Card title="What agents remember about you">
-        <Table cols={["Agent", "What", "Since", ""]} rows={(memories.data ?? []).map((x) => [x.agent, x.content, when(x.created_at),
+        <Table cols={["Agent", "What", "Since", ""]} rows={memories.data?.map((x) => [x.agent, x.content, when(x.created_at),
           <Btn key="d" disabled={busy} onClick={() => run(async () => { await api("DELETE", `/v1/memories/${x.id}`); await memories.reload(); })}>Forget</Btn>])} />
       </Card>
       <Card title="API keys">
         <p className="muted">For scripts, and for other AI tools that speak MCP (address: {here}/mcp). A key can do what you can do here, but it cannot approve anything.</p>
-        <Table cols={["Name", "Starts with", "Last used", ""]} rows={(keys.data ?? []).map((k) => [k.name, <code key="p">ak_{k.prefix}</code>, when(k.last_used_at) || "never",
+        <Table cols={["Name", "Starts with", "Last used", ""]} rows={keys.data?.map((k) => [k.name, <code key="p">ak_{k.prefix}</code>, when(k.last_used_at) || "never",
           <Btn key="d" tone="danger" disabled={busy} onClick={() => run(async () => { await api("DELETE", `/v1/api-keys/${k.id}`); await keys.reload(); })}>Revoke</Btn>])} />
         <Form submit="Create a key" busy={busy} fields={[{ name: "name", label: "Name" }]}
           onSave={(v) => run(async () => { setShown(`Copy this key now, it is not shown again: ${(await api("POST", "/v1/api-keys", v)).key}`); await keys.reload(); })} />

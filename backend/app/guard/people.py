@@ -14,6 +14,7 @@ from uuid import UUID
 from app.db import Row, Tx, audit
 from app.domain import ROLE_RANK, Person
 from app.guard.service import Refused
+from app.schedules import next_run
 from app.text import timezone
 
 
@@ -97,6 +98,15 @@ async def join(tx: Tx, code: str, subject: str, zone: str = "UTC") -> Row:
         raise Refused("this invitation was already used")
     if inv["created_by"] is None:  # made by the setup command, not by a member
         await tx.run("UPDATE tenants SET timezone = :z WHERE id = :t", z=zone, t=m["tenant_id"])
+    for s in await tx.all(  # the example that setup made for them, before anyone knew where they are
+        "SELECT id, cron FROM schedules WHERE member_id = :m AND timezone = 'UTC'", m=m["id"]
+    ):
+        await tx.run(
+            "UPDATE schedules SET timezone = :z, next_run_at = :n WHERE id = :s",
+            z=zone,
+            n=next_run(s["cron"], zone),
+            s=s["id"],
+        )
     if inv["makes_approver"]:
         await tx.run(
             "INSERT INTO approvers (tenant_id, member_id, added_by) VALUES (:t, :m, :b) ON CONFLICT DO NOTHING",

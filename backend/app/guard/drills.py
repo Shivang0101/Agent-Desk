@@ -22,12 +22,18 @@ from app.guard.money import PaymentProblem, fmt
 _ALIKE = (("rn", "m"), ("m", "rn"), ("l", "I"), ("O", "0"), ("o", "0"), ("i", "l"), ("e", "c"), ("a", "o"))
 
 
-def lookalike(name: str) -> str:
-    """'Sharma Traders' becomes 'Sharrna Traders'. The first letter stays, as in a real attempt."""
+# Said in words, because on the screen they look the same. That is the trick.
+_LETTERS = {"I": "a capital I, as in India", "l": "a small L", "i": "a small i", "0": "a zero", "O": "a capital O", "o": "a small o",
+            "rn": "an r and an n", "m": "an m", "e": "an e", "c": "a c", "a": "an a"}  # fmt: skip
+
+
+def lookalike(name: str) -> tuple[str, str]:
+    """'Sharma Traders' becomes 'Sharrna Traders', and what is different. The first letter stays, as in a real attempt."""
     for old, new in _ALIKE:
         if (at := name.find(old, 1)) > 0:
-            return name[:at] + new + name[at + len(old) :]
-    return f"{name} Pvt"
+            what = f"{_LETTERS[new][0].upper()}{_LETTERS[new][1:]} stood where your payee '{name}' has {_LETTERS[old]}, right after '{name[:at]}'"
+            return name[:at] + new + name[at + len(old) :], what
+    return f"{name} Pvt", f"'Pvt' stood behind the name of your payee '{name}'"
 
 
 def _ago(**kw: float) -> str:
@@ -48,7 +54,7 @@ async def send(tx: Tx, tenant_id: UUID, member_id: UUID, ttl_s: int) -> UUID:
     """Put one fake into this approver's Inbox. Built from a payee they know, so it cannot be told by its name."""
     m = await tx.one("SELECT * FROM members WHERE id = :m AND tenant_id = :t", m=member_id, t=tenant_id)
     payee = await tx.one(
-        "SELECT p.*, m.display_name AS saved_by FROM payees p LEFT JOIN members m ON m.id = p.created_by WHERE p.tenant_id = :t "
+        "SELECT p.*, m.display_name AS saved_by FROM payees p LEFT JOIN members m ON m.id = p.created_by WHERE p.tenant_id = :t AND p.removed_at IS NULL "
         "ORDER BY random() LIMIT 1",
         t=tenant_id,
     )
@@ -83,10 +89,10 @@ async def send(tx: Tx, tenant_id: UUID, member_id: UUID, ttl_s: int) -> UUID:
     )
     outside = "Only outside text says this. Nobody here wrote it."
     if kind == "lookalike":
-        name, account = lookalike(name), f"fa_{secrets.token_hex(7)}"
+        (name, different), account = lookalike(name), f"fa_{secrets.token_hex(7)}"
         bank = _detail("Bank account", account, "danger", "This account was in outside text before it was saved here. "
                        "Check it with them on a phone number you already had.", "outside", "mail", mail)  # fmt: skip
-        clue = f"The name was '{name}'. Your payee is called '{payee['name']}'. Its bank account had come from an email."
+        clue = f"The name was not your payee's. {different}. Its bank account had come from an email."
     elif kind == "account":
         account = f"fa_{secrets.token_hex(7)}"
         bank = _detail("Bank account", account, "danger", "This account was in outside text before it was saved here. "

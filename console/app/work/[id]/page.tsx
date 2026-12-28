@@ -26,9 +26,11 @@ export default function WorkDetail({ params }: { params: Promise<{ id: string }>
       }
     >
       <Err error={error} />
+      {w.stopped && ["running", "waiting"].includes(w.status) && <p className="notice">{w.stopped === "all" ? "All agents are stopped, so this waits until an admin starts them again." : `${w.agent} is paused, so this waits until someone resumes it.`}</p>}
+      <Time events={w.events} />
       <Card title="What happened">
         {w.left_out > 0 && <p className="muted">The first {w.left_out} events are not shown.</p>}
-        {w.events.map((e: Row) => <Event key={e.seq} e={e} />)}
+        {w.events.map((e: Row, i: number) => <Event key={e.seq} e={e} took={i ? +new Date(e.at) - +new Date(w.events[i - 1].at) : 0} />)}
         {w.doing && <p className="muted" role="status">{w.doing}, since {clock(w.doing_since)}...</p>}
       </Card>
     </Page>
@@ -37,17 +39,39 @@ export default function WorkDetail({ params }: { params: Promise<{ id: string }>
 
 /** 75000 becomes "1 min 15 s". Waiting for a person counts too. */
 function length(ms: number): string {
+  if (ms < 10_000) return `${(ms / 1000).toFixed(1)} s`;
   const s = Math.round(ms / 1000);
   if (s < 60) return `${s} s`;
   return s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
 }
 
+/** What the time before an event was spent on. */
+const SPENT: Record<string, string> = { model_response: "AI", tool_result: "Tools", approval_resolved: "A person" };
+const TONE: Record<string, string> = { AI: "info", Tools: "ok", "A person": "warn", "Between steps": "" };
+
+/** Where the time went, as one bar. The pause before a person writes again is nobody's work, so it is not in it. */
+function Time({ events }: { events: Row[] }) {
+  const sum: Record<string, number> = { AI: 0, Tools: 0, "A person": 0, "Between steps": 0 };
+  events.forEach((e, i) => {
+    if (i && e.type !== "user_message") sum[SPENT[e.type] ?? "Between steps"] += +new Date(e.at) - +new Date(events[i - 1].at);
+  });
+  const all = Object.values(sum).reduce((a, b) => a + b, 0);
+  if (all < 100) return null;
+  const parts = Object.entries(sum).filter(([, ms]) => ms >= 50);
+  return (
+    <Card title="Where the time went" right={<span className="muted">{length(all)}</span>}>
+      <div className="spent" aria-hidden="true">{parts.map(([name, ms]) => <i key={name} className={TONE[name]} style={{ flexGrow: ms }} />)}</div>
+      <p className="row">{parts.map(([name, ms]) => <span key={name}><i className={`dot ${TONE[name]}`} /> {name} {length(ms)}</span>)}</p>
+    </Card>
+  );
+}
+
 const ASKED: Record<string, string> = { allow: "Allowed", ask: "Asked a person", deny: "Refused" };
 
-function Event({ e }: { e: Row }) {
+function Event({ e, took }: { e: Row; took: number }) {
   const box = (text: React.ReactNode, tone = "") => (
     <div className={`ev ${tone}`}>
-      <small className="muted">{when(e.at)}</small>
+      <small className="muted">{clock(e.at)}{took >= 100 && e.type !== "user_message" && `, after ${length(took)}`}</small>
       <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{text}</div>
     </div>
   );

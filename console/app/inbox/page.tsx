@@ -1,5 +1,5 @@
 "use client";
-import Link from "next/link";
+import Link from "@/components/link";
 import { useEffect, useState } from "react";
 import { Approval } from "@/components/approval";
 import { Text } from "@/components/text";
@@ -43,7 +43,7 @@ export default function Inbox() {
       <Card title="Answered">
         <Table
           cols={["When", "What", "Answer", "By", "Note"]}
-          rows={(answered.data ?? []).map((a) => [when(a.decided_at ?? a.expires_at), a.summary, <Badge key="s">{a.status}</Badge>, a.decided_by_name ?? "", a.note ?? ""])}
+          rows={answered.data?.map((a) => [when(a.decided_at ?? a.expires_at), a.summary, <Badge key="s">{a.status}</Badge>, a.decided_by_name ?? "", a.note ?? ""])}
         />
       </Card>
     </Page>

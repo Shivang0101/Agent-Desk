@@ -80,6 +80,10 @@ class Settings(BaseSettings):
     xai_api_key: SecretStr | None = None
     groq_api_key: SecretStr | None = None
     nvidia_api_key: SecretStr | None = None
+    tavily_api_key: SecretStr | None = (
+        None  # guard only: web search. Without it agents open pages, but cannot search
+    )
+    searches_a_day: int = 30  # for one workspace; the free plan has 1000 a month
     openrouter_api_key: SecretStr | None = None
     local_model_url: str = "http://localhost:11434/v1"  # Ollama, vLLM or LM Studio on your own machine
     # Tried in this order; providers without a key are skipped, so any one key is enough. The fifth and
@@ -115,7 +119,7 @@ class Settings(BaseSettings):
     monitor_max_denials: int = 8
     monitor_max_flags: int = 5
     worker_slots: int = 4
-    session_lease_s: int = 60
+    session_lease_s: int = 20  # how long the work of a worker that died waits, at most; renewed every third of it
 
     # ---- games in a practice workspace (app/practice.py). Off unless switched on.
     robbery_game: bool = False  # anyone who can reach the page may try to trick a practice agent
@@ -146,7 +150,11 @@ class Settings(BaseSettings):
     def check(self, service: Service) -> Settings:
         """Refuse to start with a wrong or unsafe configuration."""
         wrong: list[str] = []
-        guard_only = {"MASTER_KEY": self.master_key, "KMS_KEY_ID": self.kms_key_id}
+        guard_only = {
+            "MASTER_KEY": self.master_key,
+            "KMS_KEY_ID": self.kms_key_id,
+            "TAVILY_API_KEY": self.tavily_api_key,
+        }
         if service != "guard":
             wrong += [
                 f"{name} belongs to the guard; remove it from the {service}" for name, v in guard_only.items() if v

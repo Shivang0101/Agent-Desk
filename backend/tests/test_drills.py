@@ -210,7 +210,9 @@ async def test_other_services_cannot_see_which_ones_are_fake(world: World):
 
 def test_a_lookalike_is_never_the_same_name():
     for name in ("Paper Co", "Sharma Traders", "XYZ", "A", "लक्ष्मी", "Zzz"):
-        assert drills.lookalike(name) != name and drills.lookalike(name)[0] == name[0]
+        fake, different = drills.lookalike(name)
+        assert fake != name and fake[0] == name[0] and name in different
+    assert "a capital I" in drills.lookalike("Quick Supplies")[1] or "zero" in drills.lookalike("Paper Co")[1]
 
 
 async def test_never_the_same_trick_twice_in_a_row(world: World):

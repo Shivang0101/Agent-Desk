@@ -1,7 +1,7 @@
 "use client";
-import Link from "next/link";
+import Link from "@/components/link";
 import { useState } from "react";
-import { Badge, Btn, Card, Empty, Err, Form, Page } from "@/components/ui";
+import { Badge, Btn, Card, Empty, Err, Form, Loading, Page } from "@/components/ui";
 import { api, useAction, useGet, type Row } from "@/lib/api";
 
 export default function Agents() {
@@ -30,6 +30,7 @@ export default function Agents() {
           />
         </Card>
       )}
+      {!agents.data && !agents.error && <Loading />}
       {agents.data?.length === 0 && <Empty>No agents yet. <Link href="/agents/gallery">Add a ready one</Link>, or make your own.</Empty>}
       <div className="grid">
         {agents.data?.map((a) => (

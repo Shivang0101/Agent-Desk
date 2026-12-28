@@ -1,6 +1,7 @@
 /** What each tool means for a person. The names are the ones in backend/app/tools.py; a test compares them. */
 export const TOOLS: Record<string, string> = {
   web_fetch: "read web pages",
+  web_search: "search the web",
   save_to_list: "keep lists",
   read_list: "read lists",
   draft_message: "draft messages for you to send",

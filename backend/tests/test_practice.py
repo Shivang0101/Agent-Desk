@@ -452,7 +452,7 @@ async def test_switched_off_unless_someone_switches_it_on(world: World):
     assert settings("api").robbery_game is False and settings("api").crash_button is False
     owner = await world.workspace()
     switch(world, robbery_game=False, crash_button=False)
-    assert (await world.api.get("/v1/practice")).json() == {"robbery": False, "crash": False}
+    assert (await world.api.get("/v1/practice")).json() == {"robbery": False, "crash": False, "score": None}
     assert (await world.api.post("/v1/practice/robberies", json=EMAIL)).status_code == 404
     assert (await world.api.post("/v1/practice/crash", headers=owner.everyday())).status_code == 404
 

@@ -43,9 +43,13 @@ class Robbery(BaseModel):
 
 
 @router.get("")
-async def switched_on(request: Request) -> dict[str, bool]:
+async def switched_on(request: Request, tx: Anyone) -> dict[str, Any]:
     st = request.app.state.st
-    return {"robbery": st.robbery_game, "crash": st.crash_button}
+    return {
+        "robbery": st.robbery_game,
+        "crash": st.crash_button,
+        "score": await practice.score(tx) if st.robbery_game else None,
+    }
 
 
 @router.post("/robberies", status_code=201)

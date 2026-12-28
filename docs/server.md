@@ -71,13 +71,39 @@ Until `desk person` has run, nobody can sign in, also not with the link.
 - **Go back a version:** Actions, server, Run workflow, **go back to the version before**. Or `desk back` on the server.
 - **Is all well?** `desk status`. All commands: `desk`.
 - **Backups** are made every night and before every update, seven of each, in `/opt/agent-desk/backups`. They are on the same disk, so
-  copy one to your laptop now and then, together with `/opt/agent-desk/.env`, once. Both are as secret as a password.
+  switch on the copy below, or copy one to your laptop now and then, together with `/opt/agent-desk/.env`, once. Both are as secret as a password.
 
 ```powershell
 scp -r -i "$HOME\my-desk_key.pem" azureuser@my-desk.centralindia.cloudapp.azure.com:/opt/agent-desk/backups .
 ```
 
 - **Stop paying:** delete the server's resource group in the Azure portal. That also deletes the backups on it.
+
+## Three switches
+
+All are off. Each needs one thing that only you can make.
+
+**Agents that search the web.** Without it they open only pages whose address they know. Make a free account at app.tavily.com
+(1,000 searches a month, no card, December 2026) and copy its key. On the server: `desk key TAVILY_API_KEY`. All agents of a workspace
+together get 30 searches a day. An agent may search when it may open web pages; one with a list of sites finds pages on those only.
+
+**A copy of each night's backup somewhere else.** For the day the server or its disk is gone.
+
+1. In the Azure portal make a **Storage account**, and in it a **container** called `desk` with no public access. A small site needs a few
+   megabytes, which costs cents.
+2. In the container open **Shared access tokens**. Permissions: only **Create**. Expiry: a year from now. Press **Generate** and copy the
+   **Blob SAS URL**.
+3. On the server: `desk key BACKUP_URL`, paste it, then `desk backup`. It should end with "Copied to the other place."
+
+The copy is locked with this server's `MASTER_KEY` before it leaves, and the address can add files but not read or delete them. So keep a
+copy of `/opt/agent-desk/.env` in a safe place, such as a password manager: without that key nobody can open the backups, you included.
+To use one on a new server, put the old `MASTER_KEY` line into the new `/opt/agent-desk/.env`, download the file and run `desk restore FILE`.
+Old copies are not deleted; a lifecycle rule on the storage account can do that.
+
+**An email when the site is down.** GitHub looks every two hours whether the site answers, whether last night's backup was made and
+whether the disk has room. A failed look sends you GitHub's usual email about a failed run. On GitHub: **Settings**, **Secrets and
+variables**, **Actions**, **Variables**, **New repository variable**, name `WATCH`, value `on`. It uses the secret `SERVER` from step 4.
+GitHub stops such schedules in a public repository after 60 days without a change, and tells you.
 
 ## What a visitor can do
 
@@ -99,7 +125,8 @@ time, and up to 30 more visitors wait in a line that shows their place.
 | The run on GitHub fails at *look* | is the server on, and port 22 open? A new server needs a new `SERVER` secret |
 | "a change which this version does not know" | a file in `migrations/sql` that already ran was deleted. Put it back; undo things with a new file |
 | A lost password | `desk person NAME` makes a new one. Removing someone and adding them again makes a new person, who needs a new invitation |
-| Lost or damaged data | `desk restore FILE` |
+| Lost or damaged data | `desk restore FILE`. Files that end in `.locked` work too |
+| The run *watch* on GitHub is red | open it: the last line names what is wrong |
 | "Permission denied" or "unprotected private key" with `ssh` | copy the key file to `$HOME` as in step 3, and use that copy |
 | The first AI answers with an error in `desk check` | nothing, when another one answers: the next is asked by itself |
 | Very slow | `desk status` shows the memory. When much is moved to disk all the time, the server is too small |

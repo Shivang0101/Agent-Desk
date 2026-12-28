@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+
 // What someone was typing survives a sign-in that ran out. Sign-ins last an hour, and the page notices when it
 // asks for news, so without this a long text could vanish in the middle of a sentence.
 // Anything that wants this has a data-draft name around its fields. Passwords and keys are never kept.
@@ -6,8 +8,24 @@ type Field = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 type Drafts = Record<string, Record<string, string>>;
 const KEY = () => `draft.${location.pathname}`;
 
+const kept = new Map<string, unknown>(); // what useKept holds now
+
+/** useState for what is open on a page, such as a form. It is the same again after a sign-in. */
+export function useKept<T>(name: string, start: T): [T, (v: T) => void] {
+  const [value, setValue] = useState(start);
+  useEffect(() => {
+    const saved = sessionStorage.getItem(`kept.${location.pathname}.${name}`);
+    sessionStorage.removeItem(`kept.${location.pathname}.${name}`);
+    if (saved) setValue(JSON.parse(saved));
+    return () => void kept.delete(name);
+  }, [name]);
+  useEffect(() => void kept.set(name, value), [name, value]);
+  return [value, setValue];
+}
+
 /** Called just before leaving for the sign-in page. */
 export function keepDraft(): void {
+  for (const [name, value] of kept) if (value != null) sessionStorage.setItem(`kept.${location.pathname}.${name}`, JSON.stringify(value));
   const drafts: Drafts = {};
   for (const box of document.querySelectorAll<HTMLElement>("[data-draft]")) {
     const fields = [...box.querySelectorAll<Field>("input, textarea, select")].filter((f) => !["password", "checkbox"].includes(f.type));

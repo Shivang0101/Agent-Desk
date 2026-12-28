@@ -25,6 +25,13 @@ Limits count a day and a month in the workspace's time zone, for the whole works
 too. If the same bill was paid by another route while a question waited, the approver has to look again: the old yes
 would be a yes to something they were not shown.
 
+A bill cannot be split to stay under the limit for one payment. Requests to one payee within 24 hours that are about the same bill count as
+one: they share a number of two digits or more, such as "42" in "Invoice 42", or say the same words apart from "part 1 of 2". When different
+bills to one payee add up to more than one payment may be, the approver is told. A thief who invents a new number for each piece gets past
+the first rule and not past the second, the daily limit or the person.
+
+Taking a payee off the list stops payments that still wait for a yes as well. The database refuses them too.
+
 ## Getting paid (Checkout)
 
 1. A person or an agent creates a payment request. The amount is saved on our side.

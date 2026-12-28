@@ -76,8 +76,8 @@ class Door(Protocol):
     def known(self, request: Request) -> Person | None:
         """Someone who is still signed in, from their cookie."""
 
-    def page(self, hidden: str, problem: str) -> str:
-        """The form. `hidden` must be inside it."""
+    def page(self, hidden: str, problem: str, why: str = "") -> str:
+        """The form. `hidden` must be inside it. `why` says what this sign-in is for."""
 
     async def enter(self, request: Request, username: str, password: str) -> tuple[Person | None, str]:
         """The person, or None and what to tell them."""
@@ -86,7 +86,13 @@ class Door(Protocol):
     def forget(self, response: Response) -> None: ...
 
 
-def create_app(signer: Signer, clients: set[str], console_url: str, door: Door) -> FastAPI:
+APPROVALS = (
+    "Money, approvals and people's access have a sign-in of their own. It asks again when your last one is more than "
+    "15 minutes old, so that nobody can use a computer you left open."
+)
+
+
+def create_app(signer: Signer, clients: set[str], console_url: str, door: Door, approvals: str = "") -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     console = console_url.rstrip("/")
     app.add_middleware(CORSMiddleware, allow_origins=[console], allow_methods=["*"], allow_headers=["*"])
@@ -99,7 +105,7 @@ def create_app(signer: Signer, clients: set[str], console_url: str, door: Door) 
     def form(q: dict[str, str], problem: str = "", status: int = 200) -> Response:
         hidden = "".join(f'<input type="hidden" name="{k}" value="{html.escape(v)}">' for k, v in q.items())
         return HTMLResponse(
-            door.page(hidden, problem),
+            door.page(hidden, problem, APPROVALS if approvals and q["client_id"] == approvals else ""),
             status,
             {
                 "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' "

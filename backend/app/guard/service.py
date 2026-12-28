@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from app import limits
 from app.db import Db, J, Row, Tx, audit, notify
 from app.domain import Effect, Person, Risk, ToolSpec
-from app.guard import drills, monitor, slack, sources, web
+from app.guard import drills, monitor, search, slack, sources, web
 from app.guard.connectors import Connectors, ConnectorTool
 from app.guard.context import Ctx, load_ctx, recent, taint
 from app.guard.money import PaymentProblem, fmt
@@ -105,10 +105,14 @@ class Guard:
             out += [t for t in ALL if t.source == "payouts"]
         if accounts & {"razorpay", "simulated"}:
             out += [t for t in ALL if t.source == "checkout"]
+        if self.st.tavily_api_key:
+            out.append(BY_NAME["web_search"])
         return out + [t.spec for t in (await self.connectors.tools(ctx)).values()]
 
     async def _find(self, ctx: Ctx, tool: str) -> tuple[ToolSpec | None, ConnectorTool | None]:
         if ctx.tenant["practice"] and tool not in PRACTICE_TOOLS:
+            return None, None
+        if tool == "web_search" and not self.st.tavily_api_key:
             return None, None
         if tool in BY_NAME and (BY_NAME[tool].source != "practice" or ctx.tenant["practice"]):
             return BY_NAME[tool], None
@@ -264,7 +268,7 @@ class Guard:
                     return Decision(
                         Effect.ALLOW, "earlier consent", f"you allowed this before ({grant['scope']})"
                     ), facts
-        if ctx.tainted and spec.name == "web_fetch" and dest not in ctx.tenant["trusted_hosts"]:
+        if ctx.tainted and spec.name in ("web_fetch", "web_search") and dest not in ctx.tenant["trusted_hosts"]:
             # A web address can carry data out. Once a session has read private data, new sites need a yes.
             return stricter(
                 d,
@@ -300,6 +304,8 @@ class Guard:
     def _outside_limits(ctx: Ctx, tool: str, args: dict[str, Any]) -> str | None:
         if not limits.may_use(ctx.limits, tool):
             return f"{ctx.agent['name']} may not use {tool}"
+        if tool == "web_search" and ctx.limits["sites"] == []:
+            return f"{ctx.agent['name']} may not open any site"
         if tool == "web_fetch" and not limits.may_open(ctx.limits, host := host_of(str(args.get("url", "")))):
             sites = ", ".join(ctx.limits["sites"][:5]) or "none"
             return f"{ctx.agent['name']} may not open {host or 'this'}. Its sites: {sites}"
@@ -438,6 +444,17 @@ class Guard:
                         allow_private=self.st.allow_private_destinations,
                         stay=ctx.tainted or ctx.limits["sites"] is not None,
                     )
+                case "web_search":
+                    if await self._searches_today(ctx) > self.st.searches_a_day:
+                        return (
+                            f"Today's {self.st.searches_a_day} searches are used up. Work with the pages you know.",
+                            True,
+                        )
+                    key = self.st.tavily_api_key
+                    assert key
+                    return await search.search(
+                        self.outside, key.get_secret_value(), str(args["query"]), ctx.limits["sites"]
+                    )
                 case "read_inbox":  # practice only: the one email the player wrote
                     return wrap_untrusted(
                         "inbox", str(ctx.session["options"].get("email") or "The inbox is empty.")
@@ -485,6 +502,13 @@ class Guard:
         except Exception as e:  # noqa: BLE001 - tell the agent it failed; do not take the service down
             log.exception("tool failed", extra={"tool": call.tool})
             return f"It failed: {type(e).__name__}: {str(e)[:300]}", True
+
+    async def _searches_today(self, ctx: Ctx) -> int:
+        async with self.db.tenant(ctx.tenant_id) as tx:
+            return await tx.value(
+                "SELECT count(*) FROM decisions WHERE tool_name = 'web_search' AND exec_started_at >= period_start('day', :t)",
+                t=ctx.tenant_id,
+            )
 
     async def _refund(self, ctx: Ctx, call: CallIn, approval_id: UUID | None) -> tuple[str, bool]:
         async with self.db.tenant(ctx.tenant_id) as tx:

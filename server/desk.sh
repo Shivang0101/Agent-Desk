@@ -10,7 +10,8 @@ usage() {
 Usage: desk COMMAND
   status                    which version runs, and whether everything answers
   check                     ask each AI model one tiny question
-  key NAME                  enter or change an AI key, for example: desk key GROQ_API_KEY
+  key NAME                  enter or change a key, for example: desk key GROQ_API_KEY
+                            TAVILY_API_KEY lets agents search the web, BACKUP_URL sends each night's backup to another place
   person NAME               add someone who can sign in, or give them a new password
   remove-person NAME
   people
@@ -156,6 +157,25 @@ backup() { # [REASON]
     find "$home/backups" -name "*-$kind*.tar" | sort --reverse | tail -n +8 | xargs --no-run-if-empty rm --
   done
   echo "Saved: $file ($(du -h "$file" | cut -f1))"
+  if [[ $reason == daily ]]; then send_away "$file"; fi
+}
+
+# A copy outside this server, when BACKUP_URL is set: the address of a container in Azure Storage with a signature that may
+# only create files ("SAS"). So whoever takes over this server cannot delete the copies. Locked with MASTER_KEY before it leaves.
+send_away() { # FILE
+  local url note=$home/backups/.last-copy
+  url=$(sed -n 's/^BACKUP_URL=//p' "$home/.env")
+  [[ -n $url ]] || return 0
+  # the address goes in through a file, because it is a secret and every program's words can be listed
+  if openssl enc -aes-256-cbc -pbkdf2 -salt -in "$1" -out "$1.locked" -pass file:<(sed -n 's/^MASTER_KEY=//p' "$home/.env") &&
+    curl --silent --show-error --fail --max-time 300 --retry 3 --upload-file "$1.locked" --header "x-ms-blob-type: BlockBlob" \
+    --config <(echo "url = \"${url%%\?*}/$(basename "$1").locked?${url#*\?}\""); then
+    date -u +%s >"$note"
+    echo "Copied to the other place."
+  else
+    echo "The copy to the other place did not work. The backup on this server is fine." >&2
+  fi
+  rm -f "$1.locked"
 }
 
 restore() { # FILE
@@ -163,9 +183,14 @@ restore() { # FILE
   [[ -f $file ]] || fail "There is no file $file. The backups are in $home/backups"
   read -rp "This replaces everything on this site with the state in $(basename "$file"). Type yes to go on: " answer
   [[ $answer == yes ]] || fail "Nothing was changed."
-  backup before-restore
   dir=$(mktemp -d "$home/backups/.restore.XXXXXX")
-  tar -xf "$file" -C "$dir" database.dump people.tar
+  if [[ $file == *.locked ]]; then
+    openssl enc -d -aes-256-cbc -pbkdf2 -in "$file" -out "$dir/open.tar" -pass file:<(sed -n 's/^MASTER_KEY=//p' "$home/.env") ||
+      { rm -rf "$dir"; fail "It is cut off, or was locked with another MASTER_KEY than the one in $home/.env. Nothing was changed."; }
+    file=$dir/open.tar
+  fi
+  tar -xf "$file" -C "$dir" database.dump people.tar || { rm -rf "$dir"; fail "This is not a whole backup. Nothing was changed."; }
+  backup before-restore
   compose stop caddy console api guard worker sign-in
   compose run --rm database-roles # on a new server the roles are not there yet
   compose exec -T postgres dropdb --username postgres --if-exists --force app </dev/null
@@ -180,13 +205,17 @@ restore() { # FILE
 
 key() { # NAME
   local name=$1 value
-  if [[ ! $name =~ ^[A-Z]+_API_KEY$ ]] || ! grep -q "^$name=" "$home/.env"; then
-    fail "The names are: $(grep -oE '^[A-Z]+_API_KEY' "$home/.env" | xargs)"
-  fi
-  read -rsp "Paste the key and press Enter (nothing shows while you paste): " value
+  local known="ANTHROPIC_API_KEY OPENAI_API_KEY GEMINI_API_KEY XAI_API_KEY GROQ_API_KEY NVIDIA_API_KEY OPENROUTER_API_KEY TAVILY_API_KEY BACKUP_URL"
+  if [[ " $known " != *" $name "* ]]; then fail "The names are: $known"; fi
+  read -rsp "Paste it and press Enter (nothing shows while you paste): " value
   echo
   value=${value//[$' \t\r\n']/}
-  [[ $value =~ ^[A-Za-z0-9._-]*$ ]] || fail "A key has only letters, digits and . _ - in it. Nothing was changed."
+  if [[ $name == BACKUP_URL ]]; then
+    [[ -z $value || $value =~ ^https://[a-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9/_-]+\?[A-Za-z0-9%\&=:._~+/-]+$ ]] ||
+      fail "That is not the address of a container with a signature (https://.../name?sv=...). Nothing was changed."
+  else
+    [[ $value =~ ^[A-Za-z0-9._-]*$ ]] || fail "A key has only letters, digits and . _ - in it. Nothing was changed."
+  fi
   { grep -vE "^$name=" "$home/.env"; echo "$name=$value"; } >"$home/.env.new" # through a file, so that no program list shows it
   mv "$home/.env.new" "$home/.env"
   if [[ -n $(running) ]]; then compose up --detach; fi
@@ -207,6 +236,24 @@ status() {
   df --output=avail --block-size=G "$home" | awk 'NR==2 {print "Disk: " $1 " free"}'
   # shellcheck disable=SC2012 # the names are ours
   echo "Newest backup: $(ls "$home/backups" 2>/dev/null | tail -1)"
+  if [[ -e $home/backups/.last-copy ]]; then echo "Newest copy in the other place: $(date -d "@$(<"$home/backups/.last-copy")" '+%Y-%m-%d %H:%M')"; fi
+}
+
+# What .github/workflows/watch.yml asks for: silent and fine, or one line for each thing that needs a person.
+health() {
+  local bad=() free last
+  answering 20 >/dev/null || bad+=("a part does not answer")
+  free=$(df --output=avail --block-size=M "$home" | awk 'NR==2 {print $1 + 0}')
+  ((free > 1500)) || bad+=("only $free MB of disk is free")
+  [[ -n $(find "$home/backups" -name '*-daily.tar' -mmin -1620 2>/dev/null) || -z $(find "$home/releases" -maxdepth 1 -mmin +1620 2>/dev/null) ]] ||
+    bad+=("no nightly backup for more than a day")
+  if grep -q '^BACKUP_URL=.' "$home/.env"; then
+    last=$(cat "$home/backups/.last-copy" 2>/dev/null || echo 0)
+    (($(date +%s) - last < 97200)) || bad+=("no copy of a backup reached the other place for more than a day")
+  fi
+  ((${#bad[@]})) || { echo "All is well."; return; }
+  printf '%s\n' "${bad[@]}"
+  return 1
 }
 
 remote() { # all that the key on GitHub can ask for; setup.sh ties that key to this command
@@ -216,7 +263,8 @@ remote() { # all that the key on GitHub can ask for; setup.sh ties that key to t
     about) echo "$(uname -m) $(sed -n 's/^SITE=//p' "$home/.env")" ;;
     update) one_at_a_time; update "$which" ;;
     back) one_at_a_time; back ;;
-    *) fail "This key can only update the site." ;;
+    health) health ;;
+    *) fail "This key can only update the site and ask how it is." ;;
   esac
 }
 

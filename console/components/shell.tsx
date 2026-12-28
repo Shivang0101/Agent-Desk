@@ -1,11 +1,12 @@
 "use client";
-import Link from "next/link";
+import Link from "@/components/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { useGet, workspace, type Row } from "@/lib/api";
 import { signOut, token } from "@/lib/auth";
 import { useConfig } from "@/lib/config";
 import { leaveTour, touring } from "@/lib/tour";
+import { useNotice } from "@/lib/notice";
 import { Guide } from "./guide";
 import { Welcome } from "./welcome";
 
@@ -25,20 +26,17 @@ export function Shell({ children }: { children: ReactNode }) {
     <div className="shell">
       <Menu path={path} tour={Boolean(tour)} />
       <div>
-        {tour ? <Guide /> : <Notice />}
+        {tour ? <Guide /> : <Notice path={path} />}
         {children}
       </div>
     </div>
   );
 }
 
-function Notice() {
-  const [text, setText] = useState<string | null>(null);
-  useEffect(() => {
-    setText(sessionStorage.getItem("notice"));
-    sessionStorage.removeItem("notice");
-  }, []);
-  return text ? <div className="page" style={{ paddingBottom: 0 }}><p className="notice">{text}</p></div> : null;
+/** Said once after a sign-in, on the page it is about, until the next thing is done. */
+function Notice({ path }: { path: string }) {
+  const n = useNotice();
+  return n?.path === path ? <div className="page" style={{ paddingBottom: 0 }}><p className="notice" role="status">{n.text}</p></div> : null;
 }
 
 function Menu({ path, tour }: { path: string; tour: boolean }) {
@@ -53,6 +51,12 @@ function Menu({ path, tour }: { path: string; tour: boolean }) {
       location.assign("/");
     }
   }, [spaces.data]);
+  const { reload } = me;
+  useEffect(() => { // someone pressed something here: do not wait for the next round
+    const again = () => void reload();
+    addEventListener("changed", again);
+    return () => removeEventListener("changed", again);
+  }, [reload]);
   const admin = ["admin", "owner"].includes(me.data?.member.role);
   const item = (href: string, label: string, count = 0) => (
     <Link href={href} className="nav-link" aria-current={path === href ? "page" : undefined}>

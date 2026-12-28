@@ -14,6 +14,9 @@ second list and say how it was shown.
 - **How good real AI models are at the work.** The tests use scripted answers. On the real server, Groq's and Gemini's models answered and
   used their tools in a few tries. How good the leads are that an agent collects is not known. Run the attack cases against a real model with
   `EVAL_LIVE=1` (see `backend/tests/test_evals.py`).
+- **Web search.** Tested against a stand-in written from Tavily's documentation, not with a real key. It is not wired up in the AWS setup.
+- **The copy of backups elsewhere, and the watch.** The copy was made, locked, opened and restored here against a stand-in for Azure's
+  storage. The watch ran here by hand; GitHub has not run it.
 - **NVIDIA.** With a real key its models did not answer. Leave the key out, or see what `make check-ai` says.
 - **The ready agents.** Their permissions are tested. How well each does its job with a real model was tried for *Scout* and *Ledger* only.
 - **The lead finder with real job sites.** A whole morning ran in Docker and in a browser, against made-up pages in the shape of
@@ -28,6 +31,9 @@ second list and say how it was shown.
 - **Load.** Nothing was measured on the real server. Say no numbers until there are some.
 
 ## Shown since version 0.3
+
+- **From 0.8 to 0.9, and back.** On a pretend server, with data. Everything was there each time.
+- **A worker killed in the middle of a visitor's game.** The game ended after about 30 seconds, with one payment.
 
 - **The small public server.** Since 28 December 2026 version 0.7 runs on an Azure server with 1 GB: made by its script from Windows, a real
   certificate, and the first version sent by GitHub over SSH. A visitor's game, a sign-in, a payment, a refund and a stop of all agents

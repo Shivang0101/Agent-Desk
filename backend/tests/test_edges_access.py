@@ -76,11 +76,13 @@ async def furnished(w: World) -> tuple:
         "VALUES (:t, CAST(:a AS uuid), :m, 'x', '*', 'always') RETURNING id",
         **t,
     )
+    [payee] = [str(r["id"]) for r in await w.rows("SELECT id FROM payees WHERE tenant_id = :t", **t)]
+    [limit] = [str(r["id"]) for r in await w.rows("SELECT id FROM payment_limits WHERE tenant_id = :t", **t)]
     return owner, {
         "agent_id": agent["id"], "member_id": str(friend.id), "thread_id": thread, "session_id": a["session_id"],
         "approval_id": a["id"], "request_id": req.json()["id"], "rule_id": rule.json()["id"], "install_id": con.json()["id"],
         "schedule_id": sched.json()["id"], "key_id": key, "memory_id": str(mem["id"]), "alert_id": str(alert["id"]),
-        "grant_id": str(grant["id"]), "account_id": money["razorpay"], "payout_id": str(uuid4()),
+        "grant_id": str(grant["id"]), "payee_id": payee, "limit_id": limit, "account_id": money["razorpay"], "payout_id": str(uuid4()),
         "name": "secret-skill", "key": "crm", "state": "off", "list_name": "leads", "row_id": str(uuid4()),
         "token": "x" * 32,
     }  # fmt: skip

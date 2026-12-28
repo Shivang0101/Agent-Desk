@@ -81,6 +81,9 @@ again and looks for anything that does not belong there.
   twice, then once every five seconds. A new password ends the sign-ins made with the old one. A token lasts up to an hour more.
 - **Weaker than AWS:** the key that locks saved app keys is in a file on the server, not in KMS. Whoever becomes administrator there has
   everything. There is no second factor. Use it for a demo with practice money and test keys, not for a real company's bank account.
+- **Copies of backups** elsewhere are locked with `MASTER_KEY`, and the address for them can only add files. Someone who takes over the server
+  can read what is on it, but not remove the copies.
+- **Web search:** the words of a query go to Tavily. After an agent has read private data, a search asks a person first, like any other site.
 - **GitHub:** whoever can merge to `main`, or reads the secret `SERVER`, decides what runs on the server. Protect `main`.
 
 ## Known limits

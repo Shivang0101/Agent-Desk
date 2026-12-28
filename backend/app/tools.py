@@ -168,6 +168,16 @@ ALL: list[ToolSpec] = [
         input_schema=obj(["url"], url=S, links={"type": "boolean"}),
     ),
     ToolSpec(
+        name="web_search",
+        risk=Risk.READ,
+        runs_in="guard",
+        repeatable=True,
+        source="search",  # exists only with TAVILY_API_KEY
+        description="Search the web. Returns titles, addresses and short excerpts. Open the page with web_fetch before you rely on "
+        "one. Never put private details of anyone into a query.",
+        input_schema=obj(["query"], query={"type": "string", "maxLength": 300}),
+    ),
+    ToolSpec(
         name="read_inbox",
         risk=Risk.READ,
         runs_in="guard",
@@ -284,6 +294,8 @@ def destination(spec: ToolSpec, args: dict[str, Any]) -> str:
     """Where an action goes. Consent given for one destination does not cover another."""
     if spec.name == "web_fetch":
         return host_of(str(args.get("url", ""))) or "*"
+    if spec.name == "web_search":
+        return "api.tavily.com"
     if spec.name == "refund_payment":
         return f"payment:{args.get('request_id')}"
     if spec.name == "pay_vendor":
