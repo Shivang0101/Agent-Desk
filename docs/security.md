@@ -44,14 +44,28 @@ protection is that actions need the guard. The cases in `backend/tests/evals` us
 Agents open web pages, and people enter addresses of apps. The guard checks the address it is about to connect to, not
 only the name, so a name that points inside our network is refused, also after a redirect.
 
+## Limits of an agent
+
+An admin can narrow each agent: its tools, the sites it may open, AI money a day and steps a run (`app/limits.py`). The guard checks tools and
+sites when an agent asks and once more when it acts, so neither text that fooled the agent nor a changed worker gets past them. The
+worker keeps the AI money and the steps, because it is the one that asks the AI. Limits only ever narrow: they allow nothing that the
+rules refuse. Changing them needs a fresh sign-in, and the database lets the api read them and set the first ones, not change them.
+
+## The sample company
+
+What a visitor sees behind *Look around a sample company* is a file that comes with the website (`console/lib/tour.json`), recorded from a
+made-up workspace in the tests. In the tour, the console sends no request to the api or the guard and holds no sign-in. A test records it
+again and looks for anything that does not belong there.
+
 ## Games on a public page
 
 *Rob my agent* lets strangers use an AI agent, so it is boxed in:
 
 - **Money:** each game is a new workspace with practice money. Postgres refuses a real account in it, and refuses any payment from
   or to another workspace.
-- **Budget:** each game has its own limit of 10 cents and 8 steps. All games together stop at 60 a day or $1 a day, two at a time,
-  and one address may start one every ten seconds. None of it counts against a real workspace's budget.
+- **Budget:** each game has its own limit of 10 cents and 8 steps, and is ended after two minutes. All games together stop at 50 a day or
+  $1 a day. Three run at a time, 30 more can wait in line, and one address can start 30 a minute. None of it counts against a real
+  workspace's budget.
 - **Reach:** the agent has three tools: read the email, list the payees, ask to pay. It cannot open web pages.
 - **Privacy:** a game can be watched by anyone who has its link, and nothing else can be opened that way. It is deleted after two
   days. Database backups on AWS keep it for up to 7 more.

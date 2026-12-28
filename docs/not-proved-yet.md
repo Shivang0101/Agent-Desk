@@ -5,32 +5,35 @@ second list and say how it was shown.
 
 - **AWS.** The setup passes its format, type and pretend-AWS checks, and the deploy script was tried against a stand-in. It
   has never been applied to a real account.
-- **The small public server.** Everything in `server/` ran in Docker on a machine here, set up by its own script for a made-up address:
-  a visitor's game, a sign-in, a payment, updates, broken updates, going back, backup and restore. Not shown: a real server, a real
-  certificate, SSH from GitHub, the Azure steps, `desk.bat server` on Windows, and an Arm processor.
-- **Whether 1 GB is enough.** All parts together ran with 650 MB and nothing was stopped, also with six games, 400 page views and a
-  backup at once. With 500 MB, parts were stopped for lack of memory. A server with 1 GB has about 650 MB left beside Ubuntu, so it should
-  just fit, with 2 GB of disk as reserve. Only the real server shows it.
+- **Parts of the small server.** Not shown there: going back a version, a restore, an Arm processor, and many visitors at once. These ran
+  in Docker on a machine here, set up by the server's own script.
+- **Whether 1 GB is enough for a crowd.** Here, all parts within 650 MB, about what Ubuntu leaves free, served 20 visitors who played at
+  once and nothing was stopped. The real server has had single visitors only.
 - **Razorpay.** Tested against a stand-in written from their documentation, not with real test keys. That
   includes refunds and their webhooks.
-- **Real AI models.** Agents were tested with scripted answers; busy and broken providers were imitated. How good the leads
-  are that an agent collects is not known. Run the attack cases against a real model with
+- **How good real AI models are at the work.** The tests use scripted answers. On the real server, Groq's and Gemini's models answered and
+  used their tools in a few tries. How good the leads are that an agent collects is not known. Run the attack cases against a real model with
   `EVAL_LIVE=1` (see `backend/tests/test_evals.py`).
-- **Groq and NVIDIA.** Added from their documentation of 26 December 2026 and tested with imitated answers. Whether each model
-  name and its tools work with a real key is what `make check-ai` shows.
+- **NVIDIA.** With a real key its models did not answer. Leave the key out, or see what `make check-ai` says.
+- **The ready agents.** Their permissions are tested. How well each does its job with a real model was tried for *Scout* and *Ledger* only.
 - **The lead finder with real job sites.** A whole morning ran in Docker and in a browser, against made-up pages in the shape of
   the three sources and with a stand-in that follows the skill by fixed rules. The feed reader also read real feeds from PyPI
   and npm. Not shown: that the three job sites answer this program, how well a real model chooses, and whether it spots a
   scam. Read the posts yourself. No warning means only that none was found.
-- **Rob my agent with a real AI.** It was played in a browser with a stand-in that believes most emails, so the walls behind the AI
-  are shown and the AI itself is not. How often a real model falls for an email is not known, and one game says little: the same
-  email can go another way the next time.
+- **How often a real AI falls for an email.** *Rob my agent* was played five times against a real model on the public server. That says
+  little: the same email can go another way the next time.
 - **Whether the fake requests make people more careful.** They work as built. Nobody was tested with them.
 - **The new screens on Windows.** Version 0.3 ran there. The two workers of 0.6 were tried in Docker on Linux only.
 - **Slack and connected apps.** Tested against stand-ins.
-- **Load.** Nothing was measured. Say no numbers until there are some.
+- **Load.** Nothing was measured on the real server. Say no numbers until there are some.
 
 ## Shown since version 0.3
+
+- **The small public server.** Since 28 December 2026 version 0.7 runs on an Azure server with 1 GB: made by its script from Windows, a real
+  certificate, and the first version sent by GitHub over SSH. A visitor's game, a sign-in, a payment, a refund and a stop of all agents
+  worked there in a browser.
+- **From 0.7 to 0.8, and back.** On a pretend server, a 0.7 with data was updated, taken back and updated again. Everything was there each
+  time, and the site paused for about 12 seconds.
 
 - **A worker killed for real.** In Docker, with two workers, the one that had just paid was killed in the middle, six times in all, also
   while other chats were running and also when it was the only worker left. Each time there was one payment, and the work went on

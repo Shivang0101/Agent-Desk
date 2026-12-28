@@ -1,5 +1,37 @@
 # What changed
 
+## 0.8
+
+What the first real server showed, and what a visitor and an administrator missed there.
+
+**New**
+
+- **Look around a sample company.** A visitor can open every page of a made-up shop without an account. It is a recording that comes with the
+  website: nothing is asked of the server, and nothing of a real workspace is in it.
+- **Ready agents.** Twelve agents for sales, support, finance, hiring and more. Each comes with only the permissions its job needs.
+  *Agents, Ready agents.*
+- **Limits for each agent.** Which tools it may use, which sites it may open, how much AI money a day and how many steps a run. The guard
+  keeps to them, so an agent that was talked round cannot go over them. The new page *Limits* shows for every agent what it can and cannot do.
+- **A waiting line for visitors.** Three games of *Rob my agent* run at a time. Others see their place instead of "busy".
+
+**Changed**
+
+- An AI that stays silent is given up after 15 to 40 seconds the first time, not after minutes, and the next one is asked. The page says so
+  while it happens.
+- Visitors' games have two AI models at Groq, because a free key has a small limit for each. Up to 50 games a day.
+- Several visitors behind one address, as in a college, can play at the same time.
+- Answers in a chat show bold text, lists, tables and links as such. Pictures and links to anything but web pages stay text.
+
+**Fixed**
+
+- When all AIs had failed, a visitor saw the provider's raw error. Now it says in one sentence what happened.
+- After a game, the page could say that the rules had stopped a payment that nobody had asked for, or name the wrong wall.
+- A chat stayed "working" in the list of conversations after it had finished.
+- "Pay 4800 rupees" and "Rs 4800" were not found as the source of an amount in INR.
+- Labels were hard to read on a dark screen, and an iPhone zoomed in on every field.
+
+**To update:** merge to `main`; the server follows by itself. On your laptop: `make up` (Windows: `.\desk.bat up`). Your data stays.
+
 ## 0.7
 
 **New**
