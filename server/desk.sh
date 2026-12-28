@@ -25,7 +25,7 @@ T
 
 fail() { echo "$*" >&2; exit 1; }
 
-running() { [[ -e $home/current ]] && basename "$(readlink -f "$home/current")" || true; }
+running() { if [[ -e $home/current ]]; then basename "$(readlink -f "$home/current")"; fi; }
 
 compose() {
   local release
@@ -180,8 +180,9 @@ restore() { # FILE
 
 key() { # NAME
   local name=$1 value
-  grep -qE "^$name=" "$home/.env" && [[ $name == *_API_KEY ]] ||
+  if [[ ! $name =~ ^[A-Z]+_API_KEY$ ]] || ! grep -q "^$name=" "$home/.env"; then
     fail "The names are: $(grep -oE '^[A-Z]+_API_KEY' "$home/.env" | xargs)"
+  fi
   read -rsp "Paste the key and press Enter (nothing shows while you paste): " value
   echo
   value=${value//[$' \t\r\n']/}
