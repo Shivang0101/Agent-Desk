@@ -18,7 +18,6 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app import cli
 from app.api.app import create_app as api_app
 from app.db import Db, Row, make_engine
-from app.devissuer import Signer
 from app.engine.guard_client import GuardClient
 from app.guard import people
 from app.guard.app import create_app as guard_app
@@ -27,6 +26,7 @@ from app.guard.service import Guard
 from app.queue.outbox import relay
 from app.settings import Settings
 from app.web.auth import TokenVerifier
+from app.web.issuer import Signer
 from app.worker import Worker
 
 PG = {

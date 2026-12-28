@@ -435,3 +435,12 @@ async def test_many_visitors_at_the_same_moment_do_not_get_past_the_cap(world: W
 
     got = await asyncio.gather(*[world.api.post("/v1/practice/robberies", json=EMAIL) for _ in range(12)])
     assert sorted(r.status_code for r in got) == [201] * 2 + [429] * 10
+
+
+async def test_visitors_can_have_a_model_of_their_own(world: World):
+    """A free key's terms may allow visitors at one provider and not at another."""
+    switch(world, robbery_model="groq:openai/gpt-oss-120b")
+    r = await world.api.post("/v1/practice/robberies", json=EMAIL)
+    async with world.worker_db.system() as tx:
+        sql = "SELECT a.model_overrides FROM agents a JOIN sessions s ON s.agent_id = a.id WHERE s.id = :i"
+        assert await tx.value(sql, i=r.json()["id"]) == {"main": "groq:openai/gpt-oss-120b"}
