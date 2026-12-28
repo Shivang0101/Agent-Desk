@@ -98,7 +98,7 @@ class Settings(BaseSettings):
     # ---- limits
     rate_limit_member_per_minute: int = 300
     rate_limit_workspace_per_minute: int = 1500
-    rate_limit_public_per_minute: int = 60
+    rate_limit_public_per_minute: int = 120
     rate_limit_watch_per_minute: int = 600  # looking at a game again and again, also from one address
     run_max_steps: int = 40
     run_max_tokens: int = 1_500_000
@@ -119,7 +119,7 @@ class Settings(BaseSettings):
 
     # ---- games in a practice workspace (app/practice.py). Off unless switched on.
     robbery_game: bool = False  # anyone who can reach the page may try to trick a practice agent
-    robbery_per_minute: int = 12  # from one address, which can be a whole college
+    robbery_per_minute: int = 30  # from one address, which can be a whole college; the line keeps it orderly
     robbery_most_a_day: int = (
         50  # Groq's free limit is 100 answers a day for each of two models; a game needs 2 to 4
     )

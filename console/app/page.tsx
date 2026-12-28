@@ -34,7 +34,7 @@ export default function Agents() {
       <div className="grid">
         {agents.data?.map((a) => (
           <Card key={a.id} title={a.name} right={<Badge>{a.status}</Badge>}>
-            <p className="muted" style={{ minHeight: 42 }}>{a.paused_reason ?? (a.instructions.slice(0, 120) || "No instructions yet.")}</p>
+            <p className="muted" style={{ minHeight: 42 }}>{a.paused_reason ?? (start(a.instructions) || "No instructions yet.")}</p>
             <div className="row" style={{ marginTop: 10 }}>
               <Link className="btn primary" href={`/chat/${a.id}`}>Chat</Link>
               <Link className="btn" href={`/agents/${a.id}`}>Settings</Link>
@@ -44,4 +44,12 @@ export default function Agents() {
       </div>
     </Page>
   );
+}
+
+/** The first sentences, and never half a word. */
+function start(text: string): string {
+  const line = text.split(/\n\s*1\./)[0].replace(/\s+/g, " ").trim();
+  if (line.length <= 130) return line;
+  const cut = line.slice(0, 130), stop = cut.lastIndexOf(". ");
+  return stop > 50 ? cut.slice(0, stop + 1) : `${cut.slice(0, cut.lastIndexOf(" "))} ...`;
 }

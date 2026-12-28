@@ -242,7 +242,7 @@ async def play(w: World) -> Member:
     await ok(await w.guard.put("/guard/drills", json={"on": True}, headers=guard))
     await ok(await w.guard.post("/guard/drills/send", headers=guard))
     fake = next(x for x in await w.waiting(olive) if x["agent"] == "Ledger" and "Invoice 118" not in x["summary"])
-    await w.answer(olive, fake, "deny", note="The account is a new one")
+    await w.answer(olive, fake, "deny", note="Something is wrong with this one. I will call them.")
     assert not w.models.script and len(await w.waiting(olive)) == 2
     return olive
 
@@ -330,9 +330,15 @@ async def write_down(w: World, who: Member) -> dict[str, Any]:
     for x in await get("/v1/lists"):
         await get(f"/v1/lists/{x['list'].replace(' ', '%20')}")
     answers["/v1/practice"] = {"robbery": True, "crash": False}
+    who_saved = min(a["created_at"] for a in answers["/v1/agents"])
     for r in answers["/guard/payments"]["requests"]:
         r["pay_link"] = "#"  # there is no such page to pay on
-    text = re.sub(r"https://desk\.test/pay/\w+", "https://desk.example/pay/sample", json.dumps(answers))
+    answers["/v1/me"]["member"]["unread"] = len(answers["/guard/approvals"])
+    for card in answers["/guard/approvals"] + answers["/guard/approvals?status=answered"]:
+        for detail in card["sources"] or []:  # when it was read, which is written inside the request
+            for place in detail["found"]:
+                place["at"] = who_saved if place["name"].startswith("saved by") else card["created_at"]
+    text = re.sub(r"https://desk\.test/pay/\w+", "https://desk.example/pay/sample", json.dumps(answers).replace("script:model", "sample answer"))
     return {"recorded_at": datetime.now(UTC).isoformat(), "answers": json.loads(text)}
 
 

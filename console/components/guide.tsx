@@ -20,7 +20,7 @@ export function Guide() {
     <div className="page" style={{ paddingBottom: 0 }}>
       <div className="notice">
         <div className="row">
-          <span style={{ flex: "1 1 320px" }}><b>You are looking around Banyan Books, a made-up shop.</b> The pages are the real ones, with work the real program did. Buttons change nothing here.</span>
+          <span style={{ flex: "1 1 320px" }}><b>You are looking around Banyan Books, a made-up shop.</b> Every step, rule and payment is the real program's own record. Only the AI's sentences were written beforehand. Buttons change nothing here.</span>
           <a className="btn" href="/rob">Try the live one: rob my agent</a>
           <Btn onClick={() => leaveTour()}>Leave the tour</Btn>
         </div>

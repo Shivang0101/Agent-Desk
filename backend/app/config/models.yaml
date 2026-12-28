@@ -19,7 +19,7 @@ providers:
   openrouter: { kind: openai_compat, base_url: https://openrouter.ai/api/v1, timeout_s: 90 }
   # Groq's free limit for these models is 8000 tokens a minute, and it counts the answer we allow for as well.
   # A longer question is refused (HTTP 413) and goes to the next model.
-  groq: { kind: openai_compat, base_url: https://api.groq.com/openai/v1, max_tokens_param: max_completion_tokens, max_tokens: 3000, timeout_s: 20 }
+  groq: { kind: openai_compat, base_url: https://api.groq.com/openai/v1, max_tokens_param: max_completion_tokens, max_tokens: 3000, timeout_s: 15 }
   # NVIDIA's hosted models are a free trial for building and testing, not for real customers.
   nvidia: { kind: openai_compat, base_url: https://integrate.api.nvidia.com/v1, free: true, timeout_s: 40 }
   local: { kind: openai_compat, free: true, no_key: true }  # your own machine; address in LOCAL_MODEL_URL

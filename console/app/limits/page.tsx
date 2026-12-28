@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Badge, Btn, Card, Empty, Err, Page } from "@/components/ui";
 import { api, money, useAction, useGet, type Row } from "@/lib/api";
-import { reach, sentence, words } from "@/lib/tools";
+import { reach, sentence, SERIOUS, words } from "@/lib/tools";
 
 const covers = (list: string[] | null, tool: string) =>
   list === null || list.some((p) => (p.includes("*") ? new RegExp(`^${p.split("*").map((x) => x.replace(/[^\w-]/g, "")).join(".*")}$`).test(tool) : p === tool));
@@ -21,7 +21,7 @@ export default function Limits() {
         <Card title="For all agents together">
           <dl className="facts">
             <dt>Money out</dt>
-            <dd>{p.money === null ? "Only approvers and admins can see this." : all.length ? all.map(amounts).join(". ") : "No limit is set, so nothing can be paid."} A person approves every single payment.</dd>
+            <dd>{p.money === null ? "Only approvers and admins can see this." : all.length ? `${all.map(amounts).join(". ")}.` : "No limit is set, so nothing can be paid."} A person approves every single payment.</dd>
             <dt>AI money</dt><dd>${p.workspace.ai_usd_a_day.toFixed(2)} a day, then all agents stop until tomorrow</dd>
             <dt>Steps</dt><dd>{p.workspace.steps} in one run</dd>
             <dt>Never</dt><dd>change a password, trade, send crypto, move money between your own accounts, delete an account. Nobody can allow these.</dd>
@@ -42,24 +42,24 @@ const amounts = (m: Row) => `${money(m.per_payment_minor, m.currency)} a payment
 
 function Agent({ a, p, onEdit }: { a: Row; p: Row; onEdit: () => void }) {
   const names: string[] = p.tools.map((t: Row) => t.name);
-  const can = names.filter((t) => covers(a.tools, t)), cannot = names.filter((t) => !covers(a.tools, t));
+  const can = names.filter((t) => covers(a.tools, t)), cannot = SERIOUS.filter((t) => !covers(a.tools, t));
   const own = p.money?.filter((m: Row) => m.agent_id === a.id) ?? [];
   const cap = a.ai_usd_a_day ?? p.workspace.ai_usd_a_day;
   return (
     <Card title={a.name} right={<Badge>{a.status}</Badge>}>
       <dl className="facts">
-        <dt>Can</dt><dd>{a.tools === null ? "use every tool" : sentence(can) || "only talk"}</dd>
-        {cannot.length > 0 && <><dt>Cannot</dt><dd>{sentence(cannot)}</dd></>}
-        <dt>Web</dt><dd>{covers(a.tools, "web_fetch") ? reach(a.sites) : "none"}</dd>
-        <dt>Money out</dt>
-        <dd>{!covers(a.tools, "pay_vendor") ? "cannot ask to pay anyone" : p.money === null ? "with a person's yes" : own.length ? `${own.map(amounts).join(". ")}, with a person's yes` : "the limit for all agents, with a person's yes"}</dd>
+        <dt>Can</dt><dd>{a.tools === null ? "use every tool" : sentence(can) || "answer from your written procedures, and nothing else"}</dd>
+        {cannot.length > 0 && <><dt>Cannot</dt><dd>{sentence(cannot, "or")}</dd></>}
+        {covers(a.tools, "web_fetch") && <><dt>Web</dt><dd>{reach(a.sites)}</dd></>}
+        {covers(a.tools, "pay_vendor") && <><dt>Money out</dt>
+        <dd>{p.money === null ? "with a person's yes" : own.length ? `${own.map(amounts).join(". ")}, with a person's yes` : "the limit for all agents, with a person's yes"}</dd></>}
         <dt>AI money</dt>
         <dd>
           ${a.ai_usd_today.toFixed(2)} of ${cap.toFixed(2)} today{a.ai_usd_a_day === null && ", shared with the others"}
           <span className="bar" role="presentation"><i style={{ width: `${Math.min(100, (100 * a.ai_usd_today) / cap)}%` }} /></span>
         </dd>
         <dt>Steps</dt><dd>{Math.min(a.steps ?? 1e9, p.workspace.steps)} in one run</dd>
-        <dt>Apps</dt><dd>{a.apps.join(", ") || "none connected"}</dd>
+        {a.apps.length > 0 && <><dt>Apps</dt><dd>{a.apps.join(", ")}</dd></>}
         {a.rules > 0 && <><dt>Rules</dt><dd><Link href="/rules">{a.rules} more under Permissions</Link></dd></>}
       </dl>
       <div className="row">

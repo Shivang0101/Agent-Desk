@@ -20,9 +20,11 @@ export const TOOLS: Record<string, string> = {
   check_connections: "see its connected apps",
 };
 export const words = (tool: string) => TOOLS[tool] ?? tool;
-export const sentence = (tools: string[]) => {
+export const sentence = (tools: string[], and = "and") => {
   const said = tools.map(words);
-  return said.length < 2 ? said.join("") : `${said.slice(0, -1).join(", ")} and ${said.at(-1)}`;
+  return said.length < 2 ? said.join("") : `${said.slice(0, -1).join(", ")} ${and} ${said.at(-1)}`;
 };
+/** The ones worth naming when an agent does not have them. */
+export const SERIOUS = ["web_fetch", "pay_vendor", "refund_payment", "request_payment", "draft_message", "ask_agent", "save_skill"];
 /** `null`: any site. An empty list: none. */
 export const reach = (sites?: string[] | null) => (!sites ? "any public site" : sites.length ? `only ${sites.join(", ")}` : "none");
