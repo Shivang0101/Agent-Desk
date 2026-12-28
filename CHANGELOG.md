@@ -17,6 +17,11 @@
 - The sign-in pages send people back to one exact address of the console. Any address below it was accepted before.
 - When a database is newer than the program, `migrate` says so in one sentence.
 
+**Fixed**
+
+- On a slow or shaky connection the first build stopped with "Failed to download". The build now starts a stuck download again with new
+  connections, and keeps what has arrived, also for the next version.
+
 **To update on your laptop:** put the new version in place and run `make up` (Windows: `.\desk.bat up`). You sign in once more. Your data stays.
 
 ## 0.6

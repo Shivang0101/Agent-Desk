@@ -32,6 +32,7 @@ if errorlevel 1 (
   echo.
   echo It did not start. The reason is in the lines above. Common ones:
   echo   "port is already allocated" or "ports are not available": change WEB_PORT or SIGN_IN_PORT in .env
+  echo   "Failed to download", "timed out" or "Idle timeout": the internet connection was too slow or stopped
   echo   "no space left on device": free some disk space, or run: docker system prune
   echo Then run this again. It goes on from where it stopped.
   exit /b 1
