@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, type ButtonHTMLAttributes, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type ButtonHTMLAttributes, type FormEvent, type ReactNode } from "react";
 import { takeDraft } from "@/lib/draft";
 
 export function Page({ title, sub, actions, children }: { title: string; sub?: string; actions?: ReactNode; children: ReactNode }) {
@@ -48,7 +48,11 @@ export function Btn({ tone, className, ...rest }: ButtonHTMLAttributes<HTMLButto
   return <button type="button" {...rest} className={`btn ${tone ?? ""} ${className ?? ""}`} />;
 }
 
-export function Table({ cols, rows, empty = "Nothing here yet." }: { cols: string[]; rows: ReactNode[][]; empty?: string }) {
+export const Loading = () => <p className="empty" role="status"><span className="coming" /> Loading</p>;
+
+/** `rows` is undefined while they are on their way. */
+export function Table({ cols, rows, empty = "Nothing here yet." }: { cols: string[]; rows?: ReactNode[][]; empty?: string }) {
+  if (!rows) return <Loading />;
   if (!rows.length) return <Empty>{empty}</Empty>;
   return (
     <div className="table-wrap">
@@ -78,13 +82,8 @@ type FieldDef = {
 
 /** A small form from a list of fields. `onSave` gets the values, with numbers and check boxes converted. */
 export function Form({ fields, submit, busy, onSave }: { fields: FieldDef[]; submit: string; busy?: boolean; onSave: (v: Record<string, any>) => Promise<unknown> }) {
-  const form = useRef<HTMLFormElement>(null);
-  useEffect(() => {
-    for (const [name, value] of Object.entries(takeDraft(submit))) {
-      const field = form.current?.elements.namedItem(name);
-      if (field && "value" in field) field.value = value;
-    }
-  }, []);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  useEffect(() => setDraft(takeDraft(submit)), []);
   const save = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const raw = new FormData(e.currentTarget);
@@ -98,9 +97,9 @@ export function Form({ fields, submit, busy, onSave }: { fields: FieldDef[]; sub
     await onSave(out);
   };
   return (
-    <form ref={form} onSubmit={save} data-draft={submit}>
+    <form onSubmit={save} data-draft={submit}>
       {fields.map((f) => {
-        const common = { name: f.name, required: !f.optional, defaultValue: f.value as string, "data-start": f.value as string, id: `f-${f.name}` };
+        const common = { name: f.name, required: !f.optional, defaultValue: draft[f.name] ?? (f.value as string), "data-start": f.value as string, id: `f-${f.name}` };
         if (f.type === "checkbox")
           return (
             <label key={f.name} className="check">
@@ -112,11 +111,11 @@ export function Form({ fields, submit, busy, onSave }: { fields: FieldDef[]; sub
           <label key={f.name} className="field">
             <span>{f.label}</span>
             {f.options ? (
-              <select {...common}>{f.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+              <select key={`${draft[f.name]} ${f.options.map(([v]) => v)}`} {...common}>{f.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
             ) : f.type === "textarea" ? (
-              <textarea {...common} rows={6} />
+              <textarea key={draft[f.name]} {...common} rows={6} />
             ) : (
-              <input {...common} type={f.type ?? "text"} step={f.step} max={f.max} autoComplete="off" />
+              <input key={draft[f.name]} {...common} type={f.type ?? "text"} step={f.step} max={f.max} autoComplete="off" />
             )}
             {f.hint && <small className="muted">{f.hint}</small>}
           </label>

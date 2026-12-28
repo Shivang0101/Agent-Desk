@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Btn, Card, Err, Page, Table } from "@/components/ui";
+import { ask } from "@/lib/ask";
 import { api, useAction, useGet, when, type Row } from "@/lib/api";
 
 /** What agents collected for you, such as leads. Each row is kept once, however often it is found. */
@@ -12,7 +13,7 @@ export default function Lists() {
   const { busy, error, run } = useAction();
   const data = rows.data ?? [];
   const cols = [...new Set(data.flatMap((r) => Object.keys(r.data)))];
-  const remove = () => confirm(`Delete the list "${name}" and its ${data.length} rows?`) && run(async () => {
+  const remove = async () => (await ask({ title: `Delete the list "${name}"?`, text: `Its ${data.length} rows are gone for good.`, yes: "Delete", danger: true })) && run(async () => {
     await api("DELETE", `/v1/lists/${encodeURIComponent(name)}`);
     setChosen(null);
     await lists.reload();

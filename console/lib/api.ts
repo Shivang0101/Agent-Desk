@@ -1,9 +1,12 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ask } from "./ask";
 import { justSignedIn, signIn, token } from "./auth";
 import { recorded, SHOWN_ONLY, touring } from "./tour";
 
 export type Row = Record<string, any>;
+/** What still has to be pressed after a sign-in, and in which card. */
+export type Again = { card?: string; text: string };
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -24,8 +27,9 @@ export const workspace = {
   },
 };
 
-/** Paths under /guard need the approvals sign-in; everything else the everyday one. */
-export async function api<T = any>(method: string, path: string, body?: unknown, idempotencyKey?: string): Promise<T> {
+/** Paths under /guard need the approvals sign-in; everything else the everyday one. `again` is said when the person comes
+ * back from a sign-in that this needed: the sign-in by itself does nothing, they have to press once more. */
+export async function api<T = any>(method: string, path: string, body?: unknown, idempotencyKey?: string, again?: Again): Promise<T> {
   if (touring()) {
     if (path === "/v1/notifications/read") return {} as T; // the inbox does this by itself
     if (method !== "GET") throw new ApiError(SHOWN_ONLY, 0);
@@ -46,10 +50,16 @@ export async function api<T = any>(method: string, path: string, body?: unknown,
   if (res.status === 401 && !justSignedIn(kind)) return signIn(kind);
   const data = await res.json().catch(() => ({}));
   if (res.status === 403 && data.step_up) {
-    sessionStorage.setItem("notice", "Thanks for signing in again. Please press the button once more.");
-    return signIn("approvals", undefined, true);
+    const go = await ask({
+      title: "Is it still you?",
+      text: "Money, approvals and people's access need a sign-in that is less than 15 minutes old, so that nobody can use a computer you left open. What you typed here stays, except keys and passwords. After the sign-in you press the button once more.",
+      yes: "Sign in again",
+    });
+    if (go) return signIn("approvals", undefined, again ?? { text: "Your password worked, but nothing is done yet. Press the button once more." });
+    throw new ApiError("Nothing was changed, because this needs a fresh sign-in.", 403);
   }
   if (!res.ok) throw new ApiError(typeof data.detail === "string" ? data.detail : res.status >= 502 ? "The server is not answering. Try again in a minute." : "Something went wrong.", res.status);
+  if (method !== "GET") dispatchEvent(new CustomEvent("changed", { detail: path })); // the menu shows some of it
   return data as T;
 }
 

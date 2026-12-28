@@ -1,7 +1,8 @@
 "use client";
-import Link from "next/link";
+import Link from "@/components/link";
 import { useState } from "react";
-import { Badge, Btn, Card, Empty, Err, Page } from "@/components/ui";
+import { useKept } from "@/lib/draft";
+import { Badge, Btn, Card, Empty, Err, Loading, Page } from "@/components/ui";
 import { api, money, useAction, useGet, type Row } from "@/lib/api";
 import { cannot, reach, sentence, words } from "@/lib/tools";
 
@@ -11,12 +12,13 @@ const covers = (list: string[] | null, tool: string) =>
 /** What each agent may do at most. The guard keeps these; the AI is not asked. */
 export default function Limits() {
   const page = useGet<Row>("/guard/limits", 15_000);
-  const [edit, setEdit] = useState<string | null>(null);
+  const [edit, setEdit] = useKept<string | null>("edit", null);
   const p = page.data;
   const all = p?.money?.filter((m: Row) => !m.agent_id) ?? [];
   return (
     <Page title="Limits" sub="What each agent may do at most. A separate program checks every request against this, so the AI cannot talk its way past it.">
       <Err error={page.error} />
+      {!p && !page.error && <Loading />}
       {p && (
         <Card title="For all agents together">
           <dl className="facts">
@@ -72,14 +74,15 @@ function Agent({ a, p, onEdit }: { a: Row; p: Row; onEdit: () => void }) {
 
 function Edit({ a, p, onDone }: { a: Row; p: Row; onDone: () => void }) {
   const names: string[] = p.tools.map((t: Row) => t.name);
-  const [every, setEvery] = useState(a.tools === null);
-  const [tools, setTools] = useState(new Set(names.filter((t) => covers(a.tools, t))));
+  const [every, setEvery] = useKept("every", a.tools === null);
+  const [picked, setPicked] = useKept("tools", names.filter((t) => covers(a.tools, t)));
+  const tools = new Set(picked);
   const more: string[] = (a.tools ?? []).filter((t: string) => !names.includes(t)); // tools of connected apps, by name or with *
-  const [apps, setApps] = useState(more.join(", "));
-  const [web, setWeb] = useState(a.sites === null ? "any" : "some");
-  const [sites, setSites] = useState((a.sites ?? []).join("\n"));
-  const [ai, setAi] = useState(a.ai_usd_a_day?.toString() ?? "");
-  const [steps, setSteps] = useState(a.steps?.toString() ?? "");
+  const [apps, setApps] = useKept("apps", more.join(", "));
+  const [web, setWeb] = useKept("web", a.sites === null ? "any" : "some");
+  const [sites, setSites] = useKept("sites", (a.sites ?? []).join("\n"));
+  const [ai, setAi] = useKept("ai", a.ai_usd_a_day?.toString() ?? "");
+  const [steps, setSteps] = useKept("steps", a.steps?.toString() ?? "");
   const { busy, error, run } = useAction();
   const split = (s: string) => s.split(/[\s,]+/).filter(Boolean);
   const save = () => run(async () => {
@@ -99,7 +102,7 @@ function Edit({ a, p, onDone }: { a: Row; p: Row; onDone: () => void }) {
           <legend>It may</legend>
           {p.tools.map((t: Row) => (
             <label key={t.name} className="check">
-              <input type="checkbox" checked={tools.has(t.name)} onChange={(e) => { const next = new Set(tools); if (e.target.checked) next.add(t.name); else next.delete(t.name); setTools(next); }} />
+              <input type="checkbox" checked={tools.has(t.name)} onChange={(e) => { const next = new Set(tools); if (e.target.checked) next.add(t.name); else next.delete(t.name); setPicked([...next]); }} />
               <span>{words(t.name)}</span>
             </label>
           ))}

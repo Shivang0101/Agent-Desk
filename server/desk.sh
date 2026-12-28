@@ -183,14 +183,14 @@ restore() { # FILE
   [[ -f $file ]] || fail "There is no file $file. The backups are in $home/backups"
   read -rp "This replaces everything on this site with the state in $(basename "$file"). Type yes to go on: " answer
   [[ $answer == yes ]] || fail "Nothing was changed."
-  backup before-restore
   dir=$(mktemp -d "$home/backups/.restore.XXXXXX")
   if [[ $file == *.locked ]]; then
     openssl enc -d -aes-256-cbc -pbkdf2 -in "$file" -out "$dir/open.tar" -pass file:<(sed -n 's/^MASTER_KEY=//p' "$home/.env") ||
-      fail "It cannot be opened with the MASTER_KEY of this server. Nothing was changed."
+      { rm -rf "$dir"; fail "It is cut off, or was locked with another MASTER_KEY than the one in $home/.env. Nothing was changed."; }
     file=$dir/open.tar
   fi
-  tar -xf "$file" -C "$dir" database.dump people.tar
+  tar -xf "$file" -C "$dir" database.dump people.tar || { rm -rf "$dir"; fail "This is not a whole backup. Nothing was changed."; }
+  backup before-restore
   compose stop caddy console api guard worker sign-in
   compose run --rm database-roles # on a new server the roles are not there yet
   compose exec -T postgres dropdb --username postgres --if-exists --force app </dev/null
@@ -211,7 +211,7 @@ key() { # NAME
   echo
   value=${value//[$' \t\r\n']/}
   if [[ $name == BACKUP_URL ]]; then
-    [[ -z $value || $value =~ ^https://[a-z0-9.-]+/[A-Za-z0-9/_-]+\?[A-Za-z0-9%\&=:._~+/-]+$ ]] ||
+    [[ -z $value || $value =~ ^https://[a-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9/_-]+\?[A-Za-z0-9%\&=:._~+/-]+$ ]] ||
       fail "That is not the address of a container with a signature (https://.../name?sv=...). Nothing was changed."
   else
     [[ $value =~ ^[A-Za-z0-9._-]*$ ]] || fail "A key has only letters, digits and . _ - in it. Nothing was changed."

@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Btn, Card, Err, Form, Page, Table } from "@/components/ui";
+import { ask } from "@/lib/ask";
 import { api, usd, useAction, useGet, when, type Row } from "@/lib/api";
 
 const ROLES: [string, string][] = [["member", "Member"], ["viewer", "Viewer (looks only)"], ["admin", "Admin"], ["owner", "Owner"]];
@@ -22,7 +23,7 @@ export default function Admin() {
     <Page
       title="Admin"
       actions={
-        <Btn tone={stopped ? "primary" : "danger"} disabled={busy} onClick={() => (stopped || confirm("Stop every agent now?")) && run(async () => { await api("PUT", "/guard/workspace/status", { status: stopped ? "active" : "stopped" }); await me.reload(); })}>
+        <Btn tone={stopped ? "primary" : "danger"} disabled={busy} onClick={async () => (stopped || (await ask({ title: "Stop every agent now?", text: "Work that is under way waits where it is, and goes on when you start them again.", yes: "Stop all agents", danger: true }))) && run(async () => { await api("PUT", "/guard/workspace/status", { status: stopped ? "active" : "stopped" }); await me.reload(); })}>
           {stopped ? "Start all agents again" : "Stop all agents"}
         </Btn>
       }
@@ -41,12 +42,12 @@ export default function Admin() {
       <Card title="People">
         <Table
           cols={["Name", "Role", "Approves payments", "Joined", ""]}
-          rows={(people.data ?? []).map((m) => [
+          rows={people.data?.map((m) => [
             m.display_name,
             <select key="r" aria-label="Role" value={m.role} disabled={busy} onChange={(e) => person(m.id, { role: e.target.value })}>{ROLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>,
             <input key="a" type="checkbox" aria-label="Approves payments" checked={m.approver} disabled={busy} onChange={(e) => person(m.id, { approver: e.target.checked })} />,
             m.joined ? "Yes" : <Btn key="i" disabled={busy} onClick={() => run(async () => setLink((await api("POST", `/guard/members/${m.id}/invite`)).join_link))}>New link</Btn>,
-            <Btn key="d" tone="danger" disabled={busy} onClick={() => confirm(`Remove ${m.display_name}?`) && run(async () => { await api("DELETE", `/guard/members/${m.id}`); await people.reload(); })}>Remove</Btn>,
+            <Btn key="d" tone="danger" disabled={busy} onClick={async () => (await ask({ title: `Remove ${m.display_name}?`, text: "They can no longer sign in to this workspace.", yes: "Remove", danger: true })) && run(async () => { await api("DELETE", `/guard/members/${m.id}`); await people.reload(); })}>Remove</Btn>,
           ])}
         />
         {link && <p className="notice">Send them this link. It works once, for 7 days, and is not shown again.<br /><code>{link}</code></p>}
@@ -76,13 +77,13 @@ export default function Admin() {
         />
       </Card>
       <Card title="Cost by model, 30 days">
-        <Table cols={["Model", "Tokens in", "Tokens out", "Cost"]} rows={(usage.data?.by_model ?? []).map((m: Row) => [m.model, m.tokens_in, m.tokens_out, `${usd(m.cost_usd)}${m.price_known ? "" : " (price not known, highest used)"}`])} />
+        <Table cols={["Model", "Tokens in", "Tokens out", "Cost"]} rows={usage.data?.by_model.map((m: Row) => [m.model, m.tokens_in, m.tokens_out, `${usd(m.cost_usd)}${m.price_known ? "" : " (price not known, highest used)"}`])} />
       </Card>
       <Card title="Cost by agent, 30 days">
-        <Table cols={["Agent", "Calls", "Cost"]} rows={(usage.data?.by_agent ?? []).map((m: Row) => [m.agent, m.calls, usd(m.cost_usd)])} />
+        <Table cols={["Agent", "Calls", "Cost"]} rows={usage.data?.by_agent.map((m: Row) => [m.agent, m.calls, usd(m.cost_usd)])} />
       </Card>
       <Card title="History">
-        <Table cols={["When", "Who", "What", "Details"]} rows={(audit.data ?? []).map((l) => [when(l.created_at), l.who ?? "System", l.action, <small key="d">{JSON.stringify(l.detail)}</small>])} />
+        <Table cols={["When", "Who", "What", "Details"]} rows={audit.data?.map((l) => [when(l.created_at), l.who ?? "System", l.action, <small key="d">{JSON.stringify(l.detail)}</small>])} />
       </Card>
     </Page>
   );

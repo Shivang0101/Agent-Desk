@@ -1,6 +1,7 @@
 import "./globals.css";
 import { connection } from "next/server";
 import type { ReactNode } from "react";
+import { Dialog } from "@/components/dialog";
 import { Shell } from "@/components/shell";
 import { ConfigProvider } from "@/lib/config";
 
@@ -26,6 +27,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       <body>
         <ConfigProvider value={config}>
           <Shell>{children}</Shell>
+          <Dialog />
         </ConfigProvider>
       </body>
     </html>

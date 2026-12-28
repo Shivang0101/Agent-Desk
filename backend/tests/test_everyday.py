@@ -335,3 +335,22 @@ async def test_a_schedule_made_before_someone_joined_follows_their_clock(world: 
     )
     [now] = await world.rows("SELECT timezone, next_run_at FROM schedules WHERE id = :s", s=UUID(s["id"]))
     assert now["timezone"] == "Asia/Kolkata" and f"{now['next_run_at']:%H:%M}" == "03:30"
+
+
+async def test_the_ready_agents_page_shows_the_limits_an_agent_has_now(world: World):
+    owner = await world.workspace()
+    old = await world.agent(owner, "Scout")  # one from before there were limits
+    await world.api.post("/v1/agents/gallery/Recruiter", headers=owner.everyday())
+
+    async def ready(name: str) -> dict:
+        r = await world.api.get("/v1/agents/gallery", headers=owner.everyday())
+        return next(a for a in r.json() if a["name"] == name)
+
+    scout, recruiter = await ready("Scout"), await ready("Recruiter")
+    assert scout["here"] == old["id"] and scout["limits_now"]["tools"] is None
+    assert recruiter["limits_now"]["tools"] == recruiter["limits"]["tools"]
+    assert (await ready("Ledger"))["limits_now"] is None
+    url = f"/guard/agents/{old['id']}/limits"
+    assert (await world.guard.put(url, json=scout["limits"], headers=owner.approvals())).status_code == 200
+    now = (await ready("Scout"))["limits_now"]
+    assert {k: now[k] for k in scout["limits"]} == scout["limits"]

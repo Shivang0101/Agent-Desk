@@ -1,5 +1,5 @@
 "use client";
-import Link from "next/link";
+import Link from "@/components/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Badge, Btn, Card, Err, Form, Page, Table } from "@/components/ui";
@@ -34,7 +34,7 @@ export default function Work() {
       <Card right={<label className="check"><input type="checkbox" checked={failed} onChange={(e) => setFailed(e.target.checked)} /> Only what failed</label>}>
         <Table
           cols={["What", "Agent", "Kind", "Status", "AI cost", "Updated"]}
-          rows={(work.data ?? []).map((s) => [
+          rows={work.data?.map((s) => [
             <Link key="l" href={`/work/${s.id}`}>{s.title ?? KINDS[s.kind]}</Link>, s.agent, KINDS[s.kind] ?? s.kind, <Badge key="b">{s.status}</Badge>, usd(s.cost_usd), when(s.updated_at),
           ])}
         />

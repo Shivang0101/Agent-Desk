@@ -36,7 +36,7 @@ export default function Connectors() {
       <Card title="Connected">
         <Table
           cols={["Name", "App", "Account", "Status", ""]}
-          rows={(c.data?.installs ?? []).map((i: Row) => [
+          rows={c.data?.installs.map((i: Row) => [
             i.label, i.connector_key, i.kind === "workspace" ? "The workspace's" : "Yours", <Badge key="s">{i.status}</Badge>,
             <span key="b" className="row">
               {i.auth_kind === "oauth" && <Btn disabled={busy} onClick={() => run(async () => signIn((await api("POST", `/guard/connectors/${i.id}/sign-in`)).sign_in_url))}>Sign in again</Btn>}

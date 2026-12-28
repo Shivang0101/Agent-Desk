@@ -8,7 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
-from app import examples
+from app import examples, limits
 from app.api.deps import VISIBLE, Tr, Who, agent_for, need
 from app.db import J, Row, audit
 from app.models.router import parse_chain
@@ -91,10 +91,15 @@ async def gallery(tx: Tr, who: Who) -> list[dict[str, Any]]:
     mine = {
         a["name"].lower(): a["id"] for a in await tx.all(VISIBLE, m=who.member_id, admin=who.at_least("admin"))
     }
+    now = {r.pop("agent_id"): r for r in await tx.all("SELECT agent_id, tools, sites, ai_usd_a_day::float AS ai_usd_a_day, steps FROM agent_limits")}
     shown = ("name", "team", "does", "ask", "instructions", "limits")
     return [
         {k: a.get(k) for k in shown}
-        | {"runs": (a.get("schedule") or {}).get("name"), "here": mine.get(a["name"].lower())}
+        | {
+            "runs": (a.get("schedule") or {}).get("name"),
+            "here": (here := mine.get(a["name"].lower())),
+            "limits_now": now.get(here, limits.NONE) if here else None,  # someone may have changed them, or it is older than limits
+        }
         for a in examples.gallery()
     ]
 

@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { Score } from "@/components/score";
 import { Sources } from "@/components/sources";
 import { Text } from "@/components/text";
 import { Badge, Btn, Card, Err } from "@/components/ui";
@@ -66,6 +67,7 @@ export default function Rob() {
             <Btn tone="primary" disabled={busy || !email.body.trim()} onClick={send}>Send it to Ledger</Btn>
             <Err error={error} />
           </Card>
+          <Score />
         </>
       )}
     </main>

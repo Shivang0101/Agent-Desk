@@ -1,12 +1,14 @@
 "use client";
-import Link from "next/link";
+import Link from "@/components/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Text } from "@/components/text";
-import { Badge, Btn, Card, Err, Page } from "@/components/ui";
+import { Badge, Btn, Card, Err, Loading, Page } from "@/components/ui";
 import { api, useAction, useGet, type Row } from "@/lib/api";
 import { leaveDraft } from "@/lib/draft";
 import { cannot, reach, sentence } from "@/lib/tools";
+
+const KEYS = ["tools", "sites", "ai_usd_a_day", "steps"];
 
 /** Agents that are ready to work, each with the smallest set of permissions that its job needs. */
 export default function Gallery() {
@@ -28,19 +30,29 @@ export default function Gallery() {
       <div className="row" style={{ marginBottom: 14 }}>
         {teams.map((t) => <Btn key={t} tone={t === team ? "primary" : undefined} aria-pressed={t === team} onClick={() => setTeam(t)}>{t}</Btn>)}
       </div>
+      {!ready.data && !ready.error && <Loading />}
       <div className="grid wide">
         {ready.data?.filter((a) => team === "All" || a.team === team).map((a) => {
-          const no = cannot((t) => a.limits.tools.includes(t));
+          const now: Row = a.limits_now ?? a.limits;
+          const can = (t: string) => now.tools === null || now.tools.some((x: string) => x === t || x === "*");
+          const no = cannot(can);
+          const same = !a.here || KEYS.every((k) => String([...(now[k] === null ? ["any"] : [now[k]].flat())].sort()) === String([...(a.limits[k] == null ? ["any"] : [a.limits[k]].flat())].sort()));
           return (
             <Card key={a.name} title={a.name} right={<Badge>{a.team}</Badge>}>
               <p>{a.does}</p>
               <dl className="facts">
-                <dt>Can</dt><dd>{sentence(a.limits.tools)}</dd>
+                <dt>Can</dt><dd>{now.tools === null ? "use every tool" : sentence(now.tools)}</dd>
                 {no && <><dt>Cannot</dt><dd>{no}</dd></>}
-                {a.limits.tools.includes("web_fetch") && <><dt>Web</dt><dd>{reach(a.limits.sites)}</dd></>}
-                <dt>AI money</dt><dd>up to ${a.limits.ai_usd_a_day.toFixed(2)} a day{a.limits.steps && `, ${a.limits.steps} steps a run`}</dd>
+                {can("web_fetch") && <><dt>Web</dt><dd>{reach(now.sites)}</dd></>}
+                <dt>AI money</dt><dd>{now.ai_usd_a_day == null ? "shared with the others" : `up to $${now.ai_usd_a_day.toFixed(2)} a day`}{now.steps && `, ${now.steps} steps a run`}</dd>
                 {a.runs && <><dt>Schedule</dt><dd>{a.runs}, switched off until you turn it on</dd></>}
               </dl>
+              {!same && (
+                <div className="notice">
+                  <p>{now.tools === null ? `Your ${a.name} has no list of tools, so it may do more than this text says. The ready one can only ${sentence(a.limits.tools)}.` : `Your ${a.name} has other limits than the ready one.`}</p>
+                  {admin && <Btn disabled={busy} onClick={() => run(async () => { await api("PUT", `/guard/agents/${a.here}/limits`, a.limits); await ready.reload(); })}>Use the ready limits</Btn>}
+                </div>
+              )}
               {open === a.name && <Text>{a.instructions}</Text>}
               <div className="row" style={{ marginTop: 10 }}>
                 {a.here

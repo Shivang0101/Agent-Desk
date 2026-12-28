@@ -1,6 +1,8 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef } from "react";
 import { api, useAction, when, type Row } from "@/lib/api";
+import { useKept } from "@/lib/draft";
+import { useNotice } from "@/lib/notice";
 import { Sources } from "./sources";
 import { Badge, Btn, Err } from "./ui";
 
@@ -16,15 +18,22 @@ const SCOPES: Record<string, string> = {
 /** One question from an agent. The digest goes back with the answer, so what is approved is what was shown. */
 export function Approval({ a, onDone }: { a: Row; onDone: (answer: Row) => void }) {
   const { busy, error, run } = useAction();
-  const [note, setNote] = useState("");
+  const [note, setNote] = useKept(`note.${a.id}`, "");
+  const notice = useNotice();
+  const back = notice?.card === a.id; // the person pressed here, had to sign in, and may think that this was the yes
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => { if (back) card.current?.scrollIntoView({ block: "center" }); }, [back]);
   const draft = a.tool_name === "draft_message"; // nothing runs: a yes only keeps the message for you to send
   const answer = (decision: "allow" | "deny", scope = "once") =>
     run(async () => {
-      const said = await api<Row>("POST", `/guard/approvals/${a.id}`, { decision, scope, digest: a.digest, hours: scope === "hours" ? 8 : undefined, note: note || undefined });
+      const said = await api<Row>("POST", `/guard/approvals/${a.id}`, { decision, scope, digest: a.digest, hours: scope === "hours" ? 8 : undefined, note: note || undefined }, undefined, {
+        card: a.id,
+        text: decision === "deny" ? "Your password worked, but nothing is refused yet. Press Refuse once more." : `Your password worked, but ${a.amount ? "nothing is paid" : "nothing is approved"} yet. Read it again and press ${draft || a.amount ? "Approve" : "Allow"} once more.`,
+      });
       onDone(said);
     });
   return (
-    <section className="card approval">
+    <section ref={card} className={`card approval ${back ? "back" : ""}`}>
       <div className="card-head">
         <h2>{a.summary}</h2>
         <Badge tone={a.kind === "payment" ? "bad" : "warn"}>{draft ? "draft" : a.kind === "payment" ? "payment" : a.risk}</Badge>
@@ -39,6 +48,7 @@ export function Approval({ a, onDone }: { a: Row; onDone: (answer: Row) => void 
       {a.you_can_allow ? (
         <>
           <input aria-label="Note" placeholder={draft ? "What to change, then press Refuse" : "Note for the agent (optional)"} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+          {back && <p className="warning">One more press: {notice?.text}</p>}
           <div className="row" style={{ marginTop: 10 }}>
             {a.scopes_offered.map((s: string) => (
               <Btn key={s} tone={s === "once" ? "primary" : undefined} disabled={busy} onClick={() => answer("allow", s)}>

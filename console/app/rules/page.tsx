@@ -15,7 +15,7 @@ export default function Rules() {
       <Card title="Rules">
         <Table
           cols={["For", "Agent", "Tools", "Kind of action", "Then", "Note", ""]}
-          rows={(rules.data ?? []).map((r) => [
+          rows={rules.data?.map((r) => [
             r.scope === "admin" ? (r.locked ? "Everyone, locked" : "Everyone") : "You", r.agent ?? "Any", <code key="t">{r.tool_pattern}</code>, r.risk ?? "Any", <Badge key="e">{r.effect}</Badge>, r.note ?? "",
             (r.scope === "member" || admin) && <Btn key="d" disabled={busy} onClick={() => run(async () => { await api("DELETE", `/guard/rules/${r.id}`); await rules.reload(); })}>Delete</Btn>,
           ])}
@@ -42,7 +42,7 @@ export default function Rules() {
       <Card title="What you allowed earlier">
         <Table
           cols={["Agent", "Tool", "Where", "How far", "Until", ""]}
-          rows={(grants.data ?? []).map((g) => [
+          rows={grants.data?.map((g) => [
             g.agent, g.tool_name, g.destination === "*" ? "" : g.destination, g.scope, when(g.expires_at),
             <Btn key="r" disabled={busy} onClick={() => run(async () => { await api("DELETE", `/guard/grants/${g.id}`); await grants.reload(); })}>Take back</Btn>,
           ])}

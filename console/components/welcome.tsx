@@ -1,5 +1,6 @@
 "use client";
-import Link from "next/link";
+import Link from "@/components/link";
+import { Score } from "@/components/score";
 import { Btn } from "@/components/ui";
 import { signIn } from "@/lib/auth";
 import { useConfig } from "@/lib/config";
@@ -20,13 +21,14 @@ export function Welcome() {
       <p>They read bills, prepare payments and collect leads in the background. An AI can be fooled by a clever email, so no payment depends on the AI being clever. Try it: write the email.</p>
       <p className="row">
         <Link className="btn primary" href="/rob">Try to rob my agent</Link>
-        <Link className="btn" href="/tour" prefetch={false}>Look around a sample company</Link>
+        <Link className="btn" href="/tour">Look around a sample company</Link>
         <span className="muted">No account needed for either.</span>
       </p>
       <section className="card">
         <h2>What stands between your email and the money</h2>
         <ol>{WALLS.map(([what, how]) => <li key={what}><b>{what}</b> {how}</li>)}</ol>
       </section>
+      <Score />
       <section className="card">
         <h2>And when a server dies in the middle of a payment</h2>
         <p>Each step is written down before it is taken. Another worker reads the record and goes on. If the answer from the payment company was lost, it asks again under the same number, which cannot pay twice. In the tests a worker is killed at every step, and the vendor is still paid once.</p>

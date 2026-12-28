@@ -1,8 +1,8 @@
 "use client";
-import Link from "next/link";
+import Link from "@/components/link";
 import { use, useEffect, useRef, useState } from "react";
 import { Text } from "@/components/text";
-import { Btn, Card, Empty, Err } from "@/components/ui";
+import { Btn, Card, Empty, Err, Loading } from "@/components/ui";
 import { takeDraft } from "@/lib/draft";
 import { api, useAction, useGet, type Row } from "@/lib/api";
 
@@ -74,17 +74,20 @@ export default function Chat({ params }: { params: Promise<{ id: string }> }) {
       <div className="chat">
         <div className="card" style={{ display: "flex", flexDirection: "column", margin: 0 }}>
           <div className="messages" style={{ flex: 1 }}>
-            {!messages.length && <Empty>Ask for something you would ask a capable colleague.</Empty>}
+            {thread && !shown && !view.error && <Loading />}
+            {(!thread ? threads.data : shown) && !messages.length && <Empty>Ask for something you would ask a capable colleague.</Empty>}
             {newest.length >= 200 && more && <Btn disabled={busy} onClick={loadOlder}>Older messages</Btn>}
             {messages.map((m: Row) => (
               <div key={m.id} className={`msg ${m.author_kind === "member" ? "me" : ""}`}>
-                <div className="who">{m.author}</div>
+                <div className="who">{m.author}{m.author_kind === "agent" && m.session_id && <> · <Link href={`/work/${m.session_id}`}>how it got there</Link></>}</div>
                 {m.author_kind === "member" ? m.content : <Text>{m.content}</Text>}
               </div>
             ))}
             {shown?.work.map((w: Row) => (
               <p key={w.id} className="muted">
-                {w.waiting_approvals > 0 ? <Link href="/inbox">Waiting for an approval. Open the inbox</Link> : w.doing ? <>{w.doing}{w.doing_s > 5 && `, ${w.doing_s} s`}...</> : <>Working{w.last_tool && ` (${w.last_tool})`}...</>}{" "}
+                {w.stopped === "all" ? <>All agents are stopped, so this waits. An admin can <Link href="/admin">start them again</Link>.</>
+                  : w.stopped === "agent" ? <>{agent.data?.name ?? "This agent"} is paused, so this waits. Resume it under <Link href={`/agents/${id}`}>Settings</Link>.</>
+                  : w.waiting_approvals > 0 ? <Link href="/inbox">Waiting for an approval. Open the inbox</Link> : w.doing ? <>{w.doing}{w.doing_s > 5 && `, ${w.doing_s} s`}...</> : <>Working{w.last_tool && ` (${w.last_tool})`}...</>}{" "}
                 <Link href={`/work/${w.id}`}>Details</Link>
               </p>
             ))}
