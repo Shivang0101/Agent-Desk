@@ -11,7 +11,7 @@ Usage: desk COMMAND
   status                    which version runs, and whether everything answers
   check                     ask each AI model one tiny question
   key NAME                  enter or change a key, for example: desk key GROQ_API_KEY
-                            TAVILY_API_KEY lets agents search the web, BACKUP_URL sends each backup to another place
+                            TAVILY_API_KEY lets agents search the web, BACKUP_URL sends each night's backup to another place
   person NAME               add someone who can sign in, or give them a new password
   remove-person NAME
   people
@@ -157,7 +157,7 @@ backup() { # [REASON]
     find "$home/backups" -name "*-$kind*.tar" | sort --reverse | tail -n +8 | xargs --no-run-if-empty rm --
   done
   echo "Saved: $file ($(du -h "$file" | cut -f1))"
-  send_away "$file"
+  if [[ $reason == daily ]]; then send_away "$file"; fi
 }
 
 # A copy outside this server, when BACKUP_URL is set: the address of a container in Azure Storage with a signature that may
@@ -166,9 +166,9 @@ send_away() { # FILE
   local url note=$home/backups/.last-copy
   url=$(sed -n 's/^BACKUP_URL=//p' "$home/.env")
   [[ -n $url ]] || return 0
-  openssl enc -aes-256-cbc -pbkdf2 -salt -in "$1" -out "$1.locked" -pass file:<(sed -n 's/^MASTER_KEY=//p' "$home/.env")
   # the address goes in through a file, because it is a secret and every program's words can be listed
-  if curl --silent --show-error --fail --max-time 300 --retry 3 --upload-file "$1.locked" --header "x-ms-blob-type: BlockBlob" \
+  if openssl enc -aes-256-cbc -pbkdf2 -salt -in "$1" -out "$1.locked" -pass file:<(sed -n 's/^MASTER_KEY=//p' "$home/.env") &&
+    curl --silent --show-error --fail --max-time 300 --retry 3 --upload-file "$1.locked" --header "x-ms-blob-type: BlockBlob" \
     --config <(echo "url = \"${url%%\?*}/$(basename "$1").locked?${url#*\?}\""); then
     date -u +%s >"$note"
     echo "Copied to the other place."

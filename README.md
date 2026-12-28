@@ -91,6 +91,8 @@ once a day, not once an hour.
 These are kept by the guard, not by the agent's instructions. To add an agent of your own to the ready ones, write it into
 `backend/app/config/gallery.yaml`; a test checks it.
 
+Agents can also search the web, once you give the guard a free Tavily key: `TAVILY_API_KEY` in `.env`.
+
 A visitor can see all of this without an account: **Look around a sample company** on the front page.
 
 ## Four things to try

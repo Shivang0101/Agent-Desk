@@ -248,7 +248,7 @@ async def play(w: World) -> Member:
 
 
 async def spread(who: Member) -> None:
-    """All of it happened within a second. Give each piece of work its own hour, and each step a few seconds."""
+    """All of it happened within a second. Give each piece of work its own hour, and each step the time it usually takes."""
     async with await psycopg.AsyncConnection.connect(**PG, dbname=NAME) as c:
         await c.execute("SET session_replication_role = replica")  # the history tables refuse changes, also ours
         t = {"t": who.tenant_id}
@@ -259,7 +259,10 @@ async def spread(who: Member) -> None:
             t,
         )
         await c.execute(
-            "UPDATE events e SET created_at = m.at + (e.seq - 1) * interval '2.3 seconds' FROM moved m WHERE e.session_id = m.id"
+            """UPDATE events e SET created_at = m.at + x.after FROM moved m, (SELECT session_id, seq, sum(CASE type
+            WHEN 'model_response' THEN interval '1.9 seconds' + (seq % 4) * interval '0.6 seconds' WHEN 'tool_result' THEN interval '0.7 seconds'
+            WHEN 'approval_resolved' THEN interval '48 seconds' ELSE interval '0.05 seconds' END) OVER (PARTITION BY session_id ORDER BY seq) AS after
+            FROM events) x WHERE e.session_id = m.id AND x.session_id = m.id AND x.seq = e.seq"""
         )
         for table, column in (
             ("sessions", "created_at"),
@@ -279,7 +282,7 @@ async def spread(who: Member) -> None:
             t,
         )
         await c.execute(  # what was said, at the time of the step in which it was said
-            """UPDATE messages q SET created_at = e.created_at + CASE e.type WHEN 'user_message' THEN interval '0' ELSE interval '1 second' END
+            """UPDATE messages q SET created_at = e.created_at + CASE e.type WHEN 'user_message' THEN interval '0' ELSE interval '0.1 seconds' END
             FROM events e JOIN sessions s ON s.id = e.session_id WHERE q.tenant_id = %(t)s AND s.thread_id = q.thread_id
             AND e.type IN ('user_message', 'model_response') AND e.payload->>'text' = q.content""",
             t,
