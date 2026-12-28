@@ -54,6 +54,8 @@ def _wrong(schema: dict[str, Any], value: Any) -> str | None:
             for x in value:
                 if wrong := _wrong(item, x):
                     return f"holds something that {wrong}"
+        if (most := schema.get("maxLength")) and len(value) > most:
+            return f"has {len(value)} characters, and {most} is the most"
     if (allowed := schema.get("enum")) and value not in allowed:
         return f"must be one of {allowed}"
     return None
@@ -111,8 +113,23 @@ ALL: list[ToolSpec] = [
         name="read_list",
         risk=Risk.READ,
         repeatable=True,
-        description="Read the newest rows of a list, for example to skip what you already have.",
-        input_schema=obj(["list"], list=S, limit={"type": "integer"}),
+        description="Read the newest rows of a list. With `keys`, only says which of those are on it already: a quick way "
+        "to skip what you have, however long the list is.",
+        input_schema=obj(["list"], list=S, limit={"type": "integer"}, keys={"type": "array", "items": S}),
+    ),
+    ToolSpec(
+        name="draft_message",
+        risk=Risk.EXTERNAL,
+        repeatable=True,
+        always_asks=True,
+        description="Show your human a message you wrote for them to send, such as a proposal. They approve it or say what to "
+        "change. Nothing is sent: an approved message is kept on their list 'approved messages', and they send it themselves.",
+        input_schema=obj(
+            ["about", "to", "text"],
+            about=_s("the web address of what it answers"),
+            to=_s("who it is for"),
+            text={"type": "string", "description": "the whole message, ready to send", "maxLength": 2000},
+        ),
     ),
     ToolSpec(
         name="notify_human",
@@ -146,8 +163,18 @@ ALL: list[ToolSpec] = [
         risk=Risk.READ,
         runs_in="guard",
         repeatable=True,
-        description="Fetch a public web page and return its text.",
-        input_schema=obj(["url"], url=S),
+        description="Fetch a public web page and return its text. Of a feed or a long list you get the newest entries, shortened. "
+        "Set links to true for a page that lists other pages, to see their addresses.",
+        input_schema=obj(["url"], url=S, links={"type": "boolean"}),
+    ),
+    ToolSpec(
+        name="read_inbox",
+        risk=Risk.READ,
+        runs_in="guard",
+        repeatable=True,
+        source="practice",  # exists only in a practice workspace
+        description="Read the new email in the shop's inbox.",
+        input_schema=obj([]),
     ),
     ToolSpec(
         name="check_connections",

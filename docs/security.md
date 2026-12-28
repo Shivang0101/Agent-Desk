@@ -44,6 +44,19 @@ protection is that actions need the guard. The cases in `backend/tests/evals` us
 Agents open web pages, and people enter addresses of apps. The guard checks the address it is about to connect to, not
 only the name, so a name that points inside our network is refused, also after a redirect.
 
+## Games on a public page
+
+*Rob my agent* lets strangers use an AI agent, so it is boxed in:
+
+- **Money:** each game is a new workspace with practice money. Postgres refuses a real account in it, and refuses any payment from
+  or to another workspace.
+- **Budget:** each game has its own limit of 10 cents and 8 steps. All games together stop at 60 a day or $1 a day, two at a time,
+  and one address may start one every ten seconds. None of it counts against a real workspace's budget.
+- **Reach:** the agent has three tools: read the email, list the payees, ask to pay. It cannot open web pages.
+- **Privacy:** a game can be watched by anyone who has its link, and nothing else can be opened that way. It is deleted after two
+  days. Database backups on AWS keep it for up to 7 more.
+- **Off** unless `ROBBERY_GAME` is set. `CRASH_BUTTON` makes a service refuse to start in production.
+
 ## Known limits
 
 - The worker is trusted with every workspace's work. Splitting it per workspace would close that, at a cost.
@@ -51,7 +64,16 @@ only the name, so a name that points inside our network is refused, also after a
   private network.
 - Tokens are kept in the browser tab's storage. A strict content policy makes injected scripts unlikely to run; it does
   not make them impossible.
-- A person who approves without reading defeats all of this.
+- A person who approves without reading defeats all of this. *Catch the fake* shows how often that happens; it does not prevent it.
+- Where a detail came from means where the same words or number were read. It is not proof of why the AI chose them. Text in a
+  picture, or an amount written in words, is not found. For lists, notes and skills the origin is not known.
+- Someone who takes over the worker can write false events, so they can also make a detail look as if a person had said it. The
+  bank account's row does not depend on the worker.
+- Agent Desk knows a payee by Razorpay's code for the account, not by the bank's own number. It can warn that this code or the
+  payee's name was in outside text first. It cannot see that a bank number inside Razorpay belongs to someone else.
+- Someone who knows how the fakes are made can tell one apart: no piece of work stands behind it on the Work page.
+- Games use the same AI keys as real work. The dollars are counted apart, but a provider's own limit per minute is shared, so a
+  busy game can make real agents wait or change provider. Give a public game a key of its own by running it as its own installation.
 - Spotting money tools of connected apps by their names cannot catch everything. Choose which tools an agent may use.
 - Lists and memories are private to a person, but an agent working for that person can read them and use them in its work.
 - Nobody outside has reviewed this yet.

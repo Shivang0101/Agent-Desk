@@ -65,6 +65,12 @@ variable "database" {
   default = {}
 }
 
+variable "robbery_game" {
+  description = "Switches on /rob, where any visitor may try to trick a practice agent. It uses your AI keys, at most a dollar a day."
+  type        = bool
+  default     = false
+}
+
 variable "cache_node_type" {
   type    = string
   default = "cache.t4g.micro"

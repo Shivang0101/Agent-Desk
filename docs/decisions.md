@@ -92,6 +92,15 @@ filtering by column in the database; download it for that.
 One company covers paying vendors (RazorpayX) and getting paid (Checkout) in India. The code refuses live keys. Real
 money needs more than code: agreements, reconciliation with the bank statement, and someone on call.
 
+### Each game gets its own workspace
+The walls between workspaces were there already and are tested the most, so a stranger's game uses them. *Instead:* one
+shared demo workspace, or a pretend version of the agent. *Cost:* a few rows per game, deleted after two days. A shared one would
+let one visitor see or spoil another's game, and a pretend one would prove nothing about the real agent.
+
+### Fake requests are not approvals with a mark
+A mark is one forgotten `WHERE` away from paying a fake. In a table of their own, there is nothing to pay. *Cost:* the Inbox joins
+two lists, and a test compares their shapes so that a fake cannot be told by a missing field.
+
 ## Left out, on purpose
 
 Kubernetes, several AWS accounts, a second region, a web firewall and gradual rollouts (later, when there is traffic to

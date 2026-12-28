@@ -77,7 +77,15 @@ def offered(sess: Row, specs: list[ToolSpec], max_depth: int) -> list[ToolSpec]:
     if sess["depth"] >= max_depth:
         hidden.add("split_work")
     if sess["surface"] == "shared":
-        hidden |= {"remember", "search_memory", "save_to_list", "read_list"}  # these belong to one person
+        hidden |= {
+            "remember",
+            "search_memory",
+            "save_to_list",
+            "read_list",
+            "draft_message",
+        }  # these belong to one person
+    if sess["options"].get("practice"):  # the guard refuses the rest anyway; this keeps them out of sight
+        specs = [t for t in specs if t.runs_in == "guard"]
     return sorted(
         (t for t in specs if t.name not in hidden), key=lambda t: t.name
     )  # a steady order keeps the cache useful

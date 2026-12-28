@@ -105,7 +105,7 @@ def migrate() -> None:
 def create_workspace(
     name: str,
     your_name: str,
-    examples: bool = typer.Option(False, help="Also add two example agents and the example skills."),
+    examples: bool = typer.Option(False, help="Also add the example agents and skills."),
 ) -> None:
     """Make a workspace. Prints a link that makes whoever opens it the owner, and the first person who can approve payments."""
     st = Settings()

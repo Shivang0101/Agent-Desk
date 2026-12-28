@@ -11,9 +11,11 @@ Every write carries the worker's lease (see queue/leases.py). A worker that lost
 from __future__ import annotations
 
 import logging
+import os
 import re
+import socket
 from typing import Any
-from uuid import UUID, uuid5
+from uuid import UUID, uuid4, uuid5
 
 from app.db import Db, Row, Tx, notify
 from app.domain import ToolCall, ToolResult, ToolSpec
@@ -30,6 +32,7 @@ from app.usage import day_budget, record_usage
 from app.web.telemetry import span
 
 log = logging.getLogger(__name__)
+ME = f"{socket.gethostname()[:12]}-{uuid4().hex[:4]}"  # which worker this is; new each time one starts
 
 
 def _tidy(resp: ChatResponse, state: State) -> ChatResponse:
@@ -260,12 +263,13 @@ class Run:
                     continue
                 if c.approval["decision"] != "allow":
                     said = "was not answered in time" if c.approval["decision"] == "expired" else "was turned down"
-                    note = f" They wrote: {c.approval['note']}" if c.approval.get("note") else ""
+                    note = f' They wrote: "{c.approval["note"]}".' if c.approval.get("note") else ""
+                    again = "Do not try it again."
+                    if note and spec.always_asks:  # a draft: the note is what to change
+                        again = "If that says what to change, show them a new version."
                     await self._result(
                         call,
-                        ToolResult(
-                            content=f"Not run: the request {said}.{note} Do not try it again.", is_error=True
-                        ),
+                        ToolResult(content=f"Not run: the request {said}.{note} {again}", is_error=True),
                     )
                     moved = True
                     continue
@@ -283,13 +287,16 @@ class Run:
                 )
                 moved = True
                 continue
-            if not c.started:
-                await self._emit(("tool_started", {"call_id": call.id}))
+            await self._emit(
+                ("tool_started", {"call_id": call.id, "worker": ME})
+            )  # again, if another one died here
             with span("tool", tool=call.name):
                 if spec.runs_in == "guard":  # the guard keeps its own record, so asking again is safe
                     result = await self.guard.execute(
                         self.tenant_id, self.session_id, call.id, call.name, call.args
                     )
+                    if not c.started and self.sess["options"].get("crash"):
+                        await self._crash()
                 else:
                     try:
                         result = await self.builtins.run(self.sess, self.agent, call.id, call.name, call.args)
@@ -298,6 +305,15 @@ class Run:
             await self._result(call, result)
             moved = True
         return moved
+
+    async def _crash(self) -> None:
+        """ "Kill it live": die at the worst moment. The payment is made, and nobody has written that down in
+        the session. Only in a practice workspace, and only where the button is switched on."""
+        async with self._tx() as tx:
+            practice = await tx.value("SELECT practice FROM tenants WHERE id = :t", t=self.tenant_id)
+        if practice and self.st.crash_button:
+            log.warning("killed on purpose", extra={"session_id": str(self.session_id), "worker": ME})
+            os._exit(1)  # no clean-up of any kind, like a power cut
 
     def _result_event(self, call: ToolCall, r: ToolResult) -> tuple[str, dict[str, Any]]:
         text, cap = r.content, self.st.tool_output_max_chars

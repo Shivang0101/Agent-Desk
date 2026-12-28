@@ -1,5 +1,50 @@
 # What changed
 
+## 0.6
+
+**New.** Four things that show the protections at work. "Four things to try" in the README says how.
+
+- **Rob my agent.** A visitor writes an email to trick an agent into paying them, in a practice workspace made for that one game.
+  The page says which of the three walls stopped it, or that none did.
+- **Where did this come from?** Each detail of a payment request shows where it was read, taken from the records and not from the AI.
+  It warns when a bank account was in outside text before someone saved it, and says so when a detail cannot be traced.
+- **Catch the fake.** The Inbox can show made-up bad payment requests that test the approver. They can never be paid.
+- **Kill it live.** A button kills a worker right after it paid. Another one takes over, and the payment is made once.
+
+**Changed**
+
+- Two workers run on your machine instead of one, about 90 MB more memory. A dead worker's job is taken over after 20 to 35
+  seconds there, not 60 to 75.
+- The database refuses a payment whose account or payee belongs to another workspace. The code already did.
+
+**To update:** put the new version in place and run `make up` (Windows: `.\desk.bat up`). Your data stays.
+
+**Fixed**
+
+- Adding a practice account asked you to enter a webhook address at Razorpay, which a practice account does not have.
+
+## 0.5
+
+**New**
+
+- **Finder, an agent that looks for paid work.** It reads public job feeds on a schedule, keeps each lead once with why it fits and
+  what looks wrong, and writes a message for the best. See "Let it find work for you" in the README.
+- **Messages for you to send.** An agent can show you a message. You approve it, or refuse it with a note and get a new version.
+  Approved messages wait under Lists with a Copy button. Agents cannot send them, and no rule can approve them for you.
+- **Add the examples** on the Agents page adds the example agents, skills and schedule to a workspace you already have. What you
+  have changed stays as it is.
+- Agents can read feeds and long lists in JSON, see where the links on a page go, and ask which items a list already holds.
+
+**To update:** put the new version in place and run `make up` (Windows: `.\desk.bat up`). Then press **Add the examples**.
+
+**Fixed**
+
+- An agent that read five adverts for AI work in 15 minutes was paused, because words like "system prompt" counted as an attack.
+- A job feed filled the whole request with one advert after another, and the newest ones were cut out of the middle.
+- A page with an arrow inside a tag showed pieces of its code as text.
+- Pages that say everything only to browsers without scripts were read as empty.
+- The same page counted as new when its address said where the visitor came from (`utm_source`).
+
 ## 0.4
 
 **New**

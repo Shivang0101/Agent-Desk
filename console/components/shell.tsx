@@ -6,7 +6,7 @@ import { useGet, workspace, type Row } from "@/lib/api";
 import { signOut } from "@/lib/auth";
 import { useConfig } from "@/lib/config";
 
-const PUBLIC = ["/signin", "/join", "/pay/"];
+const PUBLIC = ["/signin", "/join", "/pay/", "/rob"];
 
 /** The side menu around every page, except sign-in, invitations and the customer's payment page. */
 export function Shell({ children }: { children: ReactNode }) {
@@ -35,6 +35,7 @@ function Notice() {
 function Menu({ path }: { path: string }) {
   const { appName } = useConfig();
   const me = useGet<Row>("/v1/me", 20_000);
+  const games = useGet<Row>("/v1/practice");
   const spaces = useGet<Row[]>("/v1/workspaces");
   useEffect(() => {
     // The workspace this browser remembers may be gone, or not be ours any more.
@@ -78,6 +79,8 @@ function Menu({ path }: { path: string }) {
       {item("/rules", "Permissions")}
       {item("/payments", "Payments")}
       {admin && item("/admin", "Admin")}
+      {games.data?.robbery && item("/rob", "Rob my agent")}
+      {admin && games.data?.crash && item("/crash", "Kill it live")}
       {item("/you", "You")}
       <div className="spacer" />
       {me.data?.workspace.status === "stopped" && <p className="warning">All agents are stopped.</p>}

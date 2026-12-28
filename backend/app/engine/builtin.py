@@ -45,7 +45,9 @@ class Builtins:
                     return await self._search(tx, sess, agent, args["query"], vector)
                 case "save_to_list" | "read_list":
                     try:
-                        if name == "read_list":
+                        if name == "read_list" and args.get("keys") is not None:
+                            text = await lists.known(tx, sess["requested_by"], args["list"], args["keys"])
+                        elif name == "read_list":
                             text = await lists.read(
                                 tx, sess["requested_by"], args["list"], args.get("limit") or 100
                             )
@@ -54,6 +56,15 @@ class Builtins:
                     except lists.ListProblem as e:
                         return ToolResult(content=f"Not done: {e}.", is_error=True)
                     return ToolResult(content=text)
+                case "draft_message":  # runs only after a person approved exactly these words
+                    row = {"key": args["about"], "data": {"to": args["to"], "message": args["text"]}}
+                    try:
+                        await lists.save(tx, sess, agent["id"], call_id, "approved messages", [row])
+                    except lists.ListProblem as e:
+                        return ToolResult(content=f"Approved, but not kept: {e}.", is_error=True)
+                    return ToolResult(
+                        content="Approved and kept for your human, who sends it. You have not sent anything."
+                    )
                 case "save_skill":
                     return await self._save_skill(tx, sess, args)
                 case "notify_human":

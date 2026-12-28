@@ -48,6 +48,9 @@ class ToolSpec(BaseModel):
     # who runs it: this process, the engine itself (sub-agents), or the guard (anything with credentials)
     runs_in: Literal["worker", "engine", "guard"] = "worker"
     repeatable: bool = False  # safe to run again after a crash
+    always_asks: bool = (
+        False  # a person answers each time: no rule, earlier yes or second opinion does it for them
+    )
     source: str = "builtin"
 
     def model_view(self) -> dict[str, Any]:

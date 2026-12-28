@@ -132,7 +132,7 @@ async def test_no_address_shows_or_changes_another_workspace(world: World):
     owner, ids = await furnished(world)
     stranger = await world.workspace("Elsewhere")
     await world.agent(stranger, "Mine")
-    tables = "agents members threads messages schedules skills api_keys memories alerts grants policy_rules approvals payouts payment_requests payment_accounts payment_limits payees connector_installs agent_connectors slack_links refunds list_rows".split()
+    tables = "agents members threads messages schedules skills api_keys memories alerts grants policy_rules approvals payouts payment_requests payment_accounts payment_limits payees connector_installs agent_connectors slack_links refunds list_rows drills".split()
 
     async def snapshot():
         return {
@@ -191,6 +191,11 @@ async def test_every_address_needs_a_sign_in(world: World):
                 continue
             url = re.sub(r"\{\w+\}", str(uuid4()), path)
             r = await client.request(method, url, json={})
+            if path in ("/v1/practice", "/v1/practice/robberies", "/v1/practice/{session_id}"):
+                assert r.status_code in (200, 404, 422), (
+                    path
+                )  # the game for visitors; test_practice.py has its rules
+                continue
             assert r.status_code == 401, f"{method} {path}: {r.status_code}"
 
 
@@ -295,7 +300,20 @@ async def test_an_archived_agent_gives_its_name_back(world: World):
 
 
 def test_a_hostile_page_cannot_keep_the_guard_busy():
-    for piece in ("<!--", "<script", "<style>", "<", "<br", "&", "</p", "\n \n"):
+    for piece in (
+        "<!--",
+        "<script",
+        "<style>",
+        "<",
+        "<br",
+        "&",
+        "</p",
+        "\n \n",
+        '<a "',
+        "<a '\">",
+        "<a \">'",
+        "<p x='>",
+    ):
         started = time.perf_counter()
         html_to_text(piece * (2_000_000 // len(piece)))
         assert time.perf_counter() - started < 3, piece

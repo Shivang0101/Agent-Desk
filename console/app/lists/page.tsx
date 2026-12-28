@@ -32,7 +32,7 @@ export default function Lists() {
         <Table
           cols={["Found", "What", ...cols]}
           empty={'Ask an agent to collect something, for example: "find ten bakeries in Pune and save them to a list called leads".'}
-          rows={data.map((r) => [when(r.created_at), link(r.key), ...cols.map((c) => link(r.data[c] ?? ""))])}
+          rows={data.map((r) => [when(r.created_at), link(r.key), ...cols.map((c) => cellOf(r.data[c] ?? ""))])}
         />
       </Card>
     </Page>
@@ -41,6 +41,15 @@ export default function Lists() {
 
 /** Web addresses can be clicked; anything else, such as javascript:, stays text. */
 const link = (v: string) => (/^https?:\/\/\S+$/.test(v) ? <a href={v} target="_blank" rel="noreferrer nofollow">{v.slice(0, 80)}</a> : v);
+
+/** A long text, such as a message to send, keeps its lines and can be copied. */
+const cellOf = (v: string) =>
+  v.length < 120 && !v.includes("\n") ? link(v) : (
+    <div style={{ minWidth: 260 }}>
+      <div style={{ whiteSpace: "pre-wrap" }}>{v}</div>
+      <Btn onClick={() => void navigator.clipboard.writeText(v)}>Copy</Btn>
+    </div>
+  );
 
 /** Text from the web must not become a formula in the spreadsheet: those start with = + - or @. */
 const cell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replaceAll('"', '""')}"`;

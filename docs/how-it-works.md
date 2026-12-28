@@ -78,6 +78,60 @@ An agent can keep what it finds on a list (`app/lists.py`), for example leads. E
 and is kept once; the answer to a save says which rows are new. So an agent that searches every morning can report only what
 it had not found before. The list belongs to one person, who can open it, download it and delete it.
 
+Asking whether twenty addresses are already on a list gives a short answer, even when the list holds thousands of rows.
+
+## The lead finder
+
+It is not a program of its own: it is an agent, two skills and a schedule in `app/config/examples.yaml`. One morning goes like this.
+
+1. The schedule starts a session at 8, on the person's own clock.
+2. The agent loads `find-leads` (what to do) and `lead-profile` (for whom, and where to look).
+3. It fetches the sources. Job boards publish feeds of 100,000 characters and more; `app/guard/feeds.py` gives the agent the
+   newest 15 entries, each field short. For a page that lists other pages, `links` shows where each one goes.
+4. It asks which addresses are on the list already, and opens at most three new ones.
+5. It saves all three, also those it skips, so that nobody checks them twice.
+6. It shows a message with `draft_message`. That tool always waits for a person: no rule, earlier yes or automatic review can
+   answer instead. A refusal with a note brings a new version. A yes keeps the message on the list `approved messages`.
+
+Posts are outside text, so all that is said about it in [security.md](security.md) holds here. Even an agent that believes a
+bad post can only write a message that you then read.
+
+## Where a detail came from
+
+When an agent asks to pay, the guard looks up where the payee, the amount and the purpose were read (`app/guard/sources.py`). It
+searches what was recorded in this work and in the work that started it:
+
+- the person's own messages, and the goals of tasks and schedules that a person wrote;
+- the results of tools that the guard ran itself: web pages, connected apps, the practice inbox;
+- lists, notes and skills. An agent can write those, and where it had the words from was not kept, so they prove nothing.
+
+What one agent tells another does not count, or a stranger's words would become ours by being passed on. The AI is not asked.
+A value that is found nowhere is shown as not found.
+
+The bank account is different. It never comes from an agent: it is the one saved with the payee. So the question is who saved
+it, and whether outside text had named that account, or the payee, before that. If so, the request says it in red.
+
+The places are part of the request's fingerprint, so a yes counts only for the places that were shown.
+
+## The practice workspace
+
+*Rob my agent* and *Kill it live* (`app/practice.py`) run the same agent, guard, approvals and payment code as real work. Only
+the workspace is different. A database function makes a new one for each game, with a pretend owner, two payees and practice
+money, and marks it. No service may set or remove that mark, and a trigger refuses any real account inside a marked workspace.
+
+The mark allows two things that exist nowhere else: the tool `read_inbox`, which returns the visitor's email, and the tired
+approver, who says yes to everything. The result is read from the recorded calls, answers and payments, not from the AI's report.
+
+In *Kill it live* the agent's one step is written in advance. The guard pays and keeps its own record. Then the worker ends itself
+with `os._exit`, before it writes the result to the session. Its claim on the session runs out, another worker takes over and
+asks the guard for the same call, and the guard answers from its record.
+
+## The fake requests
+
+*Catch the fake* (`app/guard/drills.py`) keeps its requests in a table of their own, `drills`. The Inbox shows them between the
+real ones, in the same shape. A payment must point at a row of `approvals`, so Postgres refuses to pay a fake, whatever the
+code does. An answer to a fake ends in `drills.answer`, before any payment code.
+
 ## The parts of the database
 
 Every row belongs to a workspace, and Postgres itself filters by workspace (`0002_security.sql`), so a query that

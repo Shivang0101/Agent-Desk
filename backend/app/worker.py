@@ -170,6 +170,7 @@ class Worker:
             n = await tx.run("DELETE FROM outbox WHERE published_at < now() - interval '7 days'")
             n += await tx.run("DELETE FROM webhook_events WHERE received_at < now() - interval '30 days'")
             n += await tx.run("DELETE FROM idempotency_keys WHERE created_at < now() - interval '2 days'")
+            n += await tx.value("SELECT forget_practice()")
             return n + await tx.run("DELETE FROM link_codes WHERE expires_at < now()")
 
     async def run(self, stop: asyncio.Event) -> None:

@@ -9,6 +9,7 @@ export default function Payments() {
   const p = useGet<Row>("/guard/payments", 10_000);
   const me = useGet<Row>("/guard/me");
   const agents = useGet<Row[]>("/v1/agents");
+  const tests = useGet<Row>("/guard/drills");
   const { busy, error, run } = useAction();
   const [open, setOpen] = useState<string | null>(null);
   const [refund, setRefund] = useState<Row | null>(null); // which request, and an id so that pressing twice refunds once
@@ -17,7 +18,7 @@ export default function Payments() {
   const save = (path: string, method = "POST") => (v: Row) => run(async () => {
     const r = await api(method, path, v);
     setOpen(null);
-    if (r.webhook_url) alert(`Add this address as a webhook in Razorpay's test dashboard, with the same webhook secret:\n\n${r.webhook_url}`);
+    if (r.webhook_url && v.kind !== "simulated") alert(`Add this address as a webhook in Razorpay's test dashboard, with the same webhook secret:\n\n${r.webhook_url}`);
     await p.reload();
   });
   const adder = (name: string, label: string) => can && <Btn onClick={() => setOpen(open === name ? null : name)}>{label}</Btn>;
@@ -69,6 +70,16 @@ export default function Payments() {
               { name: "reason", label: "Reason" },
             ]} />
         )}
+      </Card>
+      <Card title="Catch the fake" right={can && (
+        <span className="row">
+          <Btn disabled={busy} onClick={() => run(async () => { await api("PUT", "/guard/drills", { on: !tests.data?.on }); await tests.reload(); })}>{tests.data?.on ? "Turn off" : "Turn on"}</Btn>
+          <Btn disabled={busy} onClick={() => run(async () => { await api("POST", "/guard/drills/send"); alert("It is in your Inbox now, looking like any other request."); })}>Send me one now</Btn>
+        </span>
+      )}>
+        <p className="muted">A test for the people who approve. Now and then the Inbox shows a payment request with something wrong in it. Say yes and no money moves, but you see what you missed. When it is on, one comes about once a week.</p>
+        <p>{tests.data?.on ? "On." : "Off."} Caught {tests.data?.caught ?? 0}, missed {tests.data?.missed ?? 0}, not answered {tests.data?.expired ?? 0}.</p>
+        {tests.data?.last.length > 0 && <Table cols={["When", "Request", "Answer", "By", "What was wrong"]} rows={tests.data!.last.map((t: Row) => [when(t.answered_at), t.summary, <Badge key="s" tone={t.status === "caught" ? "ok" : "bad"}>{t.status}</Badge>, t.person, t.clue])} />}
       </Card>
       <Card title="Limits" right={adder("limit", "Set a limit")}>
         {open === "limit" && (

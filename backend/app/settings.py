@@ -115,6 +115,13 @@ class Settings(BaseSettings):
     worker_slots: int = 4
     session_lease_s: int = 60
 
+    # ---- games in a practice workspace (app/practice.py). Off unless switched on.
+    robbery_game: bool = False  # anyone who can reach the page may try to trick a practice agent
+    robbery_per_minute: int = 6  # from one address
+    robbery_most_a_day: int = 60
+    robbery_most_usd_a_day: float = 1.0  # for all games together; never taken from a real workspace's budget
+    crash_button: bool = False  # lets an admin kill a worker; refused in production
+
     otel_endpoint: str = ""
 
     @property
@@ -159,6 +166,8 @@ class Settings(BaseSettings):
                 wrong.append("the sign-in client id for this service is missing")
             if self.oidc_client_id and self.oidc_client_id == self.oidc_approvals_client_id:
                 wrong.append("the everyday and approvals sign-ins must be two different clients")
+        if self.is_prod and self.crash_button:
+            wrong.append("CRASH_BUTTON kills workers on purpose and is not allowed in production")
         if self.is_prod and service != "tools":
             if self.db_auth != "iam" or not self.db_ca_file:
                 wrong.append("production needs DB_AUTH=iam and DB_CA_FILE")

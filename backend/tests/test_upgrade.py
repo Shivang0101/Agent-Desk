@@ -65,3 +65,19 @@ def test_an_upgrade_that_is_cut_off_can_simply_be_run_again(old, monkeypatch):
     newest = sorted(p.stem for p in (Path(__file__).parents[1] / "migrations/versions").glob("0*.py"))[-1]
     assert version == newest and old.execute("SELECT count(*) FROM agents").fetchone() == (5,)
     assert os.environ["DB_NAME"].startswith("upgrade_")
+
+
+def test_version_0_5_with_a_waiting_payment_keeps_it(old):
+    to("0004_people_and_apps")
+    old.execute(
+        "INSERT INTO sessions (tenant_id, agent_id, kind, requested_by, root_id, chain_id) "
+        "SELECT tenant_id, id, 'chat', owner_member_id, id, id FROM agents WHERE name = 'Ledger'"
+    )
+    old.execute(
+        "INSERT INTO approvals (tenant_id, session_id, call_id, agent_id, requested_by, kind, tool_name, args, digest, risk, destination, summary, "
+        "scopes_offered, reason, expires_at) SELECT tenant_id, id, 'c', agent_id, requested_by, 'payment', 'pay_vendor', '{}', 'd', 'spend', "
+        "'payee:x', 'Pay x', '{once}', 'r', now() + interval '1 day' FROM sessions"
+    )
+    to("head")
+    assert old.execute("SELECT status, sources FROM approvals").fetchall() == [("waiting", None)]
+    assert old.execute("SELECT practice, drills_on FROM tenants").fetchall() == [(False, False)]

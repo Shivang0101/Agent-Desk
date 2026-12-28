@@ -2,19 +2,13 @@
 import { use, useCallback, useEffect, useState } from "react";
 import { Btn, Err } from "@/components/ui";
 import type { Row } from "@/lib/api";
+import { call } from "@/lib/public";
 
 // The page a customer opens to pay. No sign-in, and no workspace details beyond who is asking and what for.
 // Whatever happens in this browser, the server decides whether it was paid: it checks Razorpay's signature
 // and then asks Razorpay.
 
 const CHECKOUT = "https://checkout.razorpay.com/v1/checkout.js";
-
-async function call(path: string, method = "GET", body?: unknown): Promise<Row> {
-  const res = await fetch(path, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Something went wrong. Please try again.");
-  return data;
-}
 
 function loadCheckout(): Promise<any> {
   return new Promise((resolve, reject) => {

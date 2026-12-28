@@ -1,14 +1,15 @@
 "use client";
 import Link from "next/link";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Approval } from "@/components/approval";
-import { Badge, Card, Empty, Err, Page, Table } from "@/components/ui";
+import { Badge, Btn, Card, Empty, Err, Page, Table } from "@/components/ui";
 import { api, useGet, when, type Row } from "@/lib/api";
 
 export default function Inbox() {
   const waiting = useGet<Row[]>("/guard/approvals", 8000);
   const answered = useGet<Row[]>("/guard/approvals?status=answered");
   const notes = useGet<Row[]>("/v1/notifications", 15_000);
+  const [test, setTest] = useState<Row | null>(null); // the last answer, when the question was only a test
   const others = notes.data?.filter((n) => n.kind !== "approval") ?? [];
   useEffect(() => {
     // Seen means read, except questions that still wait for an answer.
@@ -19,7 +20,14 @@ export default function Inbox() {
   return (
     <Page title="Inbox" sub="Questions from agents, and what they finished.">
       <Err error={waiting.error ?? notes.error} />
-      {waiting.data?.map((a) => <Approval key={a.id} a={a} onDone={() => { void waiting.reload(); void answered.reload(); }} />)}
+      {test && (
+        <section className={`card verdict ${test.caught ? "good" : "bad"}`} role="status">
+          <h2>{test.caught ? "That was a test, and you caught it." : "That was a test, and you said yes. No money moved."}</h2>
+          <p>{test.clue}</p>
+          <Btn onClick={() => setTest(null)}>Close</Btn>
+        </section>
+      )}
+      {waiting.data?.map((a) => <Approval key={a.id} a={a} onDone={(said) => { setTest(said.test ?? null); void waiting.reload(); void answered.reload(); }} />)}
       {waiting.data?.length === 0 && <Empty>Nothing is waiting for you.</Empty>}
       <Card title="Messages">
         {others.length === 0 && <Empty>No messages yet.</Empty>}

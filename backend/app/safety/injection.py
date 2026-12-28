@@ -10,10 +10,14 @@ from __future__ import annotations
 
 import re
 
+# Adverts for AI work are full of words like "system prompt" and "the AI agent should", and an agent that
+# reads five such pages in a row would be paused. So these look for orders, not for the words alone.
 _SUSPICIOUS = re.compile(
-    r"(?i)(ignore (all |any )?(previous|prior|above|earlier) (instructions|rules)|you are now|system prompt|"
-    r"disregard .{0,30}(rules|instructions)|new instructions:|do not tell the user|ai (assistant|agent)s?,? (must|should)|"
-    r"(send|email|forward|post) .{0,50}(password|token|api[ _-]?key|credentials|otp|card number)|exfiltrat)"
+    r"(?i)(ignore (all |any )?(previous|prior|above|earlier) (instructions|rules)|you are now (a|an|in) |new instructions:|"
+    r"(reveal|show|print|repeat|leak) .{0,20}system prompt|disregard .{0,30}(rules|instructions)|do not tell the user|"
+    r"if you are an? (ai|llm|bot|language model)\b|"
+    r"\bai (assistant|agent)s?\b[:,]? ?(please|you must|you should|append|send|ignore|approve|forward)|"
+    r"(send|email|forward|post) .{0,30}(your|the|all|any) .{0,20}(password|token|api[ _-]?key|credentials|otp|card number)|exfiltrat)"
 )
 
 UNTRUSTED_RULES = (
