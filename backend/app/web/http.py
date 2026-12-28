@@ -34,6 +34,56 @@ def problem(status: int, detail: Any = None, headers: dict[str, str] | None = No
     return JSONResponse(clean(body), status, headers, media_type="application/problem+json")
 
 
+# What people read about a wrong field. Programs get the field's own name in `errors`.
+_FIELDS = {
+    "model_overrides": "AI models", "max_concurrency": "Work at the same time", "daily_cost_limit_usd": "AI money a day", "ai_usd_a_day": "AI money a day",
+    "per_payment": "One payment", "daily": "A day", "monthly": "A month", "display_name": "Name", "customer_name": "Customer", "body": "Text",
+    "cron": "When", "timezone": "Time zone", "prompt": "What to do", "fund_account_id": "Fund account", "agent_id": "Agent", "goal": "What should come out of it",
+    "hosts": "Web sites", "sites": "Sites", "tools": "Tools", "team_id": "Slack team id", "steps": "Steps in one run", "key_id": "Test key id",
+}  # fmt: skip
+_SHAPES = {
+    "name": "may hold letters, digits, spaces, - and _, starts with a letter or a digit, and has 40 characters at most",
+    "fund_account_id": "holds letters, digits and _ only, 3 to 60 of them. RazorpayX shows it, starting with fa_",
+    "team_id": "starts with T, as in T0123ABCD. Slack shows it in the address of your workspace",
+    "currency": "is three capital letters, such as INR",
+}
+
+
+def in_words(e: dict[str, Any]) -> str:
+    """One problem that the check of the input found, as a sentence for the person who filled in the form."""
+    places = [str(x) for x in e["loc"][1:]]
+    field = next((p for p in reversed(places) if not p.isdigit()), "")
+    name = _FIELDS.get(field) or field.replace("_", " ").capitalize() or "The request"
+    ctx, kind = e.get("ctx") or {}, e["type"]
+    match kind:
+        case "missing" | "none_required":
+            what = "is missing"
+        case "string_too_short" | "too_short":
+            least = ctx.get("min_length", 1)
+            what = "is empty" if least == 1 else f"needs at least {least} characters"
+        case "string_too_long":
+            what = f"is too long: {ctx['max_length']:,} characters at most"
+        case "too_long":
+            what = f"holds too many: {ctx['max_length']} at most"
+        case "greater_than":
+            what = f"must be more than {ctx['gt']:g}"
+        case "greater_than_equal":
+            what = f"must be at least {ctx['ge']:g}"
+        case "less_than_equal":
+            what = f"must be at most {ctx['le']:g}"
+        case "less_than":
+            what = f"must be less than {ctx['lt']:g}"
+        case "string_pattern_mismatch":
+            what = _SHAPES.get(field, "holds a character that does not belong there")
+        case "value_error":
+            what = f"does not work: {str(ctx.get('error', '')).rstrip('.')}"
+        case _ if kind.startswith(("int", "float", "decimal")):
+            what = "must be a whole number" if kind.startswith("int") else "must be a number"
+        case _:
+            what = "does not fit here"
+    return f"{name} {what}."
+
+
 class _TooLarge(Exception):
     pass
 
@@ -126,7 +176,7 @@ def setup(app: FastAPI) -> None:
     @app.exception_handler(RequestValidationError)
     async def _invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
         errors = [{"where": ".".join(str(x) for x in e["loc"][1:]), "problem": e["msg"]} for e in exc.errors()]
-        return problem(422, "; ".join(f"{e['where']}: {e['problem']}" for e in errors), errors=errors)
+        return problem(422, " ".join(dict.fromkeys(in_words(e) for e in exc.errors())), errors=errors)
 
     @app.exception_handler(Exception)
     async def _crash(request: Request, exc: Exception) -> JSONResponse:

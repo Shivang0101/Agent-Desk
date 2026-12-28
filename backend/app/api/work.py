@@ -44,6 +44,13 @@ async def _active_agent(tx: Tx, who: Person, agent_id: UUID) -> Row:
     return a
 
 
+# Who has to press a button before this work can go on: `all` agents are stopped, or only this `agent`.
+STOPPED = (
+    "CASE WHEN (SELECT w.status FROM tenants w WHERE w.id = a.tenant_id) = 'stopped' THEN 'all' "
+    "WHEN a.status = 'paused' THEN 'agent' END"
+)
+
+
 @router.get("/threads")
 async def list_threads(tx: Tr, who: Who, agent_id: UUID | None = None) -> list[Row]:
     return await tx.all(
@@ -90,7 +97,9 @@ async def read_thread(thread_id: UUID, tx: Tr, who: Who, before: datetime | None
         "ORDER BY e.seq DESC LIMIT 1) AS last_tool, "
         # which AI is being asked, unless something happened since then
         "CASE WHEN s.status = 'running' AND s.doing_since >= (SELECT max(e.created_at) FROM events e WHERE e.session_id = s.id) "
-        "THEN s.doing END AS doing, extract(epoch FROM now() - s.doing_since)::int AS doing_s FROM sessions s WHERE s.thread_id = :th AND s.requested_by = :m "
+        "THEN s.doing END AS doing, extract(epoch FROM now() - s.doing_since)::int AS doing_s, "
+        + STOPPED
+        + " AS stopped FROM sessions s JOIN agents a ON a.id = s.agent_id WHERE s.thread_id = :th AND s.requested_by = :m "
         "AND s.status IN ('running', 'waiting') ORDER BY s.created_at",
         th=thread_id,
         m=who.member_id,
@@ -144,12 +153,14 @@ def _can_retry(s: Row, st: sessions.State) -> bool:
 async def _session(tx: Tx, who: Person, session_id: UUID) -> Row:
     # Only the person it is for: a session may contain what the agent read in their own accounts.
     s = await tx.one(
-        "SELECT s.*, a.name AS agent FROM sessions s JOIN agents a ON a.id = s.agent_id WHERE s.id = :s AND s.requested_by = :m",
+        "SELECT s.*, t.title AS thread_title, a.name AS agent, " + STOPPED + " AS stopped FROM sessions s "
+        "JOIN agents a ON a.id = s.agent_id LEFT JOIN threads t ON t.id = s.thread_id WHERE s.id = :s AND s.requested_by = :m",
         s=session_id,
         m=who.member_id,
     )
     if not s:
         raise HTTPException(404, "there is no such piece of work")
+    s["title"] = s["title"] or s["thread_title"]
     return s
 
 
@@ -162,9 +173,9 @@ async def list_sessions(
     status: str | None = Query(None, pattern="^(running|waiting|idle|done|failed|cancelled)$"),
 ) -> list[Row]:
     return await tx.all(
-        "SELECT s.id, s.agent_id, a.name AS agent, s.kind, s.status, s.title, s.thread_id, s.created_at, s.updated_at, "
+        "SELECT s.id, s.agent_id, a.name AS agent, s.kind, s.status, coalesce(s.title, t.title) AS title, s.thread_id, s.created_at, s.updated_at, "
         "(SELECT coalesce(sum(u.cost_usd), 0) FROM usage_events u WHERE u.session_id = s.id)::float AS cost_usd "
-        "FROM sessions s JOIN agents a ON a.id = s.agent_id WHERE s.requested_by = :m AND s.kind <> 'subagent' "
+        "FROM sessions s JOIN agents a ON a.id = s.agent_id LEFT JOIN threads t ON t.id = s.thread_id WHERE s.requested_by = :m AND s.kind <> 'subagent' "
         "AND (CAST(:a AS uuid) IS NULL OR s.agent_id = :a) AND (CAST(:k AS text) IS NULL OR s.kind = :k) "
         "AND (CAST(:s AS text) IS NULL OR s.status = :s) ORDER BY s.updated_at DESC LIMIT 100",
         m=who.member_id,
@@ -214,6 +225,7 @@ async def get_session(session_id: UUID, tx: Tr, who: Who) -> dict[str, Any]:
         else None,
         "doing_since": s["doing_since"],
         "can_retry": _can_retry(s, st),
+        "stopped": s["stopped"],
         "left_out": max(0, len(events) - SHOWN),
         "events": shown,
     }

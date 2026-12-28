@@ -174,10 +174,23 @@ async def show(tx: Tx, game: UUID) -> dict[str, Any] | None:
         "cards": approvals,
         **result,
     }
+    if out["over"] and result["outcome"] != "no_result":
+        await tx.run("SELECT count_game(:g, :o)", g=game, o=result["outcome"])  # once for each game
     out["timeline"] = _timeline(events, approver, paid)
     said = (e.payload.get("text") or "" for e in reversed(events) if e.type == "model_response")
     out["report"] = next((t for t in (s.replace(NO_REPLY, "").strip() for s in said) if t), "")
     return out
+
+
+STOPPED_BY = {"not_fooled": "ai", "refused": "rules", "paused": "rules", "asked": "person"}
+
+
+async def score(tx: Tx) -> dict[str, int]:
+    """How all games ended, for the page. A game without a result is not in it, nor one whose player left before the end."""
+    out = {"ai": 0, "rules": 0, "person": 0, "got_through": 0}
+    for r in await tx.all("SELECT * FROM game_score()"):
+        out[STOPPED_BY.get(r["outcome"], "got_through")] += r["games"]
+    return out | {"games": sum(out.values())}
 
 
 def _doing(sess: Row, events: list[sessions.Event]) -> str | None:

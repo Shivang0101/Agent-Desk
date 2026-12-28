@@ -111,6 +111,7 @@ services:
       MASTER_KEY: ${MASTER_KEY:?run "make setup" first}
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:?run "make setup" first}
       GUARD_PUBLIC_URL: http://localhost:${WEB_PORT:-3000}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
     extra_hosts: ["host.docker.internal:host-gateway"] # to reach a model running on this machine
     depends_on: { migrate: { condition: service_completed_successfully } }
 
@@ -123,7 +124,6 @@ services:
       DB_USER: app_worker
       DB_PASSWORD: local-worker
       CRASH_BUTTON: "true"
-      SESSION_LEASE_S: "20" # how long a dead worker's job waits; 60 unless set
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:?run "make setup" first}
       GUARD_INTERNAL_URL: http://guard:8000
       QUEUE_URL: http://queue:9324/000000000000/jobs

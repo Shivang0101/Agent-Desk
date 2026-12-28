@@ -19,7 +19,7 @@ from app.guard.context import Ctx
 # person: someone here wrote or saved it. outside: a web page, an app, an email. unclear: an agent wrote it
 # down earlier, and where it had it from was not kept.
 Kind = Literal["person", "outside", "unclear"]
-OUTSIDE = "(d.tool_name IN ('web_fetch', 'read_inbox') OR d.tool_name LIKE 'mcp\\_%')"
+OUTSIDE = "(d.tool_name IN ('web_fetch', 'web_search', 'read_inbox') OR d.tool_name LIKE 'mcp\\_%')"
 _NUMBER = re.compile(
     r"(?<![\d_#/-])(?<!\d[.,])\d[\d,]*(?:\.\d+)?(?!\d|[.,]\d|_|\s*(?:k|lakh|crore|m|million)\b)", re.IGNORECASE
 )

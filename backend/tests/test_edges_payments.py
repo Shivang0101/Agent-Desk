@@ -195,7 +195,7 @@ async def test_the_payment_day_starts_at_midnight_where_the_company_is(world: Wo
             f"UPDATE payouts SET created_at = date_trunc('day', now(), 'Asia/Kolkata') {when} WHERE tenant_id = :t",
             t=owner.tenant_id,
         )
-        _, a = await ask(world, owner, agent, amount=801)
+        _, a = await ask(world, owner, agent, amount=801, purpose="Invoice 802")
         assert (a is not None) == allowed
         if a:
             await world.answer(owner, a, "deny")

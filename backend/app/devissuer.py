@@ -28,7 +28,7 @@ class AnyName:
         name, _, when = request.cookies.get("dev_login", "").rpartition("|")
         return self._person(unquote(name), int(when)) if name and when.isdigit() else None
 
-    def page(self, hidden: str, problem: str) -> str:
+    def page(self, hidden: str, problem: str, why: str = "") -> str:
         return (
             '<!doctype html><title>Local sign-in</title><body style="font:16px system-ui;max-width:22rem;margin:15vh auto">'
             "<h1>Local sign-in</h1><p>This page stands in for a real one on your laptop. Type any name; the same name is the same person.</p>"

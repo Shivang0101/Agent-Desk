@@ -151,13 +151,15 @@ class Password:
     def forget(self, response: Response) -> None:
         response.delete_cookie(COOKIE, path="/login", secure=True, httponly=True, samesite="lax")
 
-    def page(self, hidden: str, problem: str) -> str:
+    def page(self, hidden: str, problem: str, why: str = "") -> str:
         name = html.escape(self.app_name)
+        if not self.people.all():
+            problem = problem or "Nobody can sign in yet. On the server, run: desk person NAME"
         return f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <meta name="robots" content="noindex"><title>Sign in - {name}</title>
 <style>:root{{color-scheme:light dark}}body{{font:16px system-ui;max-width:22rem;margin:12vh auto;padding:0 1rem}}
 input,button{{font:inherit;padding:.6rem;width:100%;box-sizing:border-box;margin:.3rem 0 1rem}}.bad{{color:#c22}}</style>
-<h1>{name}</h1><form method="post">{hidden}
+<h1>{name}</h1>{f"<p>{html.escape(why)}</p>" if why else ""}<form method="post">{hidden}
 <label>Name<input name="username" required autofocus autocomplete="username" autocapitalize="none" maxlength="100"></label>
 <label>Password<input name="password" type="password" required autocomplete="current-password" maxlength="100"></label>
 {f'<p class="bad" role="alert">{html.escape(problem)}</p>' if problem else ""}<button>Sign in</button></form>
@@ -173,11 +175,8 @@ def main() -> FastAPI:
     signer = Signer(issuer, people.signing_key())
     hops = int(os.environ.get("TRUSTED_PROXY_HOPS", "1"))
     door = Password(people, signer, os.environ.get("APP_NAME", "Agent Desk"), hops)
-    clients = {
-        os.environ.get("OIDC_CLIENT_ID", "console"),
-        os.environ.get("OIDC_APPROVALS_CLIENT_ID", "approvals"),
-    }
-    app = create_app(signer, clients, console, door)
+    approvals = os.environ.get("OIDC_APPROVALS_CLIENT_ID", "approvals")
+    app = create_app(signer, {os.environ.get("OIDC_CLIENT_ID", "console"), approvals}, console, door, approvals)
     setup(app)
     return app
 

@@ -8,13 +8,16 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
 from app import schedules
 from app.api.deps import KEY_PREFIX, Tr, Who, agent_for, need, signed_in
-from app.db import Row, audit
+from app.db import Row, Tx, audit
+from app.domain import Person
 from app.text import timezone as current_name
 from app.web import auth
+from app.web.idempotency import once
 
 router = APIRouter(prefix="/v1")
 
@@ -168,6 +171,56 @@ async def create_schedule(b: ScheduleIn, tx: Tr, who: Who) -> Row:
         raise HTTPException(409, "this agent already has a schedule with that name")
     await audit(tx, who.tenant_id, who.member_id, "schedule.created", row["id"], name=b.name, cron=b.cron)
     return row
+
+
+async def _mine(tx: Tx, who: Person, schedule_id: UUID) -> Row:
+    s = await tx.one("SELECT * FROM schedules WHERE id = :s AND member_id = :m", s=schedule_id, m=who.member_id)
+    found(s, "schedule of yours")
+    assert s
+    return s
+
+
+@router.put("/schedules/{schedule_id}")
+async def change_schedule(schedule_id: UUID, b: ScheduleIn, tx: Tr, who: Who) -> dict[str, bool]:
+    need(who, "member")
+    await _mine(tx, who, schedule_id)
+    await agent_for(tx, who, b.agent_id)
+    if wrong := schedules.check(b.cron, b.timezone):
+        raise HTTPException(422, wrong)
+    if await tx.value(
+        "SELECT 1 FROM schedules WHERE agent_id = :a AND name = :n AND id <> :s",
+        a=b.agent_id,
+        n=b.name,
+        s=schedule_id,
+    ):
+        raise HTTPException(409, "this agent already has a schedule with that name")
+    await tx.run(
+        "UPDATE schedules SET agent_id = :a, name = :n, cron = :c, timezone = :z, prompt = :p, enabled = :e, next_run_at = :x WHERE id = :s",
+        a=b.agent_id,
+        n=b.name,
+        c=b.cron,
+        z=current_name(b.timezone),
+        p=b.prompt,
+        e=b.enabled,
+        x=schedules.next_run(b.cron, b.timezone),
+        s=schedule_id,
+    )
+    await audit(tx, who.tenant_id, who.member_id, "schedule.changed", schedule_id, name=b.name, cron=b.cron)
+    return {"ok": True}
+
+
+@router.post("/schedules/{schedule_id}/run", status_code=201)
+async def run_schedule(schedule_id: UUID, request: Request, tx: Tr, who: Who) -> JSONResponse:
+    """Once now, also when it is switched off. The next time by the clock stays as it is."""
+    need(who, "member")
+    s = await _mine(tx, who, schedule_id)
+    await agent_for(tx, who, s["agent_id"])
+
+    async def work() -> dict[str, Any]:
+        await tx.run("UPDATE schedules SET last_run_at = now() WHERE id = :s", s=schedule_id)
+        return {"id": (await schedules.start(tx, s))["id"]}
+
+    return await once(tx, who, request, work)
 
 
 @router.post("/schedules/{schedule_id}/{state}")

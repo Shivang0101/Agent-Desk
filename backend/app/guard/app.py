@@ -606,7 +606,7 @@ async def all_limits(g: G, who: Who) -> dict[str, Any]:
         "tools": [
             {"name": t.name, "risk": t.risk.value}
             for t in ALL
-            if t.source != "practice" and t.name not in limits.ALWAYS
+            if t.source not in ("practice", "search") and t.name not in limits.ALWAYS
         ],
         "workspace": {
             "ai_usd_a_day": g.st.daily_cost_limit_usd if cap is None else cap,
@@ -797,7 +797,10 @@ async def payments(g: G, who: Who) -> dict[str, Any]:
             "accounts": await tx.all(
                 "SELECT id, kind, label, key_id, account_number, status FROM payment_accounts ORDER BY created_at"
             ),
-            "payees": await tx.all("SELECT id, account_id, name, fund_account_id, mode FROM payees ORDER BY name"),
+            "payees": await tx.all(
+                "SELECT p.id, p.account_id, p.name, p.fund_account_id, p.mode, a.label AS account, a.status AS account_status "
+                "FROM payees p JOIN payment_accounts a ON a.id = p.account_id WHERE p.removed_at IS NULL ORDER BY p.name"
+            ),
             "limits": await tx.all(
                 "SELECT l.*, a.name AS agent FROM payment_limits l LEFT JOIN agents a ON a.id = l.agent_id ORDER BY l.agent_id NULLS FIRST"
             ),
@@ -865,12 +868,36 @@ async def disable_account(account_id: UUID, g: G, who: Approver) -> dict[str, bo
     return {"ok": True}
 
 
+@router.post("/payments/accounts/{account_id}/enable")
+async def enable_account(account_id: UUID, g: G, who: Approver) -> dict[str, bool]:
+    async with g.db.tenant(who.tenant_id) as tx:
+        await _found(
+            await tx.one("UPDATE payment_accounts SET status = 'active' WHERE id = :a RETURNING id", a=account_id),
+            "account",
+        )
+        await audit(tx, who.tenant_id, who.member_id, "payment_account.enabled", account_id)
+    return {"ok": True}
+
+
+@router.delete("/payments/payees/{payee_id}")
+async def remove_payee(payee_id: UUID, g: G, who: Approver) -> dict[str, bool]:
+    """Nothing can be paid to it any more, also not a payment that waits for an answer. The history stays."""
+    async with g.db.tenant(who.tenant_id) as tx:
+        await tx.run("SELECT pg_advisory_xact_lock(hashtext('payouts'), hashtext(:t))", t=str(who.tenant_id))
+        name = await tx.value(
+            "UPDATE payees SET removed_at = now() WHERE id = :p AND removed_at IS NULL RETURNING name", p=payee_id
+        )
+        await _found(name, "payee")
+        await audit(tx, who.tenant_id, who.member_id, "payee.removed", payee_id, name=name)
+    return {"ok": True}
+
+
 @router.post("/payments/payees", status_code=201)
 async def add_payee(b: PayeeIn, g: G, who: Approver) -> dict[str, Any]:
     async with g.db.tenant(who.tenant_id) as tx:
         await _found(
             await tx.one(
-                "SELECT 1 AS x FROM payment_accounts WHERE id = :a AND kind IN ('razorpayx', 'simulated')",
+                "SELECT 1 AS x FROM payment_accounts WHERE id = :a AND kind IN ('razorpayx', 'simulated') AND status = 'active'",
                 a=b.account_id,
             ),
             "payout account",
@@ -917,6 +944,28 @@ async def set_limit(b: LimitIn, g: G, who: Approver) -> dict[str, bool]:
             "payment_limit.set",
             b.agent_id,
             **b.model_dump(mode="json", exclude={"agent_id"}),
+        )
+    return {"ok": True}
+
+
+@router.delete("/payments/limits/{limit_id}")
+async def remove_limit(limit_id: UUID, g: G, who: Approver) -> dict[str, bool]:
+    """Without the workspace's own limit nothing can be paid, so removing one never lets more through than it says:
+    an agent then has the workspace's limit."""
+    async with g.db.tenant(who.tenant_id) as tx:
+        gone = await tx.one(
+            "DELETE FROM payment_limits WHERE id = :l RETURNING agent_id, currency, per_payment_minor, daily_minor, monthly_minor",
+            l=limit_id,
+        )
+        await _found(gone, "limit")
+        assert gone
+        await audit(
+            tx,
+            who.tenant_id,
+            who.member_id,
+            "payment_limit.removed",
+            gone.pop("agent_id"),
+            **gone,
         )
     return {"ok": True}
 

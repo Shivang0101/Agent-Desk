@@ -28,6 +28,8 @@ async def of(tx: Tx, agent_id: UUID) -> Row:
 
 def may_use(limits: Row, tool: str) -> bool:
     allowed = limits["tools"]
+    if tool == "web_search":  # one permission for the web: who may read pages may look for them
+        tool = "web_fetch"
     return allowed is None or tool in ALWAYS or any(fnmatch.fnmatchcase(tool, p) for p in allowed)
 
 

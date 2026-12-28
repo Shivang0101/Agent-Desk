@@ -42,6 +42,21 @@ COUNTED = "('sending', 'unknown', 'processing', 'processed')"
 RESEND_FOR_MINUTES = 60  # after this, a person has to look; we do not know how long keys are remembered
 
 
+_PIECE = re.compile(
+    r"\b(part|parts|instal+ment|instal+ments|half|rest|remaining|balance|first|second|third|last|of|\d)\b"
+)
+
+
+def same_bill(one: str, other: str) -> bool:
+    """The same number, such as INV-204, or the same words once "part 1 of 2" is taken away."""
+    a, b = one.lower(), other.lower()
+    numbers = [set(re.findall(r"\d{2,}", x)) for x in (a, b)]
+    if all(numbers):
+        return bool(numbers[0] & numbers[1])
+    plain = [" ".join(re.findall(r"[^\W_]+", _PIECE.sub(" ", x))) for x in (a, b)]
+    return plain[0] == plain[1]
+
+
 def payout_status(remote: str) -> str:
     return {
         "queued": "processing",
@@ -115,14 +130,14 @@ class Payments:
     async def payee(self, tx: Tx, name: str) -> Row | None:
         return await tx.one(
             "SELECT p.*, a.status AS account_status, a.kind AS account_kind FROM payees p JOIN payment_accounts a ON a.id = p.account_id "
-            "WHERE lower(p.name) = lower(:n)",
+            "WHERE lower(p.name) = lower(:n) AND p.removed_at IS NULL",
             n=name.strip(),
         )
 
     async def overview(self, tx: Tx, ctx: Ctx) -> str:
         payees = await tx.all(
             "SELECT p.name, p.mode FROM payees p JOIN payment_accounts a ON a.id = p.account_id "
-            "WHERE a.status = 'active' ORDER BY p.name"
+            "WHERE a.status = 'active' AND p.removed_at IS NULL ORDER BY p.name"
         )
         limits = await tx.all(
             "SELECT * FROM payment_limits WHERE agent_id IS NULL OR agent_id = :a", a=ctx.agent_id
@@ -151,6 +166,7 @@ class Payments:
             raise PaymentProblem("RazorpayX pays in rupees only")
         if why := await self.over_limit(tx, ctx.agent_id, amount, currency):
             raise PaymentProblem(why)
+        together = await self.not_split(tx, ctx, payee["name"], amount, currency, str(args.get("purpose") or ""))
         warning = await self.paid_before(tx, payee["name"], amount, currency)
         if not warning and await tx.value(
             "SELECT 1 FROM approvals WHERE status = 'waiting' AND destination = :d AND amount_minor = :a "
@@ -162,10 +178,43 @@ class Payments:
             warning = f"Another request to pay {payee['name']} exactly {fmt(amount, currency)} is waiting too. Is it the same bill?"
         return (
             f"Pay {fmt(amount, currency)} to {payee['name']} for {args.get('purpose')}",
-            warning,
+            warning or together,
             amount,
             currency,
         )
+
+    async def not_split(
+        self, tx: Tx, ctx: Ctx, payee: str, amount: int, currency: str, purpose: str
+    ) -> str | None:
+        """A bill over the limit for one payment must not be paid in pieces. Counted are the last 24 hours: what
+        was paid to this payee and what still waits for an answer. Refused when it is the same bill. Different
+        bills may add up to more, but the approver is told."""
+        most = await tx.value(
+            "SELECT min(per_payment_minor) FROM payment_limits WHERE currency = :c AND (agent_id IS NULL OR agent_id = :a)",
+            c=currency,
+            a=ctx.agent_id,
+        )
+        others = await tx.all(
+            "SELECT o.amount_minor, o.purpose FROM payouts o JOIN payees p ON p.id = o.payee_id WHERE lower(p.name) = lower(:p) "
+            f"AND o.currency = :c AND o.status IN {COUNTED} AND o.created_at > now() - interval '24 hours' "
+            "UNION ALL SELECT amount_minor, args->>'purpose' FROM approvals WHERE kind = 'payment' AND status = 'waiting' "
+            "AND destination = 'payee:' || lower(:p) AND currency = :c AND expires_at > now() AND NOT call_closed(session_id, call_id)",
+            p=payee,
+            c=currency,
+        )
+        same = amount + sum(o["amount_minor"] for o in others if same_bill(o["purpose"] or "", purpose))
+        if same > most:
+            raise PaymentProblem(
+                f"with what was already paid or asked for on the same bill, this comes to {fmt(same, currency)}. That is over the limit of "
+                f"{fmt(most, currency)} for one payment, and a bill may not be split to stay under it"
+            )
+        total = amount + sum(o["amount_minor"] for o in others)
+        if total > most:
+            return (
+                f"With this one, {payee} gets {fmt(total, currency)} within a day, in {len(others) + 1} payments. "
+                f"One payment may be {fmt(most, currency)} at most. Is it one bill in pieces?"
+            )
+        return None
 
     async def paid_before(
         self, tx: Tx, payee: str, amount: int, currency: str, since: datetime | None = None

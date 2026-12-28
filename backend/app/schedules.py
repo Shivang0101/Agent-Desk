@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from croniter import croniter
 from croniter.croniter import CroniterError
 
-from app.db import Db, notify
+from app.db import Db, Row, Tx, notify
 from app.sessions import start_task
 from app.text import timezone as current_name
 
@@ -57,6 +57,19 @@ def check(cron: str, timezone: str) -> str | None:
     return None
 
 
+async def start(tx: Tx, s: Row) -> Row:
+    return await start_task(
+        tx,
+        s["tenant_id"],
+        s["agent_id"],
+        s["member_id"],
+        s["name"],
+        s["prompt"],
+        kind="scheduled",
+        schedule_id=s["id"],
+    )
+
+
 async def fire_due(db: Db) -> int:
     """Start everything that is due. The next time is saved in the same transaction as the new session,
     so a schedule cannot fire twice for one slot, even with several workers. Missed slots are not made up."""
@@ -80,14 +93,5 @@ async def fire_due(db: Db) -> int:
                 n=following,
                 id=s["id"],
             )
-            await start_task(
-                tx,
-                s["tenant_id"],
-                s["agent_id"],
-                s["member_id"],
-                s["name"],
-                s["prompt"],
-                kind="scheduled",
-                schedule_id=s["id"],
-            )
+            await start(tx, s)
     return len(rows)

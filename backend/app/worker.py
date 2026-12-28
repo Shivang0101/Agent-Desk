@@ -185,7 +185,7 @@ class Worker:
             self.consume(stop),
             self.every(0.5, "relay", lambda: relay(self.db, self.queue), stop),
             self.every(1, "games", self.games, stop),
-            self.every(15, "recover", lambda: leases.recover(self.db), stop),
+            self.every(5, "recover", lambda: leases.recover(self.db), stop),
             self.every(20, "schedules", lambda: schedules.fire_due(self.db), stop),
             self.every(60, "upkeep", self.guard.upkeep, stop),
             self.every(3600, "tidy", self.tidy, stop),
