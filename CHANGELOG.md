@@ -1,5 +1,24 @@
 # What changed
 
+## 0.7
+
+**New**
+
+- **A version for one small public server**, in `server/`. HTTPS, passwords and secrets made by a script, nightly backups, limited logs and
+  memory. `docs/server.md` has the steps, written for Windows and a free student server. It has not run on a real one yet.
+- **A real sign-in for it.** Names and passwords, no sign-up, and the same checks behind it as with Cognito.
+- **A front page for visitors.** On a public site, someone without an account sees what this is and can play *Rob my agent*.
+- **Updates by themselves.** After a merge to `main` and its checks, GitHub sends the new version to the server. If it does not answer, the
+  old one goes on. One click goes back a version.
+- `ROBBERY_MODEL` gives visitors' games a model of their own, because providers' terms for free keys differ.
+
+**Changed**
+
+- The sign-in pages send people back to one exact address of the console. Any address below it was accepted before.
+- When a database is newer than the program, `migrate` says so in one sentence.
+
+**To update on your laptop:** put the new version in place and run `make up` (Windows: `.\desk.bat up`). You sign in once more. Your data stays.
+
 ## 0.6
 
 **New.** Four things that show the protections at work. "Four things to try" in the README says how.

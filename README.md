@@ -11,8 +11,8 @@ The interesting part is not the chat. It is what keeps working when things go wr
 the middle of a payment, a bank's answer gets lost, a web page tells the agent to leak what it read, or
 someone takes over the api server.
 
-> **Status.** It runs on one machine and its tests pass. It has not been deployed to AWS yet, and
-> payments accept test keys only. [What is not proved yet](docs/not-proved-yet.md) keeps the list honest.
+> **Status.** It runs on one machine and its tests pass. It has not been deployed to AWS or to a public server
+> yet, and payments accept test keys only. [What is not proved yet](docs/not-proved-yet.md) keeps the list honest.
 
 ## How it fits together
 
@@ -98,7 +98,13 @@ and no money moves, but you see what you missed. **Turn on** sends one about onc
 that down. About half a minute later another one takes over, and there is still one payment. To see it from outside, run
 `docker compose logs --follow worker` in a second window and look for `killed on purpose`.
 
-For a public site, *Rob my agent* is off until you set `ROBBERY_GAME`, and the crash button is refused in production.
+On a public site the crash button is refused, and on AWS *Rob my agent* is off until you set `ROBBERY_GAME`.
+
+## Put it online
+
+[One small server](docs/server.md) is enough for a public link and a few people: HTTPS, a real sign-in, nightly backups, and a new
+version after each merge to `main`. The steps are written for Windows and a free student server. [AWS](docs/deploy.md) is the
+version for real use.
 
 ## Find your way around
 
@@ -114,6 +120,7 @@ For a public site, *Rob my agent* is off until you set `ROBBERY_GAME`, and the c
 | `backend/tests` | tests against a real Postgres; `tests/evals` holds the attacks on the agent |
 | `console` | the website |
 | `infra` | AWS, written in OpenTofu |
+| `server` | the version for one small public server |
 
 To understand the code, read in this order: `migrations/sql/0001_tables.sql`, `app/sessions.py`,
 `app/engine/engine.py`, `app/guard/service.py`, `app/guard/payments.py`. For the four things to try: `app/practice.py`,
@@ -125,6 +132,7 @@ To understand the code, read in this order: `migrations/sql/0001_tables.sql`, `a
 - [Why it is built this way](docs/decisions.md): each main choice, what else was possible, and what it costs
 - [Security](docs/security.md): what is protected from whom, and what is not
 - [Payments](docs/payments.md): paying vendors, getting paid, and never doing either twice
+- [Putting it online on one small server](docs/server.md): steps, cost, updates and backups
 - [Putting it on AWS](docs/deploy.md): steps, cost, and how to switch it off
 - [What is not proved yet](docs/not-proved-yet.md)
 - [What changed](CHANGELOG.md)

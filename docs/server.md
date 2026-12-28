@@ -1,0 +1,95 @@
+# Putting it online on one small server
+
+For a public link and a few people, at little or no cost. Not done on a real server yet
+(see [what is not proved yet](not-proved-yet.md)). [AWS](deploy.md) is the version for real use.
+
+Any Ubuntu 24.04 server works, with an Intel, AMD or Arm processor, at least 1 GB of memory and 20 GB of disk. The steps
+below use Azure for Students. Most of the time goes into waiting.
+
+| Azure, prices of December 2026 | Dollars a month |
+|---|---|
+| Server with 1 GB (B2ats v2 or, with Arm, B2pts v2) | 0 for the first 12 months, up to 750 hours a month |
+| Disk of 64 GB (P6) | 0 for the first 12 months |
+| Fixed public address | about 3.70, from the student credit |
+
+The free 12 months are for people who never had an Azure account. Look at what the page says under the price before you press Create.
+
+## Once
+
+You need this repository on GitHub with this version on `main`, and Windows 10 or later. On a Mac or Linux, use the two
+commands inside `desk.bat` under `:server`.
+
+**1. Make the server.** Sign in at portal.azure.com, search for **Free services**, and choose the Linux virtual machine. Then:
+
+- **Image:** Ubuntu Server 24.04 LTS. **Size:** B2ats v2. If it cannot be chosen, try another region, or B2pts v2 with the Arm64 image.
+- **Sign-in:** SSH public key, user name `azureuser`, generate a new key pair. Azure lets you download the key once. Keep that file:
+  whoever has it can enter your server.
+- **Ports to open:** SSH (22), HTTP (80) and HTTPS (443).
+- **Disk:** 64 GB, Premium SSD, which is the free one (P6).
+
+**2. Give it a name.** Open the server, then **Properties**, then the address under **DNS name label**. Type a name, for example
+`my-desk`, and press **Save**. The overview then shows your address, like `my-desk.centralindia.cloudapp.azure.com`.
+
+**3. Prepare it.** In PowerShell, in the folder of this repository, with your own address and key file:
+
+```powershell
+.\desk.bat server azureuser@my-desk.centralindia.cloudapp.azure.com "$HOME\Downloads\my-desk_key.pem"
+```
+
+It asks whether you trust the server (type `yes`) and what the site's address is. It installs Docker, makes all passwords, and at
+the end shows one long line.
+
+**4. Let GitHub put new versions there.** Copy the long line. On GitHub: **Settings**, **Secrets and variables**, **Actions**,
+**New repository secret**. Name `SERVER`, value the long line. Then **Actions**, **server**, **Run workflow**. When it is green,
+the site is online.
+
+**5. Enter an AI key and make your own sign-in.** Connect to the server, then type the commands one by one:
+
+```powershell
+ssh -i "$HOME\Downloads\my-desk_key.pem" azureuser@my-desk.centralindia.cloudapp.azure.com
+```
+
+```bash
+desk key GROQ_API_KEY              # paste the key; nothing shows while you do
+desk check                         # does the AI answer?
+desk person olive                  # shows a password, once
+desk workspace "My company" Olive  # shows a link; open it and sign in with that name and password
+```
+
+`exit` leaves the server. Open your address in a private window to see what a visitor sees.
+
+## After that
+
+- **A new version:** merge to `main`. When the checks have passed, GitHub builds it and sends it to the server. The site pauses for
+  some seconds. If the new version does not answer, the old one starts again and the run on GitHub turns red.
+- **Go back a version:** Actions, server, Run workflow, **go back to the version before**. Or `desk back` on the server.
+- **Is all well?** `desk status`. All commands: `desk`.
+- **Backups** are made every night and before every update, seven of each, in `/opt/agent-desk/backups`. They are on the same disk, so
+  copy one to your laptop now and then, together with `/opt/agent-desk/.env`, once. Both are as secret as a password.
+
+```powershell
+scp -r -i "$HOME\Downloads\my-desk_key.pem" azureuser@my-desk.centralindia.cloudapp.azure.com:/opt/agent-desk/backups .
+```
+
+- **Stop paying:** delete the server's resource group in the Azure portal. That also deletes the backups on it.
+
+## What a visitor can do
+
+They see a front page and can play *Rob my agent* without an account. Everything else asks for a password, and nobody can sign
+up. *Kill it live* is off here: show it on your laptop or in a video.
+
+Visitors use your AI key, so read the provider's terms. As of 28 December 2026: Groq's allow you to offer it to others, which is why
+the games use Groq unless you change `ROBBERY_MODEL` in `.env`. Google's say that a free Gemini key may not serve people in Europe,
+and that Google may use what is sent. NVIDIA's free keys are a trial, not for real users. The games stop at 60 a day.
+
+## When something is wrong
+
+| Sign | Look at |
+|---|---|
+| The browser says that the connection is not safe | wait two minutes after the first start. Then `desk logs caddy`: port 80 or 443 closed, or a wrong address in `/opt/agent-desk/.env` |
+| *Not answering* | `desk logs api`, or the part that it names |
+| The run on GitHub fails at *look* | is the server on, and port 22 open? A new server needs a new `SERVER` secret |
+| "a change which this version does not know" | a file in `migrations/sql` that already ran was deleted. Put it back; undo things with a new file |
+| A lost password | `desk person NAME` makes a new one. Removing someone and adding them again makes a new person, who needs a new invitation |
+| Lost or damaged data | `desk restore FILE` |
+| Very slow | `desk status` shows the memory. When much is moved to disk all the time, the server is too small |
