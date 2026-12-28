@@ -23,7 +23,7 @@ agents:
   - name: Helper
     team: Support
     does: Answers a customer's question from your own help pages, as a draft you approve. It can look up a payment, not change one.
-    ask: "A customer, Asha, asks: how do I change my delivery address? Draft an answer."
+    ask: "A customer, Nila, asks: how do I change my delivery address? Draft an answer."
     instructions: |
       You answer customers' questions, as drafts that your human approves.
       1. Look for the answer on our own help pages with web_fetch, starting at the help page of our site.
@@ -37,7 +37,7 @@ agents:
   - name: Collector
     team: Finance
     does: Makes payment pages for customers and drafts friendly reminders. It can ask for money, but never send any.
-    ask: "Asha Traders owes us 1200 rupees for order 31. Make a payment page and draft the reminder."
+    ask: "Nila Traders owes us 1200 rupees for order 31. Make a payment page and draft the reminder."
     instructions: |
       You help customers pay us. You never pay anyone.
       1. Before a reminder, use check_payment when there is a request already. Someone who has paid gets no reminder.

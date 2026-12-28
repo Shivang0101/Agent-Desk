@@ -151,14 +151,14 @@ async def play(w: World) -> Member:
 
     # Collector asks a customer to pay, and the customer does.
     w.models.script = [
-        says("", ("request_payment", {"customer": "Asha Traders", "amount": 1200, "description": "Order 31, 12 notebooks"}), cost=0.002),
-        says("", ("save_to_list", {"list": "invoices", "rows": [{"key": "order-31", "data": {"customer": "Asha Traders", "amount": "₹1,200", "for": "Order 31", "state": "asked"}}]}), cost=0.002),
-        says("The payment page for **Asha Traders, ₹1,200**, is ready. Send them the link from the Payments page.", cost=0.001),
+        says("", ("request_payment", {"customer": "Nila Traders", "amount": 1200, "description": "Order 31, 12 notebooks"}), cost=0.002),
+        says("", ("save_to_list", {"list": "invoices", "rows": [{"key": "order-31", "data": {"customer": "Nila Traders", "amount": "₹1,200", "for": "Order 31", "state": "asked"}}]}), cost=0.002),
+        says("The payment page for **Nila Traders, ₹1,200**, is ready. Send them the link from the Payments page.", cost=0.001),
     ]  # fmt: skip
     await w.chat(
         olive,
         agents["Collector"],
-        "Asha Traders owes us 1200 rupees for order 31, 12 notebooks. Make a payment page.",
+        "Nila Traders owes us 1200 rupees for order 31, 12 notebooks. Make a payment page.",
     )
     [req] = (await ok(await w.guard.get("/guard/payments", headers=guard)))["requests"]
     token = req["pay_link"].rsplit("/", 1)[1]
@@ -196,13 +196,13 @@ async def play(w: World) -> Member:
     # Helper answers from the help page; Recruiter is refused the web by its limits.
     w.models.script = [
         says("", ("web_fetch", {"url": "https://banyan-books.example/help/delivery"}), cost=0.002),
-        says("", ("draft_message", {"about": "https://banyan-books.example/help/delivery", "to": "Asha", "text": "Hello Asha,\n\nyou can change the address until your parcel leaves us, usually before 4 pm on the day of the order. Just reply to your order mail with the new address.\n\nhttps://banyan-books.example/help/delivery"}), cost=0.002),
-        says("The answer to Asha is approved and on your list `approved messages`, ready to send.", cost=0.001),
+        says("", ("draft_message", {"about": "https://banyan-books.example/help/delivery", "to": "Nila", "text": "Hello Nila,\n\nyou can change the address until your parcel leaves us, usually before 4 pm on the day of the order. Just reply to your order mail with the new address.\n\nhttps://banyan-books.example/help/delivery"}), cost=0.002),
+        says("The answer to Nila is approved and on your list `approved messages`, ready to send.", cost=0.001),
     ]  # fmt: skip
     await w.chat(
-        olive, agents["Helper"], "A customer, Asha, asks: how do I change my delivery address? Draft an answer."
+        olive, agents["Helper"], "A customer, Nila, asks: how do I change my delivery address? Draft an answer."
     )
-    asha = next(x for x in await w.waiting(olive) if "Asha" in x["summary"])
+    asha = next(x for x in await w.waiting(olive) if "Nila" in x["summary"])
     await w.answer(olive, asha)
     w.models.script = [
         says("Let me look at the profile.", ("web_fetch", {"url": "https://people.example/ravi"}), cost=0.002),
