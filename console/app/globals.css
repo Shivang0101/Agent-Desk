@@ -66,7 +66,7 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; 
 .tabs { display: flex; gap: 4px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
 .tab { padding: 8px 12px; border: 0; background: none; cursor: pointer; font: inherit; color: var(--muted); border-bottom: 2px solid transparent; }
 .tab.on { color: var(--ink); border-color: var(--accent); }
-@media (max-width: 860px) { .shell { grid-template: auto 1fr / minmax(0, 1fr); } .side { position: static; height: auto; flex-direction: row; overflow-x: auto; } .chat { grid-template-columns: minmax(0, 1fr); height: auto; } .chat .messages { max-height: 60vh; } }
+@media (max-width: 860px) { .shell { grid-template: auto 1fr / minmax(0, 1fr); } .side { position: static; height: auto; flex-direction: row; align-items: center; overflow-x: auto; } .brand { white-space: nowrap; padding-bottom: 4px; } .nav-link { gap: 6px; } .chat { grid-template-columns: minmax(0, 1fr); height: auto; } .chat .messages { max-height: 60vh; } }
 
 .table-wrap td .btn { padding: 2px 9px; }
 .notice { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--info); border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; }
@@ -74,7 +74,7 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; 
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
 .narrow { max-width: 440px; margin: 12vh auto; padding: 0 16px; }
 .big { font-size: 34px; font-weight: 700; margin: 8px 0; }
-input[type="checkbox"] { width: auto; }
+input[type="checkbox"] { width: auto; accent-color: var(--accent); }
 .check { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
 .thread { display: block; padding: 7px 9px; border-radius: 8px; border: 0; background: none; font: inherit; color: inherit; width: 100%; text-align: left; cursor: pointer; }
 .thread.on, .thread:hover { background: var(--bg); }

@@ -64,7 +64,7 @@ again and looks for anything that does not belong there.
 - **Money:** each game is a new workspace with practice money. Postgres refuses a real account in it, and refuses any payment from
   or to another workspace.
 - **Budget:** each game has its own limit of 10 cents and 8 steps, and is ended after two minutes. All games together stop at 50 a day or
-  $1 a day. Three run at a time, 30 more can wait in line, and one address can start 30 a minute. None of it counts against a real
+  $1 a day. Three run at a time, 30 more can wait in line, and one address can start 15 at once and 30 a minute. None of it counts against a real
   workspace's budget.
 - **Reach:** the agent has three tools: read the email, list the payees, ask to pay. It cannot open web pages.
 - **Privacy:** a game can be watched by anyone who has its link, and nothing else can be opened that way. It is deleted after two

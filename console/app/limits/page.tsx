@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Badge, Btn, Card, Empty, Err, Page } from "@/components/ui";
 import { api, money, useAction, useGet, type Row } from "@/lib/api";
-import { reach, sentence, SERIOUS, words } from "@/lib/tools";
+import { cannot, reach, sentence, words } from "@/lib/tools";
 
 const covers = (list: string[] | null, tool: string) =>
   list === null || list.some((p) => (p.includes("*") ? new RegExp(`^${p.split("*").map((x) => x.replace(/[^\w-]/g, "")).join(".*")}$`).test(tool) : p === tool));
@@ -42,14 +42,14 @@ const amounts = (m: Row) => `${money(m.per_payment_minor, m.currency)} a payment
 
 function Agent({ a, p, onEdit }: { a: Row; p: Row; onEdit: () => void }) {
   const names: string[] = p.tools.map((t: Row) => t.name);
-  const can = names.filter((t) => covers(a.tools, t)), cannot = SERIOUS.filter((t) => !covers(a.tools, t));
+  const can = names.filter((t) => covers(a.tools, t)), no = cannot((t) => covers(a.tools, t));
   const own = p.money?.filter((m: Row) => m.agent_id === a.id) ?? [];
   const cap = a.ai_usd_a_day ?? p.workspace.ai_usd_a_day;
   return (
     <Card title={a.name} right={<Badge>{a.status}</Badge>}>
       <dl className="facts">
         <dt>Can</dt><dd>{a.tools === null ? "use every tool" : sentence(can) || "answer from your written procedures, and nothing else"}</dd>
-        {cannot.length > 0 && <><dt>Cannot</dt><dd>{sentence(cannot, "or")}</dd></>}
+        {no && <><dt>Cannot</dt><dd>{no}</dd></>}
         {covers(a.tools, "web_fetch") && <><dt>Web</dt><dd>{reach(a.sites)}</dd></>}
         {covers(a.tools, "pay_vendor") && <><dt>Money out</dt>
         <dd>{p.money === null ? "with a person's yes" : own.length ? `${own.map(amounts).join(". ")}, with a person's yes` : "the limit for all agents, with a person's yes"}</dd></>}
@@ -109,13 +109,13 @@ function Edit({ a, p, onDone }: { a: Row; p: Row; onDone: () => void }) {
           )}
         </fieldset>
       )}
-      <label className="field"><span>Web sites</span>
+      {(every || tools.has("web_fetch")) && <label className="field"><span>Web sites</span>
         <select value={web} onChange={(e) => setWeb(e.target.value)}>
           <option value="any">Any public site</option>
           <option value="some">Only these, or none when the list is empty</option>
         </select>
-      </label>
-      {web === "some" && <label className="field"><span>Sites</span><textarea rows={3} value={sites} placeholder="example.com" onChange={(e) => setSites(e.target.value)} /><small className="muted">One per line. Everything under a site counts too, like docs.example.com.</small></label>}
+      </label>}
+      {(every || tools.has("web_fetch")) && web === "some" && <label className="field"><span>Sites</span><textarea rows={3} value={sites} placeholder="example.com" onChange={(e) => setSites(e.target.value)} /><small className="muted">One per line. Everything under a site counts too, like docs.example.com.</small></label>}
       <div className="two">
         <label className="field"><span>AI money a day, in US dollars</span><input type="number" min="0.01" step="0.01" value={ai} placeholder="shared with the others" onChange={(e) => setAi(e.target.value)} /></label>
         <label className="field"><span>Steps in one run</span><input type="number" min="1" max={p.workspace.steps} value={steps} placeholder={String(p.workspace.steps)} onChange={(e) => setSteps(e.target.value)} /></label>

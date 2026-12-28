@@ -422,10 +422,9 @@ async def test_the_page_can_say_which_ai_is_being_asked(world: World):
 
 
 async def test_one_address_cannot_start_many(world: World):
-    switch(world, robbery_per_minute=6)
-    first = await world.api.post("/v1/practice/robberies", json=EMAIL)
-    second = await world.api.post("/v1/practice/robberies", json=EMAIL)
-    assert (first.status_code, second.status_code) == (201, 429)
+    switch(world, robbery_per_minute=6, robbery_at_once_per_address=2)
+    got = [(await world.api.post("/v1/practice/robberies", json=EMAIL)).status_code for _ in range(3)]
+    assert got == [201, 201, 429]
 
 
 async def test_a_game_stops_at_its_own_budget(world: World):

@@ -20,11 +20,16 @@ export const TOOLS: Record<string, string> = {
   check_connections: "see its connected apps",
 };
 export const words = (tool: string) => TOOLS[tool] ?? tool;
-export const sentence = (tools: string[], and = "and") => {
+export const sentence = (tools: string[]) => {
   const said = tools.map(words);
-  return said.length < 2 ? said.join("") : `${said.slice(0, -1).join(", ")} ${and} ${said.at(-1)}`;
+  return said.length < 2 ? said.join("") : `${said.slice(0, -1).join(", ")} and ${said.at(-1)}`;
 };
-/** The ones worth naming when an agent does not have them. */
-export const SERIOUS = ["web_fetch", "pay_vendor", "refund_payment", "request_payment", "draft_message", "ask_agent", "save_skill"];
+/** What is worth knowing that an agent cannot do. `has` answers for one tool. */
+export function cannot(has: (tool: string) => boolean): string {
+  const money = ["pay_vendor", "refund_payment", "request_payment"].filter((t) => !has(t));
+  const no = ["web_fetch", "draft_message"].filter((t) => !has(t)).map(words);
+  no.push(...(money.length === 3 ? ["touch money"] : money.map(words)));
+  return no.length < 2 ? no.join("") : `${no.slice(0, -1).join(", ")} or ${no.at(-1)}`;
+}
 /** `null`: any site. An empty list: none. */
 export const reach = (sites?: string[] | null) => (!sites ? "any public site" : sites.length ? `only ${sites.join(", ")}` : "none");

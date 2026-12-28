@@ -6,7 +6,7 @@ import { Text } from "@/components/text";
 import { Badge, Btn, Card, Err, Page } from "@/components/ui";
 import { api, useAction, useGet, type Row } from "@/lib/api";
 import { leaveDraft } from "@/lib/draft";
-import { reach, sentence, SERIOUS } from "@/lib/tools";
+import { cannot, reach, sentence } from "@/lib/tools";
 
 /** Agents that are ready to work, each with the smallest set of permissions that its job needs. */
 export default function Gallery() {
@@ -30,13 +30,13 @@ export default function Gallery() {
       </div>
       <div className="grid wide">
         {ready.data?.filter((a) => team === "All" || a.team === team).map((a) => {
-          const no = SERIOUS.slice(0, 5).filter((t) => !a.limits.tools.includes(t));
+          const no = cannot((t) => a.limits.tools.includes(t));
           return (
             <Card key={a.name} title={a.name} right={<Badge>{a.team}</Badge>}>
               <p>{a.does}</p>
               <dl className="facts">
                 <dt>Can</dt><dd>{sentence(a.limits.tools)}</dd>
-                {no.length > 0 && <><dt>Cannot</dt><dd>{sentence(no, "or")}</dd></>}
+                {no && <><dt>Cannot</dt><dd>{no}</dd></>}
                 {a.limits.tools.includes("web_fetch") && <><dt>Web</dt><dd>{reach(a.limits.sites)}</dd></>}
                 <dt>AI money</dt><dd>up to ${a.limits.ai_usd_a_day.toFixed(2)} a day{a.limits.steps && `, ${a.limits.steps} steps a run`}</dd>
                 {a.runs && <><dt>Schedule</dt><dd>{a.runs}, switched off until you turn it on</dd></>}

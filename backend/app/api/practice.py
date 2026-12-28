@@ -57,7 +57,7 @@ async def rob(b: Robbery, request: Request, tx: Anyone) -> dict[str, UUID]:
         raise HTTPException(422, "write an email first")
     # Each game costs an AI answer or two: so a limit per address, and a cap for everyone in open_practice.
     ok, _, wait = await request.app.state.limiter.take(
-        Policy("robbery", st.robbery_per_minute), caller_address(request, st.trusted_proxy_hops)
+        Policy("robbery", st.robbery_per_minute, st.robbery_at_once_per_address), caller_address(request, st.trusted_proxy_hops)
     )
     if not ok:
         raise HTTPException(429, f"That was quick. Send the next email in {math.ceil(wait)} seconds.")

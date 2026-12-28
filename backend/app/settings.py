@@ -119,7 +119,9 @@ class Settings(BaseSettings):
 
     # ---- games in a practice workspace (app/practice.py). Off unless switched on.
     robbery_game: bool = False  # anyone who can reach the page may try to trick a practice agent
-    robbery_per_minute: int = 30  # from one address, which can be a whole college; the line keeps it orderly
+    # From one address, which can be a whole college whose students press at the same moment. The line keeps it orderly.
+    robbery_per_minute: int = 30
+    robbery_at_once_per_address: int = 15
     robbery_most_a_day: int = (
         50  # Groq's free limit is 100 answers a day for each of two models; a game needs 2 to 4
     )
