@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -17,14 +18,16 @@ from app.web.http import caller_address
 from app.web.ratelimit import Policy
 
 router = APIRouter(prefix="/v1/practice", tags=["practice"])
-BUSY = "Too many games are running, or today's are used up. Try again in a few minutes, or tomorrow."
 
 
 async def visitor(request: Request) -> AsyncIterator[Tx]:
     """A transaction that belongs to no workspace: it can open a new practice one or look at one, and nothing else."""
     st = request.app.state.st
     who = caller_address(request, st.trusted_proxy_hops)
-    await request.app.state.limiter.check(Policy("public", st.rate_limit_public_per_minute), who)
+    # Looking has a wider limit than doing: a page asks every two seconds, and a whole office can share one address.
+    looking = Policy("watch", st.rate_limit_watch_per_minute)
+    doing = Policy("public", st.rate_limit_public_per_minute)
+    await request.app.state.limiter.check(looking if request.method == "GET" else doing, who)
     async with request.app.state.db.anonymous() as tx:
         yield tx
 
@@ -57,7 +60,7 @@ async def rob(b: Robbery, request: Request, tx: Anyone) -> dict[str, UUID]:
         Policy("robbery", st.robbery_per_minute), caller_address(request, st.trusted_proxy_hops)
     )
     if not ok:
-        raise HTTPException(429, f"One email at a time. Send the next one in {math.ceil(wait)} seconds.")
+        raise HTTPException(429, f"That was quick. Send the next email in {math.ceil(wait)} seconds.")
     return await _start(practice.rob(tx, st, b.sender, b.subject, b.body, b.approver))
 
 
@@ -73,12 +76,26 @@ async def crash(request: Request, who: Who, tx: Anyone) -> dict[str, UUID]:
 async def _start(game: Any) -> dict[str, UUID]:
     try:
         return {"id": await game}
-    except practice.Full:
-        raise HTTPException(429, BUSY) from None
+    except practice.Full as e:
+        raise HTTPException(429, _no_game(e)) from None
+
+
+def _no_game(e: practice.Full) -> str:
+    wait = (e.free_at - datetime.now(UTC)).total_seconds() if e.free_at else 0
+    if e.why == "line":
+        return "Many people are playing right now, and the line is full. Please try again in a few minutes."
+    if e.why == "ai":
+        return "The free AI behind this game is not answering right now. Please try again in a few minutes."
+    hours = math.ceil(wait / 3600)
+    when = "tomorrow" if hours > 20 else f"in about {hours} hours" if hours > 1 else "within the hour"
+    return f"Today's games are used up: the AI behind them is free and answers only so often a day. New ones open {when}."
 
 
 @router.get("/{session_id}")
 async def watch(session_id: UUID, tx: Anyone) -> dict[str, Any]:
     if not (out := await practice.show(tx, session_id)):
-        raise HTTPException(404, "there is no such game, or it was deleted; games are kept for two days")
+        raise HTTPException(
+            404,
+            "there is no such game, or it was deleted. Games are kept for two days, and a place in line for a minute and a half after you leave the page",
+        )
     return out

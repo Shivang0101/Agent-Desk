@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Approval } from "@/components/approval";
+import { Text } from "@/components/text";
 import { Badge, Btn, Card, Empty, Err, Page, Table } from "@/components/ui";
 import { api, useGet, when, type Row } from "@/lib/api";
 
@@ -34,7 +35,7 @@ export default function Inbox() {
         {others.map((n) => (
           <div key={n.id} className="ev">
             <small className="muted">{when(n.created_at)} {n.agent}</small>
-            <div style={{ whiteSpace: "pre-wrap" }}>{n.body}</div>
+            <Text>{n.body}</Text>
             {["task_done", "update"].includes(n.kind) && n.ref_id && <Link href={`/work/${n.ref_id}`}>Details</Link>}
           </div>
         ))}

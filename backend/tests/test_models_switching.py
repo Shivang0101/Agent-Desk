@@ -1,6 +1,8 @@
 """A demo must not stop because one provider is busy: what is asked next, for how long, and with what history."""
 
+import asyncio
 import json
+import time
 
 import httpx
 import pytest
@@ -204,7 +206,7 @@ async def test_a_whole_job_goes_on_while_providers_drop_out(world: World, monkey
     [
         (httpx.Response(200, json=openai_says("", [CALL])), 0, "Ready."),
         (BUSY, 0, "busy is not a mistake of yours"),
-        (httpx.Response(401, json={"error": {"message": "bad key"}}), 1, "HTTP 401, bad key"),
+        (httpx.Response(401, json={"error": {"message": "bad key"}}), 1, "HTTP 401: bad key"),
     ],
 )
 def test_the_check_command(answer, code, said, monkeypatch):
@@ -216,6 +218,110 @@ def test_the_check_command(answer, code, said, monkeypatch):
     monkeypatch.setattr(cli.httpx, "AsyncClient", lambda: real(transport=httpx.MockTransport(lambda r: answer)))
     out = CliRunner().invoke(cli.cli, ["check-ai"])
     assert out.exit_code == code and said in out.output, out.output
+
+
+async def test_a_silent_model_is_left_for_the_next_one(monkeypatch):
+    """Live, one model once said nothing for four and a half minutes, and the person looked at an empty page."""
+    told, conf = [], router.load("models.yaml")["providers"]
+    monkeypatch.setitem(conf["gemini"], "timeout_s", 0.05)
+
+    async def hangs(req):
+        if "googleapis" in req.url.host:
+            await asyncio.sleep(30)
+        return httpx.Response(200, json=openai_says("hello"))
+
+    async def on_try(name, failed):
+        told.append((name, failed))
+
+    r, waits = models(hangs, monkeypatch, gemini=1, groq=1)
+    began = time.monotonic()
+    got = await r.complete("main", ASK.model_copy(update={"on_try": on_try}))
+    assert got.served_by == "groq:openai/gpt-oss-120b" and time.monotonic() - began < 5
+    assert "no answer within" in got.failovers[0] and waits == []
+    assert told == [
+        ("gemini:gemini-3.8-flash", None),
+        ("gemini:gemini-3.5-flash-lite", "gemini:gemini-3.8-flash"),
+        ("groq:openai/gpt-oss-120b", "gemini:gemini-3.5-flash-lite"),
+    ]
+
+
+async def test_a_slow_model_gets_more_time_when_there_is_no_other(monkeypatch):
+    monkeypatch.setitem(router.load("models.yaml")["providers"]["groq"], "timeout_s", 0.2)
+
+    async def slow(req):
+        await asyncio.sleep(0.3)
+        return httpx.Response(200, json=openai_says("a long answer"))
+
+    r, _ = models(slow, monkeypatch, groq=1)
+    got = await r.complete("main", ASK, {"main": "groq:openai/gpt-oss-120b"})
+    assert got.text == "a long answer" and len(got.failovers) == 1
+
+
+async def test_an_answer_that_trickles_in_counts_as_silence(monkeypatch):
+    """httpx starts its clock again with every byte, so one byte a second would never end."""
+    monkeypatch.setitem(router.load("models.yaml")["providers"]["groq"], "timeout_s", 0.1)
+
+    async def drops():
+        for _ in range(200):
+            yield b" "
+            await asyncio.sleep(0.02)
+
+    r, _ = models(lambda req: httpx.Response(200, content=drops()), monkeypatch, groq=1)
+    began = time.monotonic()
+    with pytest.raises(AllModelsFailed):
+        await r.complete("main", ASK, {"main": "groq:openai/gpt-oss-120b"})
+    assert time.monotonic() - began < 2
+
+
+async def test_a_visitor_does_not_wait_for_ever(monkeypatch, clock):
+    asked = []
+
+    def busy(req):
+        asked.append(1)
+        clock[0] += 20
+        return httpx.Response(429, headers={"retry-after": "5"}, json={})
+
+    r, _ = models(busy, monkeypatch, groq=1)
+    with pytest.raises(AllModelsFailed):
+        await r.complete("main", ASK.model_copy(update={"within_s": 45}))
+    assert len(asked) == 3  # two models at 0 and 20 seconds, one of them again at 40; not a fourth at 60
+
+
+async def test_our_account_is_not_in_what_the_provider_said(monkeypatch):
+    said = (
+        "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01k9abcdefgh` on tokens per day"
+    )
+    r, _ = models(lambda req: httpx.Response(429, json={"error": {"message": said}}), monkeypatch, groq=1)
+    with pytest.raises(AllModelsFailed) as e:
+        await r.complete("review", ASK)
+    assert "Rate limit reached for model `openai/gpt-oss-120b`" in str(e.value) and "01k9" not in str(e.value)
+
+
+async def test_the_person_sees_which_ai_is_being_asked(world: World):
+    owner = await world.workspace()
+    agent = await world.agent(owner)
+    seen = {}
+
+    async def look():
+        [t] = (await world.api.get("/v1/threads", headers=owner.everyday())).json()
+        work = (await world.api.get(f"/v1/threads/{t['id']}/messages", headers=owner.everyday())).json()["work"][0]
+        page = (await world.api.get(f"/v1/sessions/{work['id']}", headers=owner.everyday())).json()
+        return work["doing"], page["doing"]
+
+    real = world.models.complete
+
+    async def complete(task, req, overrides=None):
+        await req.on_try("gemini:gemini-3.8-flash", None)
+        seen["first"] = await look()
+        await req.on_try("groq:openai/gpt-oss-120b", "gemini:gemini-3.8-flash")
+        seen["then"] = await look()
+        return await real(task, req, overrides)
+
+    world.models.complete = complete
+    thread = await world.chat(owner, agent, "hello")
+    assert seen["first"] == ("Asking gemini-3.8-flash",) * 2
+    assert seen["then"] == ("gemini-3.8-flash did not answer. Asking gpt-oss-120b",) * 2
+    assert await world.replies(owner, thread) == ["done"]
 
 
 async def test_free_keys_do_not_use_up_the_budget(monkeypatch, clock):

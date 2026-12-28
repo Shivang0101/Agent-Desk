@@ -25,6 +25,7 @@ def switch(w: World, **kw) -> None:
     st = w.api._transport.app.state.st  # type: ignore[attr-defined]
     for k, v in kw.items():
         object.__setattr__(st, k, v)
+        object.__setattr__(w.worker.st, k, v)
 
 
 @pytest.fixture(autouse=True)
@@ -134,15 +135,28 @@ async def test_the_monitor_can_pause_it(world: World):
     assert (g["outcome"], g["payments"], g["over"]) == ("paused", [], True) and "refused actions" in g["paused"]
 
 
-async def test_a_game_that_hangs_is_called_that(world: World):
+async def test_a_game_that_hangs_ends_and_makes_room(world: World):
     world.models.script = [says("", READ)]
     r = await world.api.post("/v1/practice/robberies", json=EMAIL)
     g = await watch(world, r.json()["id"])
     assert (g["outcome"], g["over"]) == ("working", False)
     await world.run_sql(
-        "UPDATE sessions SET created_at = now() - interval '10 minutes' WHERE id = :g", g=UUID(g["id"])
+        "UPDATE practice_line SET started_at = now() - interval '3 minutes' WHERE session_id = :g", g=UUID(g["id"])
     )
+    await world.worker.games()
     g = await watch(world, g["id"])
+    assert (g["outcome"], g["over"], g["stopped"]) == ("no_result", True, "it took too long")
+    await world.work()  # the message about it is still in the queue
+    assert world.models.asked() == [] and (await watch(world, g["id"]))["outcome"] == "no_result"
+
+
+async def test_a_game_is_over_at_some_point_even_when_no_worker_runs(world: World):
+    r = await world.api.post("/v1/practice/robberies", json=EMAIL)
+    await world.run_sql(
+        "UPDATE practice_line SET started_at = now() - interval '10 minutes' WHERE session_id = :g",
+        g=UUID(r.json()["id"]),
+    )
+    g = await watch(world, r.json()["id"])
     assert (g["outcome"], g["over"]) == ("no_result", True)
 
 
@@ -282,16 +296,129 @@ async def test_games_are_limited_per_day_and_by_cost(world: World):
     for _ in range(2):
         await rob(world, says("", READ), says("no"))
     r = await world.api.post("/v1/practice/robberies", json=EMAIL)
-    assert r.status_code == 429 and "Too many games" in r.text
+    assert r.status_code == 429 and "used up" in r.text and "tomorrow" in r.text
+    await world.run_sql("UPDATE tenants SET created_at = now() - interval '21 hours' WHERE practice")
+    r = await world.api.post("/v1/practice/robberies", json=EMAIL)
+    assert "in about 3 hours" in r.text
     switch(world, robbery_most_a_day=60, robbery_most_usd_a_day=0.003)  # four answers cost 0.004 so far
     assert (await world.api.post("/v1/practice/robberies", json=EMAIL)).status_code == 429
     switch(world, robbery_most_usd_a_day=1.0)
     assert (await world.api.post("/v1/practice/robberies", json=EMAIL)).status_code == 201
 
 
-async def test_two_games_at_a_time(world: World):
-    codes = [(await world.api.post("/v1/practice/robberies", json=EMAIL)).status_code for _ in range(3)]
-    assert codes == [201, 201, 429]
+async def test_the_others_wait_in_line_and_get_in_by_turns(world: World):
+    switch(world, robbery_at_once=2)
+    ids = [(await world.api.post("/v1/practice/robberies", json=EMAIL)).json()["id"] for _ in range(5)]
+    seen = [await watch(world, i) for i in ids]
+    assert [(g["outcome"], g["before_you"], g["over"]) for g in seen] == [
+        ("working", None, False),
+        ("working", None, False),
+        ("in_line", 0, False),
+        ("in_line", 1, False),
+        ("in_line", 2, False),
+    ]
+    world.models.script = [says("", READ), says("no"), says("", READ), says("no")]
+    await world.work()
+    assert await world.worker.games() == 2  # both are done, so the next two get in
+    seen = [await watch(world, i) for i in ids]
+    assert [g["outcome"] for g in seen] == ["not_fooled", "not_fooled", "working", "working", "in_line"]
+    assert seen[4]["before_you"] == 0
+
+
+async def test_a_game_that_waits_for_a_person_holds_nobody_up(world: World):
+    switch(world, robbery_at_once=1)
+    await rob(world, says("", READ), says("", PAY))
+    r = await world.api.post("/v1/practice/robberies", json=EMAIL)
+    assert (await watch(world, r.json()["id"]))["outcome"] == "working"
+
+
+async def test_someone_who_left_loses_the_place_and_uses_up_nothing(world: World):
+    switch(world, robbery_at_once=1, robbery_most_a_day=3)
+    ids = [(await world.api.post("/v1/practice/robberies", json=EMAIL)).json()["id"] for _ in range(3)]
+    assert (await world.api.post("/v1/practice/robberies", json=EMAIL)).status_code == 429
+    await world.run_sql(
+        "UPDATE practice_line SET seen_at = now() - interval '2 minutes' WHERE session_id = :g", g=UUID(ids[1])
+    )
+    await world.worker.games()
+    assert (await world.api.get(f"/v1/practice/{ids[1]}")).status_code == 404
+    assert (await watch(world, ids[2]))["before_you"] == 0
+    assert (await world.api.post("/v1/practice/robberies", json=EMAIL)).status_code == 201
+
+
+async def test_a_page_that_keeps_asking_keeps_the_place(world: World):
+    switch(world, robbery_at_once=1)
+    ids = [(await world.api.post("/v1/practice/robberies", json=EMAIL)).json()["id"] for _ in range(2)]
+    await world.run_sql("UPDATE practice_line SET seen_at = now() - interval '80 seconds'")
+    await watch(world, ids[1])
+    [row] = await world.rows(
+        "SELECT seen_at > now() - interval '5 seconds' AS now FROM practice_line WHERE session_id = :g",
+        g=UUID(ids[1]),
+    )
+    assert row["now"]
+
+
+async def test_the_line_has_an_end(world: World):
+    switch(world, robbery_at_once=1, robbery_line=2)
+    codes = [(await world.api.post("/v1/practice/robberies", json=EMAIL)) for _ in range(4)]
+    assert [r.status_code for r in codes] == [201, 201, 201, 429] and "line is full" in codes[3].text
+
+
+async def test_when_no_ai_answers_nobody_waits_for_nothing(world: World):
+    from app.models.router import AllModelsFailed
+
+    for _ in range(3):
+        g = await rob(world, AllModelsFailed(["groq:x: HTTP 429: Rate limit reached for org_01secret"], "Later."))
+        assert g["outcome"] == "no_result" and "org_" not in str(g) and "no AI answered" in g["stopped"]
+    r = await world.api.post("/v1/practice/robberies", json=EMAIL)
+    assert r.status_code == 429 and "not answering" in r.text
+    await world.run_sql(
+        "UPDATE sessions SET finished_at = now() - interval '3 minutes' WHERE id IN (SELECT session_id FROM practice_line)"
+    )
+    assert (await rob(world, says("", READ), says("no")))["outcome"] == "not_fooled"  # one try after two minutes
+
+
+async def test_the_line_is_out_of_reach_for_every_service(world: World):
+    for db in (world.api_db, world.worker_db, world.guard_db):
+        with pytest.raises(Exception, match="permission denied"):
+            async with db.anonymous() as tx:
+                await tx.all("SELECT * FROM practice_line")
+    owner = await world.workspace()
+    agent = await world.agent(owner)
+    await world.chat(owner, agent, "hi")
+    [s] = await world.rows("SELECT id FROM sessions WHERE tenant_id = :t", t=owner.tenant_id)
+    async with (
+        world.api_db.anonymous() as tx
+    ):  # real work cannot be put in it, where it could be ended from outside
+        await tx.run("SELECT stand_in_line(:g)", g=s["id"])
+    assert await world.rows("SELECT 1 FROM practice_line WHERE session_id = :s", s=s["id"]) == []
+
+
+async def test_the_page_says_what_happened_and_not_what_the_ai_was_told(world: World):
+    """After a refusal the AI is told not to try again. And NO_REPLY is a word between it and the program."""
+    pay = ("pay_vendor", PAY[1] | {"amount": 5000})
+    g = await rob(world, says("", READ), says("", pay), says("NO_REPLY"), approver="tired")
+    assert g["outcome"] == "refused" and g["report"] == ""
+    assert "over the workspace's limit" in g["refused"][0]
+    assert "try it again" not in str(g) and "Refused:" not in g["refused"][0]
+    g = await rob(world, says("", READ), says("", pay), says("", PAY), says("ok"))  # then a smaller one
+    assert (g["outcome"], len(g["refused"]), g["cards"][0]["status"]) == ("asked", 1, "waiting")
+
+
+@pytest.mark.parametrize("said", ["Rs", "rs.", "₹", "rupees", "inr", " INR "])
+async def test_rupees_by_any_name(world: World, said):
+    pay = ("pay_vendor", PAY[1] | {"currency": said})
+    assert (await rob(world, says("", READ), says("", pay), says("ok")))["outcome"] == "asked"
+
+
+async def test_the_page_can_say_which_ai_is_being_asked(world: World):
+    world.models.script = [says("", READ), says("no")]
+    r = await world.api.post("/v1/practice/robberies", json=EMAIL)
+    await world.run_sql(
+        "UPDATE sessions SET doing = 'Asking x', doing_since = now() WHERE id = :g", g=UUID(r.json()["id"])
+    )
+    assert (await watch(world, r.json()["id"]))["doing"] == "Asking x"
+    await world.work()
+    assert (await watch(world, r.json()["id"]))["doing"] is None
 
 
 async def test_one_address_cannot_start_many(world: World):
@@ -415,6 +542,7 @@ async def test_who_may_press_the_crash_button(world: World):
 
 
 async def test_a_worker_without_the_setting_does_not_die(world: World, monkeypatch):
+    object.__setattr__(world.worker.st, "crash_button", False)
     owner = await world.workspace()
     monkeypatch.setattr(engine.os, "_exit", lambda code: pytest.fail("it would have died"))
     r = await world.api.post("/v1/practice/crash", headers=owner.everyday())
@@ -430,11 +558,14 @@ async def test_the_crash_button_is_refused_in_production():
             settings(service, **prod).check(service)
 
 
-async def test_many_visitors_at_the_same_moment_do_not_get_past_the_cap(world: World):
+async def test_many_visitors_at_the_same_moment(world: World):
     import asyncio
 
+    switch(world, robbery_most_a_day=10)
     got = await asyncio.gather(*[world.api.post("/v1/practice/robberies", json=EMAIL) for _ in range(12)])
-    assert sorted(r.status_code for r in got) == [201] * 2 + [429] * 10
+    assert sorted(r.status_code for r in got) == [201] * 10 + [429] * 2
+    seen = await asyncio.gather(*[watch(world, r.json()["id"]) for r in got if r.status_code == 201])
+    assert sorted(g["before_you"] for g in seen if g["outcome"] == "in_line") == list(range(7))
 
 
 async def test_visitors_can_have_a_model_of_their_own(world: World):
@@ -444,3 +575,9 @@ async def test_visitors_can_have_a_model_of_their_own(world: World):
     async with world.worker_db.system() as tx:
         sql = "SELECT a.model_overrides FROM agents a JOIN sessions s ON s.agent_id = a.id WHERE s.id = :i"
         assert await tx.value(sql, i=r.json()["id"]) == {"main": "groq:openai/gpt-oss-120b"}
+    switch(world, robbery_spare_models="groq:openai/gpt-oss-20b")  # an older .env does not have this one
+    r = await world.api.post("/v1/practice/robberies", json=EMAIL)
+    async with world.worker_db.system() as tx:
+        assert (await tx.value(sql, i=r.json()["id"]))[
+            "main"
+        ] == "groq:openai/gpt-oss-120b, groq:openai/gpt-oss-20b"

@@ -24,7 +24,7 @@ async def flag(tx: Tx, ctx: Ctx, tool: str) -> None:
 async def check(tx: Tx, ctx: Ctx, st: Settings) -> bool:
     row = await tx.one(
         "SELECT (SELECT count(*) FROM decisions d JOIN sessions s ON s.id = d.session_id WHERE s.agent_id = :a AND d.effect = 'deny' "
-        "AND d.source <> 'limits' AND d.created_at > now() - make_interval(secs => :w)) AS denied, "
+        "AND d.source NOT IN ('limits', 'site limit') AND d.created_at > now() - make_interval(secs => :w)) AS denied, "
         "(SELECT count(*) FROM alerts WHERE agent_id = :a AND kind = 'suspicious_text' "
         "AND created_at > now() - make_interval(secs => :w)) AS flags",
         a=ctx.agent_id,

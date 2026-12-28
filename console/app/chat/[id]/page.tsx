@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { use, useEffect, useRef, useState } from "react";
+import { Text } from "@/components/text";
 import { Btn, Card, Empty, Err } from "@/components/ui";
 import { takeDraft } from "@/lib/draft";
 import { api, useAction, useGet, type Row } from "@/lib/api";
@@ -30,6 +31,7 @@ export default function Chat({ params }: { params: Promise<{ id: string }> }) {
   }, []);
   useEffect(() => { setOlder([]); setMore(true); }, [thread]);
   useEffect(() => setWorking(Boolean(shown?.work.length)), [shown]);
+  useEffect(() => void threads.reload(), [working]); // the list says "working" too
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: "smooth" });
   }, [shown?.messages.length]);
@@ -77,12 +79,12 @@ export default function Chat({ params }: { params: Promise<{ id: string }> }) {
             {messages.map((m: Row) => (
               <div key={m.id} className={`msg ${m.author_kind === "member" ? "me" : ""}`}>
                 <div className="who">{m.author}</div>
-                {m.content}
+                {m.author_kind === "member" ? m.content : <Text>{m.content}</Text>}
               </div>
             ))}
             {shown?.work.map((w: Row) => (
               <p key={w.id} className="muted">
-                {w.waiting_approvals > 0 ? <Link href="/inbox">Waiting for an approval. Open the inbox</Link> : <>Working{w.last_tool && ` (${w.last_tool})`}...</>}{" "}
+                {w.waiting_approvals > 0 ? <Link href="/inbox">Waiting for an approval. Open the inbox</Link> : w.doing ? <>{w.doing}{w.doing_s > 5 && `, ${w.doing_s} s`}...</> : <>Working{w.last_tool && ` (${w.last_tool})`}...</>}{" "}
                 <Link href={`/work/${w.id}`}>Details</Link>
               </p>
             ))}

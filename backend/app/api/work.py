@@ -87,7 +87,10 @@ async def read_thread(thread_id: UUID, tx: Tr, who: Who, before: datetime | None
     work = await tx.all(
         "SELECT s.id, s.kind, s.status, s.title, (SELECT count(*) FROM approvals v WHERE v.session_id = s.id AND v.status = 'waiting' AND NOT call_closed(v.session_id, v.call_id)) "
         "AS waiting_approvals, (SELECT e.payload->>'name' FROM events e WHERE e.session_id = s.id AND e.type = 'tool_call' "
-        "ORDER BY e.seq DESC LIMIT 1) AS last_tool FROM sessions s WHERE s.thread_id = :th AND s.requested_by = :m "
+        "ORDER BY e.seq DESC LIMIT 1) AS last_tool, "
+        # which AI is being asked, unless something happened since then
+        "CASE WHEN s.status = 'running' AND s.doing_since >= (SELECT max(e.created_at) FROM events e WHERE e.session_id = s.id) "
+        "THEN s.doing END AS doing, extract(epoch FROM now() - s.doing_since)::int AS doing_s FROM sessions s WHERE s.thread_id = :th AND s.requested_by = :m "
         "AND s.status IN ('running', 'waiting') ORDER BY s.created_at",
         th=thread_id,
         m=who.member_id,
@@ -206,6 +209,10 @@ async def get_session(session_id: UUID, tx: Tr, who: Who) -> dict[str, Any]:
         "tokens": spent["tokens"],
         "run_started_at": st.started_at,
         "last_event_at": events[-1].created_at if events else None,
+        "doing": s["doing"]
+        if s["status"] == "running" and s["doing_since"] and events and s["doing_since"] >= events[-1].created_at
+        else None,
+        "doing_since": s["doing_since"],
         "can_retry": _can_retry(s, st),
         "left_out": max(0, len(events) - SHOWN),
         "events": shown,

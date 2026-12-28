@@ -7,6 +7,15 @@ from typing import Any
 
 CURRENCIES = {"INR": "₹", "USD": "$", "EUR": "€", "GBP": "£", "AUD": "A$", "CAD": "C$", "SGD": "S$", "AED": "AED "}
 
+SPOKEN = {
+    "RS": "INR",
+    "RUPEE": "INR",
+    "RUPEES": "INR",
+    "₹": "INR",
+    "€": "EUR",
+    "£": "GBP",
+}  # "$" can mean four of them
+
 
 class PaymentProblem(Exception):
     def __init__(self, message: str, status: int = 409) -> None:
@@ -32,7 +41,8 @@ def fmt(minor: int, currency: str) -> str:
 def currency_of(args: dict[str, Any]) -> str:
     """Only currencies with two decimals. 500 yen is 500, not 50000: counted like rupees, a customer would
     be charged a hundred times too much."""
-    c = str(args.get("currency") or "INR").upper()
+    c = str(args.get("currency") or "INR").strip().upper()
+    c = SPOKEN.get(c.rstrip("."), c)
     if c not in CURRENCIES:
         raise PaymentProblem(f"that currency is not supported; use one of {', '.join(CURRENCIES)}", 422)
     return c

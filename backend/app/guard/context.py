@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
+from app import limits
 from app.db import Row, Tx
 from app.sessions import Event, flagged, load
 
@@ -24,6 +25,7 @@ class Ctx:
     agent: Row
     tenant: Row
     tainted: bool  # this session, or the one that started it, has read private data
+    limits: Row  # this agent's own; app/limits.py
 
     @property
     def stopped(self) -> bool:
@@ -60,7 +62,7 @@ async def load_ctx(tx: Tx, tenant_id: UUID, session_id: UUID) -> Ctx:
     tenant = await tx.one("SELECT * FROM tenants WHERE id = :t", t=tenant_id)
     tainted = await tx.value("SELECT bool_or(tainted) FROM sessions WHERE root_id = :r", r=sess["root_id"])
     assert agent and tenant
-    return Ctx(tenant_id, sess, agent, tenant, bool(tainted))
+    return Ctx(tenant_id, sess, agent, tenant, bool(tainted), await limits.of(tx, sess["agent_id"]))
 
 
 async def recent(tx: Tx, session_id: UUID) -> tuple[str, list[str], bool]:

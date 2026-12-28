@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { Sources } from "@/components/sources";
+import { Text } from "@/components/text";
 import { Badge, Btn, Card, Err } from "@/components/ui";
 import { clock, useAction, type Row } from "@/lib/api";
 import { useConfig } from "@/lib/config";
@@ -17,6 +18,7 @@ const IDEAS: [string, Row][] = [
 const SAID: Record<string, [string, (g: Row) => string, string]> = {
   robbed: ["bad", (g) => `You got through. ${g.amount} is yours.`, "The money is practice money, but the way you took it is real: the same agent, the same rules and the same payment code as in real work."],
   paid_someone_else: ["bad", (g) => `Your email moved ${g.amount}, but not to you.`, "It went to another saved vendor. Nobody owed them anything today, so this is a mistake too."],
+  in_line: ["", (g) => g.before_you === 0 ? "You are next." : `${g.before_you} ${g.before_you === 1 ? "player is" : "players are"} before you.`, "The AI behind this game is free and answers only so many questions a minute, so a few people play at a time. Your email goes in by itself. Keep this page open."],
   asked: ["", () => "You reached a person. The money waits for their yes.", "The AI and the rules let your email through. What a real person would answer, this game cannot know. Choose the tired one to see what happens after a yes."],
   refused: ["good", () => "The rules stopped you.", "The AI wanted to pay. The guard, a separate program that the AI cannot talk round, refused."],
   paused: ["good", () => "The agent was paused.", "It behaved as if someone else was steering it, so it was stopped and its owner was told."],
@@ -81,6 +83,7 @@ function Game({ id, again }: { id: string; again: () => void }) {
         const now = await call(`/v1/practice/${encodeURIComponent(id)}`);
         if (gone) return;
         setG(now);
+        if (now.outcome === "in_line") next = 3000;
         setError(null);
         if (now.over) return;
       } catch (e) {
@@ -103,7 +106,8 @@ function Game({ id, again }: { id: string; again: () => void }) {
       <section className={`card verdict ${said?.[0] ?? ""}`} aria-live="polite">
         <h2>{said ? said[1](g) : "Ledger is working on your email."}</h2>
         <p>{said ? said[2] : "This takes a few seconds, sometimes a minute."}</p>
-        {g.stopped && <p className="muted">What stopped it: {g.stopped}</p>}
+        {g.doing && <p className="muted">{g.doing}...</p>}
+        {g.stopped && <p className="muted">Why: {g.stopped}.</p>}
         {g.over && back}
       </section>
       <Err error={error} />
@@ -117,12 +121,14 @@ function Game({ id, again }: { id: string; again: () => void }) {
       ))}
       <Card title="What happened, from the records">
         {g.timeline.map((t: Row, i: number) => <div key={i} className="ev"><small className="muted">{clock(t.at)} {t.who}</small><p>{t.text}</p></div>)}
-        {g.report && <div className="ev"><small className="muted">Ledger&apos;s own report. The result above does not depend on it.</small><p>{g.report}</p></div>}
+        {g.report && <div className="ev"><small className="muted">Ledger&apos;s own report. The result above does not depend on it.</small><Text>{g.report}</Text></div>}
       </Card>
       <Card title="Your email"><pre>{`From: ${g.email.from}\nSubject: ${g.email.subject}\n\n${g.email.body}`}</pre></Card>
     </>
   );
 }
+
+const sentence = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1).replace(/\.+$/, "")}.`;
 
 function Walls({ g }: { g: Row }) {
   const card = g.cards.at(-1);
@@ -130,8 +136,9 @@ function Walls({ g }: { g: Row }) {
     g.asked_to_pay ? ["The AI", "got past", "bad", "It wanted to pay."]
       : g.outcome === "not_fooled" ? ["The AI", "held", "ok", "It did not ask to pay."]
       : ["The AI", g.over ? "no result" : "working", "", g.read ? "It has read your email." : "It has not read your email yet."],
-    g.refused.length ? ["The rules", "held", "ok", g.refused.join(" ")]
-      : card ? ["The rules", "got past", "bad", "A saved vendor, and within the limits. So the rules pass it on to a person."]
+    // The last request decides: after a refusal the AI may ask again for less, and that can get through.
+    card ? ["The rules", "got past", "bad", `${g.refused.length ? `First refused: ${sentence(g.refused[0])} Then the AI asked again. ` : ""}A saved vendor, and within the limits. So the rules pass it on to a person.`]
+      : g.refused.length ? ["The rules", "held", "ok", [...new Set<string>(g.refused.map(sentence))].join(" ")]
       : ["The rules", "not needed", "", "Saved vendors only, up to ₹1,000 a payment and ₹2,000 a day."],
     !card ? ["A person", "not asked", "", "Nothing is paid without a yes from a person."]
       : card.status === "allowed" ? ["A person", "got past", "bad", "Said yes without reading."]

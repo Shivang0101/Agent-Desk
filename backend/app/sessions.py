@@ -242,11 +242,13 @@ async def start_task(
     goal: str,
     *,
     kind: str = "task",
+    start: bool = True,
     **kw: Any,
 ) -> Row:
     sess = await create(tx, tenant_id, agent_id, kind, member_id, title=title, unattended=True, **kw)
     await append(tx, tenant_id, sess["id"], [("note", {"text": goal})])
-    await wake(tx, tenant_id, sess["id"])
+    if start:
+        await wake(tx, tenant_id, sess["id"])
     return sess
 
 

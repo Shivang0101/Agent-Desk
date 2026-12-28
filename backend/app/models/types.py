@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Awaitable, Callable
 from typing import Any, Literal, Protocol
 
 import httpx
@@ -21,6 +22,9 @@ class ChatRequest(BaseModel):
     max_tokens: int = 16_000
     json_mode: bool = False
     epoch: int = 0  # changes when earlier messages were replaced by a summary
+    within_s: float | None = None  # give up after this long, for someone who will not wait
+    # Told before each model that is asked: which one, and which one just failed. For the person who waits.
+    on_try: Callable[[str, str | None], Awaitable[None]] | None = Field(None, exclude=True)
 
 
 class Usage(BaseModel):
@@ -58,6 +62,22 @@ NO_CREDIT = re.compile(
 )
 
 
+# Providers put the name of the account that owns the key into their messages.
+ACCOUNT = re.compile(r"\b(org|proj|user|key|sk|gsk|acct)[_-][A-Za-z0-9_-]{8,}")
+
+
+def _what_it_said(r: httpx.Response) -> str:
+    """The provider's own sentence, without the JSON around it and without our account's name."""
+    try:
+        said = r.json()
+        said = said[0] if isinstance(said, list) else said  # Gemini
+        said = said.get("error", said)
+        said = (said.get("message") or said.get("detail") or said) if isinstance(said, dict) else said
+    except (ValueError, AttributeError, IndexError):
+        said = r.text
+    return ACCOUNT.sub(r"\1_...", str(said))[:400]
+
+
 def _refusal(r: httpx.Response) -> ProviderError:
     status, after = r.status_code, r.headers.get("retry-after", "")
     if NO_CREDIT.search(r.text):
@@ -67,7 +87,7 @@ def _refusal(r: httpx.Response) -> ProviderError:
     elif not after and (m := re.search(r'"retryDelay":\s*"([\d.]+)s"', r.text)):
         after = m[1]  # Gemini puts it here
     return ProviderError(
-        f"HTTP {r.status_code}: {r.text[:400]}",
+        f"HTTP {r.status_code}: {_what_it_said(r)}",
         temporary=status in (202, 408, 409, 425, 429) or status >= 500,  # 202: NVIDIA is still at it
         wait_s=float(after) if re.fullmatch(r"\d+(\.\d+)?", after) else None,
         status=status,

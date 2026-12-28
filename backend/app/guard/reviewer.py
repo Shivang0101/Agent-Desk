@@ -61,6 +61,7 @@ async def review(
                 system=SYSTEM,
                 json_mode=True,
                 max_tokens=4000,
+                within_s=60,
                 messages=[Msg(role="user", content=json.dumps(case, default=str)[:14000])],
             ),
         )

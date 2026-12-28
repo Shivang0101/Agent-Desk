@@ -92,6 +92,7 @@ services:
       SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-}
       ROBBERY_GAME: ${ROBBERY_GAME:-true}
       ROBBERY_MODEL: ${ROBBERY_MODEL:-}
+      ROBBERY_SPARE_MODELS: ${ROBBERY_SPARE_MODELS-groq:openai/gpt-oss-20b}
     depends_on: { postgres: { condition: service_healthy } }
     networks: [front, back]
 

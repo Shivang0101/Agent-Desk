@@ -96,3 +96,9 @@ input[type="checkbox"] { width: auto; }
 .welcome { font-size: 15px; }
 .welcome li { margin: 8px 0; }
 .welcome > .row { margin: 18px 0; }
+.text > :first-child { margin-top: 0; } .text > :last-child { margin-bottom: 0; }
+.text p, .text ul, .text ol, .text blockquote { margin: 0 0 8px; white-space: normal; }
+.text ul, .text ol { padding-left: 20px; } .text li { margin: 2px 0; }
+.text blockquote { border-left: 3px solid var(--line); padding-left: 10px; color: var(--muted); }
+.text a { overflow-wrap: anywhere; } .text hr { border: 0; border-top: 1px solid var(--line); }
+.msg { white-space: pre-wrap; } .msg .text { white-space: normal; }

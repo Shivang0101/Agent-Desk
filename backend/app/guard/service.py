@@ -14,6 +14,7 @@ from uuid import UUID, uuid5
 import httpx
 from pydantic import BaseModel, Field
 
+from app import limits
 from app.db import Db, J, Row, Tx, audit, notify
 from app.domain import Effect, Person, Risk, ToolSpec
 from app.guard import drills, monitor, slack, sources, web
@@ -206,6 +207,13 @@ class Guard:
                 else f"there is no tool called '{call.tool}' here"
             )
             return Decision(Effect.DENY, "unavailable", why), facts
+        if not limits.may_use(ctx.limits, spec.name):
+            return Decision(Effect.DENY, "agent limit", f"{ctx.agent['name']} may not use {spec.name}"), facts
+        if spec.name == "web_fetch" and not limits.may_open(ctx.limits, dest):
+            sites = ", ".join(ctx.limits["sites"][:5]) or "none"
+            return Decision(
+                Effect.DENY, "site limit", f"{ctx.agent['name']} may not open {dest}. Its sites: {sites}"
+            ), facts
         if spec.always_asks:
             d = evaluate(rules, spec.name, spec.risk, ctx.agent_id, ctx.member_id)
             facts["summary"] = (
@@ -421,7 +429,7 @@ class Guard:
                         str(args["url"]),
                         links=bool(args.get("links")),
                         allow_private=self.st.allow_private_destinations,
-                        stay=ctx.tainted,
+                        stay=ctx.tainted or ctx.limits["sites"] is not None,
                     )
                 case "read_inbox":  # practice only: the one email the player wrote
                     return wrap_untrusted(

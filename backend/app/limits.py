@@ -1,0 +1,47 @@
+"""What one agent may do at most: its tools, its web sites, its AI money and its steps.
+
+These come on top of everything else. The guard refuses a tool or a site that is not on the agent's list before
+any rule or earlier consent is looked at, so nobody can say yes to it by mistake; the worker hides such tools from
+the AI and stops at the AI budget and the steps. Money for vendors has its own table, payment_limits, because it
+is counted in currencies and checked again while paying.
+
+Only an admin who just signed in can change them (guard/app.py). The api can give a new agent its first limits.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+from typing import Any
+from uuid import UUID
+
+from app.db import Row, Tx
+
+NONE: dict[str, Any] = {"tools": None, "sites": None, "ai_usd_a_day": None, "steps": None}
+ALWAYS = ("load_skill", "check_connections")  # reading our own notes; harmless, and agents work badly without
+
+
+async def of(tx: Tx, agent_id: UUID) -> Row:
+    return await tx.one(
+        "SELECT tools, sites, ai_usd_a_day, steps FROM agent_limits WHERE agent_id = :a", a=agent_id
+    ) or dict(NONE)
+
+
+def may_use(limits: Row, tool: str) -> bool:
+    allowed = limits["tools"]
+    return allowed is None or tool in ALWAYS or any(fnmatch.fnmatchcase(tool, p) for p in allowed)
+
+
+def may_open(limits: Row, host: str) -> bool:
+    """docs.python.org is on the list when python.org is; notpython.org is not."""
+    allowed = limits["sites"]
+    return allowed is None or any(host == s or host.endswith(f".{s}") for s in allowed)
+
+
+async def ai_spent_today(tx: Tx, tenant: UUID, agent_id: UUID) -> float:
+    return float(
+        await tx.value(
+            "SELECT coalesce(sum(cost_usd), 0) FROM usage_events WHERE agent_id = :a AND created_at >= period_start('day', :t)",
+            a=agent_id,
+            t=tenant,
+        )
+    )
