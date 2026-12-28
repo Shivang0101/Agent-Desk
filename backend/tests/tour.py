@@ -338,7 +338,11 @@ async def write_down(w: World, who: Member) -> dict[str, Any]:
         for detail in card["sources"] or []:  # when it was read, which is written inside the request
             for place in detail["found"]:
                 place["at"] = who_saved if place["name"].startswith("saved by") else card["created_at"]
-    text = re.sub(r"https://desk\.test/pay/\w+", "https://desk.example/pay/sample", json.dumps(answers).replace("script:model", "sample answer"))
+    text = re.sub(
+        r"https://desk\.test/pay/\w+",
+        "https://desk.example/pay/sample",
+        json.dumps(answers).replace("script:model", "sample answer"),
+    )
     return {"recorded_at": datetime.now(UTC).isoformat(), "answers": json.loads(text)}
 
 
