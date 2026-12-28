@@ -7,6 +7,10 @@ can override its own.
 A model that just failed rests for a while: it goes to the end of the line, so the next question does not
 wait for it again. It is never left out, because a resting model is better than no answer. What rests is
 remembered in memory only; after a restart everything is tried again.
+
+Free models are often slow or silent instead of busy. Each provider has a time after which the next one is
+asked (`timeout_s` in models.yaml). When a slow one is asked again it gets more time, so that a long answer
+still gets through when there is nobody else.
 """
 
 from __future__ import annotations
@@ -131,18 +135,23 @@ class ModelRouter:
             raise AllModelsFailed([f"no key for {names}"], self._no_key(names))
         failures: list[str] = []
         last: dict[str, ProviderError] = {}
-        until = time.monotonic() + self.st.model_timeout_s
+        until = time.monotonic() + min(self.st.model_timeout_s, req.within_s or self.st.model_timeout_s)
+        failed: str | None = None
         for attempt in range(1, ROUNDS + 1):
             busy: list[tuple[str, str]] = []
             waits: list[float] = []
             for provider, model in sorted(chain, key=self._resting):  # keeps the order among the rested
                 name = f"{provider}:{model}"
+                if (left := until - time.monotonic()) <= 0:
+                    break
+                if req.on_try:
+                    await req.on_try(name, failed)
                 try:
-                    resp = await self._ask(task, provider, model, req)
+                    resp = await self._ask(task, provider, model, req, attempt, left)
                 except ProviderError as e:
                     log.warning("model call failed", extra={"model": name, "error": str(e)[:300]})
                     failures.append(f"{name}: {e}")
-                    last[name] = e
+                    last[name], failed = e, name
                     self._rest(name, e)
                     if e.temporary:
                         busy.append((provider, model))
@@ -185,15 +194,31 @@ class ModelRouter:
 
         return await asyncio.gather(*(one(p, m) for p, m in chain))
 
-    async def _ask(self, task: TaskClass, provider: str, model: str, req: ChatRequest) -> ChatResponse:
+    async def _ask(
+        self,
+        task: TaskClass,
+        provider: str,
+        model: str,
+        req: ChatRequest,
+        attempt: int = 1,
+        left: float | None = None,
+    ) -> ChatResponse:
         name, conf, key = f"{provider}:{model}", self._conf(provider), self._key(provider)
         extra = load("models.yaml")["models"].get(name, {}).get("extra", {})
-        timeout = min(self.st.model_timeout_s, conf.get("timeout_s", self.st.model_timeout_s))
-        with span("model", model=name, task=task):
-            if conf["kind"] == "anthropic":
-                resp = await anthropic.complete(self.http, conf, key, model, req, timeout, extra)
-            else:
-                resp = await openai_compat.complete(self.http, provider, conf, key, model, req, timeout, extra)
+        most = left if left is not None else float(self.st.model_timeout_s)
+        timeout = min(most, conf.get("timeout_s", most) * attempt)
+        try:
+            # The whole answer in this time: httpx alone would start counting again with every byte.
+            async with asyncio.timeout(timeout):
+                with span("model", model=name, task=task):
+                    if conf["kind"] == "anthropic":
+                        resp = await anthropic.complete(self.http, conf, key, model, req, timeout, extra)
+                    else:
+                        resp = await openai_compat.complete(
+                            self.http, provider, conf, key, model, req, timeout, extra
+                        )
+        except TimeoutError:
+            raise ProviderError(f"no answer within {timeout:.0f} seconds", temporary=True) from None
         resp.usage.cost_usd, resp.usage.price_known = price(provider, model, resp.usage)
         if not resp.usage.price_known:
             log.warning("no price for this model; charging the highest known price", extra={"model": name})

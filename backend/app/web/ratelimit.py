@@ -38,10 +38,11 @@ return {1, math.floor((tau - (new - now)) / t), 0}
 
 @dataclass(frozen=True)
 class Policy:
-    """`per_minute` requests a minute on average, with short bursts of ten seconds' worth."""
+    """`per_minute` requests a minute on average, with short bursts of ten seconds' worth, or `at_once` of them."""
 
     name: str
     per_minute: int
+    at_once: int = 0
 
     @property
     def interval_us(self) -> int:
@@ -49,7 +50,7 @@ class Policy:
 
     @property
     def burst(self) -> int:
-        return max(1, round(self.per_minute / 6))
+        return self.at_once or max(1, round(self.per_minute / 6))
 
 
 class Limiter:

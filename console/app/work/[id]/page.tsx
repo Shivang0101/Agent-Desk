@@ -1,7 +1,8 @@
 "use client";
 import { use } from "react";
+import { Text } from "@/components/text";
 import { Badge, Btn, Card, Err, Page } from "@/components/ui";
-import { api, usd, useAction, useGet, when, type Row } from "@/lib/api";
+import { api, clock, usd, useAction, useGet, when, type Row } from "@/lib/api";
 
 /** The full record of one piece of work: what was asked, decided, done and answered. */
 export default function WorkDetail({ params }: { params: Promise<{ id: string }> }) {
@@ -28,6 +29,7 @@ export default function WorkDetail({ params }: { params: Promise<{ id: string }>
       <Card title="What happened">
         {w.left_out > 0 && <p className="muted">The first {w.left_out} events are not shown.</p>}
         {w.events.map((e: Row) => <Event key={e.seq} e={e} />)}
+        {w.doing && <p className="muted" role="status">{w.doing}, since {clock(w.doing_since)}...</p>}
       </Card>
     </Page>
   );
@@ -53,7 +55,10 @@ function Event({ e }: { e: Row }) {
     case "user_message": return box(<><b>{e.author ?? "You"}:</b> {e.text}</>);
     case "agent_message": return box(<><b>{e.from_agent}:</b> {e.text}</>);
     case "note": return box(<><b>Goal:</b> {e.text}</>);
-    case "model_response": return box(<>{e.text} <small className="muted">({e.served_by}, {usd(e.usage?.cost_usd ?? 0)})</small></>);
+    case "model_response": return box(<>
+      {e.text && <Text>{e.text}</Text>}<small className="muted">({e.served_by}, {usd(e.usage?.cost_usd ?? 0)})</small>
+      {e.failovers?.length > 0 && <small className="muted" style={{ display: "block" }}>Asked before it: {e.failovers.map((f: string) => f.slice(0, 160)).join("; ")}</small>}
+    </>);
     case "tool_call": return box(<><b>{e.name}</b> <code>{JSON.stringify(e.args).slice(0, 400)}</code></>);
     case "decision": return box(`${ASKED[e.effect]}: ${e.reason}`, e.effect);
     case "approval_resolved": return box(e.decision === "allow" ? "A person said yes" : e.decision === "expired" ? "Nobody answered in time" : "A person said no", e.decision === "allow" ? "allow" : "deny");

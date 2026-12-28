@@ -117,6 +117,20 @@ The walls between workspaces were there already and are tested the most, so a st
 shared demo workspace, or a pretend version of the agent. *Cost:* a few rows per game, deleted after two days. A shared one would
 let one visitor see or spoil another's game, and a pretend one would prove nothing about the real agent.
 
+### Visitors wait in a line in Postgres
+With one AI key and 1 GB, three games can run at a time. A row per visitor and one function that lets the next ones in, under a lock, is
+all it needs. *Instead:* saying "busy, try again", which is what 0.7 did, or a line in Valkey. *Cost:* the worker looks once a second.
+
+### The guest tour is a recording
+Visitors should see the whole product, and must not reach a real workspace. *Instead:* a shared guest account that may only look. That is
+one wrong permission away from showing real work, and strangers would still ask the small server for data. *Cost:* the file is
+recorded again when pages change (`RECORD_TOUR=1`), and a test fails when that was forgotten.
+
+### An agent's limits live in the guard
+Instructions can be talked round, so "you may not open web pages" in a prompt is a wish. In the guard it is a wall. *Instead:* only leaving a
+tool out of what the AI sees, which is done as well, but the worker does that. *Cost:* one more table, and one more place to look when an
+agent says it may not.
+
 ### Fake requests are not approvals with a mark
 A mark is one forgotten `WHERE` away from paying a fake. In a table of their own, there is nothing to pay. *Cost:* the Inbox joins
 two lists, and a test compares their shapes so that a fake cannot be told by a missing field.

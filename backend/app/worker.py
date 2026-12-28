@@ -164,6 +164,13 @@ class Worker:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(stop.wait(), timeout=seconds)
 
+    async def games(self) -> int:
+        """Let the next visitors of "Rob my agent" in, as soon as others are done."""
+        async with self.db.system() as tx:
+            return await tx.value(
+                "SELECT let_games_in(:n, :s)", n=self.st.robbery_at_once, s=self.st.robbery_longest_s
+            )
+
     async def tidy(self) -> int:
         """Delete bookkeeping that is no longer needed. History (events, audit) is kept."""
         async with self.db.system() as tx:
@@ -177,6 +184,7 @@ class Worker:
         await asyncio.gather(
             self.consume(stop),
             self.every(0.5, "relay", lambda: relay(self.db, self.queue), stop),
+            self.every(1, "games", self.games, stop),
             self.every(15, "recover", lambda: leases.recover(self.db), stop),
             self.every(20, "schedules", lambda: schedules.fire_due(self.db), stop),
             self.every(60, "upkeep", self.guard.upkeep, stop),

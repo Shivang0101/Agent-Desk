@@ -1,7 +1,7 @@
 # Putting it online on one small server
 
-For a public link and a few people, at little or no cost. Not done on a real server yet
-(see [what is not proved yet](not-proved-yet.md)). [AWS](deploy.md) is the version for real use.
+For a public link and a few people, at little or no cost. These steps were followed on Azure for Students in December 2026.
+[AWS](deploy.md) is the version for real use.
 
 Any Ubuntu 24.04 server works, with an Intel, AMD or Arm processor, at least 1 GB of memory and 20 GB of disk. The steps
 below use Azure for Students. Most of the time goes into waiting.
@@ -30,10 +30,14 @@ commands inside `desk.bat` under `:server`.
 **2. Give it a name.** Open the server, then **Properties**, then the address under **DNS name label**. Type a name, for example
 `my-desk`, and press **Save**. The overview then shows your address, like `my-desk.centralindia.cloudapp.azure.com`.
 
-**3. Prepare it.** In PowerShell, in the folder of this repository, with your own address and key file:
+**3. Prepare it.** In PowerShell, in the folder of this repository. First get the newest version, and copy the key into your own folder:
+on another drive, Windows lets others read it, and SSH then refuses it.
 
 ```powershell
-.\desk.bat server azureuser@my-desk.centralindia.cloudapp.azure.com "$HOME\Downloads\my-desk_key.pem"
+git switch main
+git pull
+copy "$HOME\Downloads\my-desk_key.pem" $HOME
+.\desk.bat server azureuser@my-desk.centralindia.cloudapp.azure.com "$HOME\my-desk_key.pem"
 ```
 
 It asks whether you trust the server (type `yes`) and what the site's address is. It installs Docker, makes all passwords, and at
@@ -46,41 +50,45 @@ the site is online.
 **5. Enter an AI key and make your own sign-in.** Connect to the server, then type the commands one by one:
 
 ```powershell
-ssh -i "$HOME\Downloads\my-desk_key.pem" azureuser@my-desk.centralindia.cloudapp.azure.com
+ssh -i "$HOME\my-desk_key.pem" azureuser@my-desk.centralindia.cloudapp.azure.com
 ```
 
 ```bash
 desk key GROQ_API_KEY              # paste the key; nothing shows while you do
 desk check                         # does the AI answer?
-desk person olive                  # shows a password, once
-desk workspace "My company" Olive  # shows a link; open it and sign in with that name and password
+desk person olive                  # makes the sign-in name olive, and shows its password once
+desk workspace "My company" Olive  # shows a link; open it and sign in as olive with that password
 ```
+
+Until `desk person` has run, nobody can sign in, also not with the link.
 
 `exit` leaves the server. Open your address in a private window to see what a visitor sees.
 
 ## After that
 
 - **A new version:** merge to `main`. When the checks have passed, GitHub builds it and sends it to the server. The site pauses for
-  some seconds. If the new version does not answer, the old one starts again and the run on GitHub turns red.
+  about ten seconds. If the new version does not answer, the old one starts again and the run on GitHub turns red.
 - **Go back a version:** Actions, server, Run workflow, **go back to the version before**. Or `desk back` on the server.
 - **Is all well?** `desk status`. All commands: `desk`.
 - **Backups** are made every night and before every update, seven of each, in `/opt/agent-desk/backups`. They are on the same disk, so
   copy one to your laptop now and then, together with `/opt/agent-desk/.env`, once. Both are as secret as a password.
 
 ```powershell
-scp -r -i "$HOME\Downloads\my-desk_key.pem" azureuser@my-desk.centralindia.cloudapp.azure.com:/opt/agent-desk/backups .
+scp -r -i "$HOME\my-desk_key.pem" azureuser@my-desk.centralindia.cloudapp.azure.com:/opt/agent-desk/backups .
 ```
 
 - **Stop paying:** delete the server's resource group in the Azure portal. That also deletes the backups on it.
 
 ## What a visitor can do
 
-They see a front page and can play *Rob my agent* without an account. Everything else asks for a password, and nobody can sign
-up. *Kill it live* is off here: show it on your laptop or in a video.
+They see a front page, can look around a sample company, and can play *Rob my agent*, all without an account. The sample company is
+part of the website and has nothing to do with your workspace. Everything else asks for a password, and nobody can sign up. *Kill it live* is off here: show it on your laptop or in a video.
 
 Visitors use your AI key, so read the provider's terms. As of 28 December 2026: Groq's allow you to offer it to others, which is why
 the games use Groq unless you change `ROBBERY_MODEL` in `.env`. Google's say that a free Gemini key may not serve people in Europe,
-and that Google may use what is sent. NVIDIA's free keys are a trial, not for real users. The games stop at 60 a day.
+and that Google may use what is sent. NVIDIA's free keys are a trial, not for real users. The games use two of Groq's
+models, `ROBBERY_MODEL` and then `ROBBERY_SPARE_MODELS`, because a free key has a limit a day for each. They stop at 50 a day. Three run at a
+time, and up to 30 more visitors wait in a line that shows their place.
 
 ## When something is wrong
 
@@ -92,4 +100,6 @@ and that Google may use what is sent. NVIDIA's free keys are a trial, not for re
 | "a change which this version does not know" | a file in `migrations/sql` that already ran was deleted. Put it back; undo things with a new file |
 | A lost password | `desk person NAME` makes a new one. Removing someone and adding them again makes a new person, who needs a new invitation |
 | Lost or damaged data | `desk restore FILE` |
+| "Permission denied" or "unprotected private key" with `ssh` | copy the key file to `$HOME` as in step 3, and use that copy |
+| The first AI answers with an error in `desk check` | nothing, when another one answers: the next is asked by itself |
 | Very slow | `desk status` shows the memory. When much is moved to disk all the time, the server is too small |

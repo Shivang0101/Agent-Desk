@@ -173,11 +173,6 @@ def check_ai() -> None:
         async with httpx.AsyncClient() as http:
             found = await ModelRouter(Settings(), http).check()
         for name, state, said in found:
-            message = re.search(
-                r'"(?:message|detail)":\s*"([^"]+)', said
-            )  # the sentence inside the provider's JSON
-            if message and (code := re.match(r"HTTP \d+", said)):
-                said = f"{code[0]}, {message[1]}"
             typer.echo(f"  {state}   {name}{': ' if said else ''}{' '.join(said.split())[:200]}")
         return {state for _, state, _ in found}
 

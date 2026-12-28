@@ -81,3 +81,21 @@ def test_version_0_5_with_a_waiting_payment_keeps_it(old):
     to("head")
     assert old.execute("SELECT status, sources FROM approvals").fetchall() == [("waiting", None)]
     assert old.execute("SELECT practice, drills_on FROM tenants").fetchall() == [(False, False)]
+
+
+def test_version_0_7_keeps_its_work_and_can_be_gone_back_to(old):
+    to("0005_practice")
+    old.execute("INSERT INTO tenants (name, practice) VALUES ('A game', true)")
+    old.execute(
+        "INSERT INTO sessions (tenant_id, agent_id, kind, requested_by, root_id, chain_id) "
+        "SELECT tenant_id, id, 'chat', owner_member_id, id, id FROM agents WHERE name = 'Scout'"
+    )
+    to("head")
+    assert old.execute("SELECT doing, doing_since FROM sessions").fetchall() == [(None, None)]
+    assert old.execute("SELECT count(*) FROM agent_limits").fetchone() == (0,)  # nobody is narrowed by an update
+    # What the older program writes and calls still works on the newer tables.
+    old.execute(
+        "INSERT INTO sessions (tenant_id, agent_id, kind, requested_by, root_id, chain_id) "
+        "SELECT tenant_id, id, 'chat', owner_member_id, id, id FROM agents WHERE name = 'Ledger'"
+    )
+    assert old.execute("SELECT count(*) FROM pg_proc WHERE proname = 'open_practice'").fetchone() == (1,)

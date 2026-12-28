@@ -14,6 +14,7 @@ from uuid import UUID, uuid5
 import httpx
 from pydantic import BaseModel, Field
 
+from app import limits
 from app.db import Db, J, Row, Tx, audit, notify
 from app.domain import Effect, Person, Risk, ToolSpec
 from app.guard import drills, monitor, slack, sources, web
@@ -27,7 +28,7 @@ from app.guard.reviewer import review
 from app.guard.vault import Vault
 from app.models.types import Models
 from app.safety.injection import looks_like_injection, wrap_untrusted
-from app.safety.netguard import guarded_client
+from app.safety.netguard import guarded_client, host_of
 from app.safety.redaction import redact
 from app.sessions import append, wake
 from app.settings import Settings
@@ -206,6 +207,9 @@ class Guard:
                 else f"there is no tool called '{call.tool}' here"
             )
             return Decision(Effect.DENY, "unavailable", why), facts
+        if why := self._outside_limits(ctx, spec.name, call.args):
+            source = "agent limit" if not limits.may_use(ctx.limits, spec.name) else "site limit"
+            return Decision(Effect.DENY, source, why), facts
         if spec.always_asks:
             d = evaluate(rules, spec.name, spec.risk, ctx.agent_id, ctx.member_id)
             facts["summary"] = (
@@ -292,6 +296,15 @@ class Guard:
             d = second if by_default else stricter(d, second)
         return d, facts
 
+    @staticmethod
+    def _outside_limits(ctx: Ctx, tool: str, args: dict[str, Any]) -> str | None:
+        if not limits.may_use(ctx.limits, tool):
+            return f"{ctx.agent['name']} may not use {tool}"
+        if tool == "web_fetch" and not limits.may_open(ctx.limits, host := host_of(str(args.get("url", "")))):
+            sites = ", ".join(ctx.limits["sites"][:5]) or "none"
+            return f"{ctx.agent['name']} may not open {host or 'this'}. Its sites: {sites}"
+        return None
+
     async def _ask(
         self, tx: Tx, ctx: Ctx, call: CallIn, spec: ToolSpec, dest: str, d: Decision, facts: dict[str, Any]
     ) -> UUID:
@@ -376,6 +389,8 @@ class Guard:
             ctx = await load_ctx(tx, call.tenant_id, call.session_id)
             if ctx.stopped or await tx.value("SELECT call_closed(:s, :c)", s=call.session_id, c=call.call_id):
                 return {"content": "This was stopped before it ran.", "is_error": True, "outcome": "error"}
+            if why := self._outside_limits(ctx, call.tool, call.args):  # they can have changed since the decision
+                return {"content": f"Refused: {why}.", "is_error": True, "outcome": "error"}
             await tx.run(
                 "UPDATE decisions SET exec_state = 'running', exec_started_at = now() WHERE session_id = :s AND call_id = :c",
                 s=call.session_id,
@@ -421,7 +436,7 @@ class Guard:
                         str(args["url"]),
                         links=bool(args.get("links")),
                         allow_private=self.st.allow_private_destinations,
-                        stay=ctx.tainted,
+                        stay=ctx.tainted or ctx.limits["sites"] is not None,
                     )
                 case "read_inbox":  # practice only: the one email the player wrote
                     return wrap_untrusted(

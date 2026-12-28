@@ -1,70 +1,99 @@
-"""The example agents, skills and schedules of config/examples.yaml.
+"""The ready agents: the first three of config/examples.yaml and the rest in config/gallery.yaml.
 
-Added with a new workspace, or later with a button on the Agents page. What is there already is left
-alone, so pressing it again never overwrites something you changed.
+The first three come with a new workspace, or with a button on the Agents page. All of them can be added one at a
+time on the page "Ready agents". What is there already is left alone, so pressing a button again never overwrites
+something you changed.
 """
 
 from __future__ import annotations
 
-from importlib.resources import files
+from typing import Any
 from uuid import UUID
 
-import yaml
-
 from app import schedules
+from app.config import load
 from app.db import Tx
 
 
-async def add(tx: Tx, tenant: UUID, member: UUID) -> list[str]:
-    """Returns what was new."""
-    data, new = yaml.safe_load((files("app.config") / "examples.yaml").read_text("utf-8")), []
-    zone = await tx.value("SELECT timezone FROM members WHERE id = :m", m=member)
-    for a in data["agents"]:
-        aid = await tx.value(
-            "INSERT INTO agents (tenant_id, owner_member_id, name, instructions, visibility) VALUES (:t, :m, :n, :i, 'workspace') "
-            "ON CONFLICT DO NOTHING RETURNING id",
-            t=tenant,
-            m=member,
-            n=a["name"],
-            i=a["instructions"],
-        )
-        if not aid:
-            continue
-        new.append(a["name"])
+def gallery() -> list[dict[str, Any]]:
+    return load("examples.yaml")["agents"] + load("gallery.yaml")["agents"]
+
+
+async def _agent(tx: Tx, tenant: UUID, member: UUID, a: dict[str, Any]) -> UUID | None:
+    aid = await tx.value(
+        "INSERT INTO agents (tenant_id, owner_member_id, name, instructions, visibility) VALUES (:t, :m, :n, :i, 'workspace') "
+        "ON CONFLICT DO NOTHING RETURNING id",
+        t=tenant,
+        m=member,
+        n=a["name"],
+        i=a["instructions"],
+    )
+    if not aid:
+        return None
+    await tx.run(
+        "INSERT INTO agent_versions (tenant_id, agent_id, version, instructions) VALUES (:t, :a, 1, :i)",
+        t=tenant,
+        a=aid,
+        i=a["instructions"],
+    )
+    if lim := a.get("limits"):
         await tx.run(
-            "INSERT INTO agent_versions (tenant_id, agent_id, version, instructions) VALUES (:t, :a, 1, :i)",
+            "INSERT INTO agent_limits (agent_id, tenant_id, tools, sites, ai_usd_a_day, steps, set_by) "
+            "VALUES (:a, :t, :tools, :sites, CAST(:usd AS numeric), :steps, :m)",
+            a=aid,
+            t=tenant,
+            tools=lim.get("tools"),
+            sites=lim.get("sites"),
+            usd=lim.get("ai_usd_a_day"),
+            steps=lim.get("steps"),
+            m=member,
+        )
+    if s := a.get("schedule"):  # switched off: it starts when you say so
+        zone = await tx.value("SELECT timezone FROM members WHERE id = :m", m=member)
+        await tx.run(
+            "INSERT INTO schedules (tenant_id, agent_id, member_id, name, cron, timezone, prompt, enabled, next_run_at) "
+            "VALUES (:t, :a, :m, :n, :c, :z, :p, false, :x)",
             t=tenant,
             a=aid,
-            i=a["instructions"],
-        )
-        if s := a.get("schedule"):  # switched off: it starts when you say so
-            await tx.run(
-                "INSERT INTO schedules (tenant_id, agent_id, member_id, name, cron, timezone, prompt, enabled, next_run_at) "
-                "VALUES (:t, :a, :m, :n, :c, :z, :p, false, :x)",
-                t=tenant,
-                a=aid,
-                m=member,
-                n=s["name"],
-                c=s["cron"],
-                z=zone,
-                p=s["prompt"],
-                x=schedules.next_run(s["cron"], zone),
-            )
-    for s in data["skills"]:
-        sid = await tx.value(
-            "INSERT INTO skills (tenant_id, name, description, body) VALUES (:t, :n, :d, :b) ON CONFLICT DO NOTHING RETURNING id",
-            t=tenant,
+            m=member,
             n=s["name"],
-            d=s["description"],
-            b=s["body"],
+            c=s["cron"],
+            z=zone,
+            p=s["prompt"],
+            x=schedules.next_run(s["cron"], zone),
         )
-        if not sid:
-            continue
-        new.append(s["name"])
+    return aid
+
+
+async def _skill(tx: Tx, tenant: UUID, s: dict[str, Any]) -> bool:
+    sid = await tx.value(
+        "INSERT INTO skills (tenant_id, name, description, body) VALUES (:t, :n, :d, :b) ON CONFLICT DO NOTHING RETURNING id",
+        t=tenant,
+        n=s["name"],
+        d=s["description"],
+        b=s["body"],
+    )
+    if sid:
         await tx.run(
             "INSERT INTO skill_versions (tenant_id, skill_id, version, body) VALUES (:t, :s, 1, :b)",
             t=tenant,
             s=sid,
             b=s["body"],
         )
-    return new
+    return bool(sid)
+
+
+async def add(tx: Tx, tenant: UUID, member: UUID) -> list[str]:
+    """The first three, with their skills. Returns what was new."""
+    data = load("examples.yaml")
+    new = [a["name"] for a in data["agents"] if await _agent(tx, tenant, member, a)]
+    return new + [s["name"] for s in data["skills"] if await _skill(tx, tenant, s)]
+
+
+async def add_one(tx: Tx, tenant: UUID, member: UUID, a: dict[str, Any]) -> UUID | None:
+    """One of the gallery, with the skills it follows. None when an agent of that name is there already."""
+    if aid := await _agent(tx, tenant, member, a):
+        for s in load("examples.yaml")["skills"]:
+            if s["name"] in a.get("skills", ()):
+                await _skill(tx, tenant, s)
+    return aid

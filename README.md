@@ -11,8 +11,8 @@ The interesting part is not the chat. It is what keeps working when things go wr
 the middle of a payment, a bank's answer gets lost, a web page tells the agent to leak what it read, or
 someone takes over the api server.
 
-> **Status.** It runs on one machine and its tests pass. It has not been deployed to AWS or to a public server
-> yet, and payments accept test keys only. [What is not proved yet](docs/not-proved-yet.md) keeps the list honest.
+> **Status.** It runs on one small public server at Azure, and updates itself there after each merge. The AWS setup is written and
+> checked but has never been applied, and payments accept test keys only. [What is not proved yet](docs/not-proved-yet.md) keeps the list honest.
 
 ## How it fits together
 
@@ -76,6 +76,23 @@ A run with three sources sends the AI up to about 10,000 tokens at a time. That 
 so give Gemini or NVIDIA a key too, or keep one source. Read a site's rules before you add it as a source, and look at it
 once a day, not once an hour.
 
+## Give each agent only what it needs
+
+**Agents, Ready agents** adds one of twelve with a press: Scout for research, Ledger for payments, Writer, Helper, Recruiter and more.
+**Limits** then shows on one page what each may do, and lets an admin change it:
+
+| Limit | Example |
+|---|---|
+| Tools | *Recruiter* cannot open web pages, so an application cannot send it anywhere |
+| Sites | *Watcher* may open three sites and nothing else |
+| AI money a day, steps a run | *Scribe* stops at $0.20 and 8 steps |
+| Money out | a limit per payment, day and month; every payment still asks a person |
+
+These are kept by the guard, not by the agent's instructions. To add an agent of your own to the ready ones, write it into
+`backend/app/config/gallery.yaml`; a test checks it.
+
+A visitor can see all of this without an account: **Look around a sample company** on the front page.
+
 ## Four things to try
 
 They show the protections at work instead of describing them, and need no Razorpay account. The first two need a working AI key.
@@ -124,7 +141,7 @@ version for real use.
 
 To understand the code, read in this order: `migrations/sql/0001_tables.sql`, `app/sessions.py`,
 `app/engine/engine.py`, `app/guard/service.py`, `app/guard/payments.py`. For the four things to try: `app/practice.py`,
-`app/guard/sources.py`, `app/guard/drills.py` and `migrations/sql/0005_practice.sql`.
+`app/guard/sources.py`, `app/guard/drills.py` and `migrations/sql/0005_practice.sql`. For the limits: `app/limits.py`.
 
 ## Read more
 

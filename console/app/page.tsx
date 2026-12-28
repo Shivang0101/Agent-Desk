@@ -8,21 +8,14 @@ export default function Agents() {
   const agents = useGet<Row[]>("/v1/agents");
   const [adding, setAdding] = useState(false);
   const { busy, error, run } = useAction();
-  const [added, setAdded] = useState<string | null>(null);
-  const addExamples = () => run(async () => {
-    const { new: names } = await api<{ new: string[] }>("POST", "/v1/agents/examples");
-    setAdded(names.length ? `Added: ${names.join(", ")}. Nothing you had was changed.` : "All the examples are here already.");
-    await agents.reload();
-  });
   return (
     <Page title="Agents" sub="Each one has its own instructions, connections and limits." actions={
       <span className="row">
-        <Btn disabled={busy} onClick={addExamples}>Add the examples</Btn>
+        <Link className="btn" href="/agents/gallery">Ready agents</Link>
         <Btn tone="primary" onClick={() => setAdding(!adding)}>New agent</Btn>
       </span>
     }>
       <Err error={agents.error ?? error} />
-      {added && <p className="muted" role="status" style={{ marginBottom: 12 }}>{added}</p>}
       {adding && (
         <Card title="New agent">
           <Form
@@ -37,11 +30,11 @@ export default function Agents() {
           />
         </Card>
       )}
-      {agents.data?.length === 0 && <Empty>No agents yet. Create the first one.</Empty>}
+      {agents.data?.length === 0 && <Empty>No agents yet. <Link href="/agents/gallery">Add a ready one</Link>, or make your own.</Empty>}
       <div className="grid">
         {agents.data?.map((a) => (
           <Card key={a.id} title={a.name} right={<Badge>{a.status}</Badge>}>
-            <p className="muted" style={{ minHeight: 42 }}>{a.paused_reason ?? (a.instructions.slice(0, 120) || "No instructions yet.")}</p>
+            <p className="muted" style={{ minHeight: 42 }}>{a.paused_reason ?? (start(a.instructions) || "No instructions yet.")}</p>
             <div className="row" style={{ marginTop: 10 }}>
               <Link className="btn primary" href={`/chat/${a.id}`}>Chat</Link>
               <Link className="btn" href={`/agents/${a.id}`}>Settings</Link>
@@ -51,4 +44,12 @@ export default function Agents() {
       </div>
     </Page>
   );
+}
+
+/** The first sentences, and never half a word. */
+function start(text: string): string {
+  const line = text.split(/\n\s*1\./)[0].replace(/\s+/g, " ").trim();
+  if (line.length <= 130) return line;
+  const cut = line.slice(0, 130), stop = cut.lastIndexOf(". ");
+  return stop > 50 ? cut.slice(0, stop + 1) : `${cut.slice(0, cut.lastIndexOf(" "))} ...`;
 }

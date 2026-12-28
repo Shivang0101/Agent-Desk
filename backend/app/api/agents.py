@@ -85,6 +85,33 @@ async def add_examples(tx: Tr, who: Who) -> dict[str, list[str]]:
     return {"new": new}
 
 
+@router.get("/gallery")
+async def gallery(tx: Tr, who: Who) -> list[dict[str, Any]]:
+    """Agents that are ready to add, with what each may do. `here` is one of that name that you have."""
+    mine = {
+        a["name"].lower(): a["id"] for a in await tx.all(VISIBLE, m=who.member_id, admin=who.at_least("admin"))
+    }
+    shown = ("name", "team", "does", "ask", "instructions", "limits")
+    return [
+        {k: a.get(k) for k in shown}
+        | {"runs": (a.get("schedule") or {}).get("name"), "here": mine.get(a["name"].lower())}
+        for a in examples.gallery()
+    ]
+
+
+@router.post("/gallery/{name}", status_code=201)
+async def add_ready_agent(name: str, tx: Tr, who: Who) -> dict[str, UUID]:
+    need(who, "admin")  # it brings skills, which belong to the whole workspace
+    ready = next((a for a in examples.gallery() if a["name"] == name), None)
+    if not ready:
+        raise HTTPException(404, "there is no such ready agent")
+    aid = await examples.add_one(tx, who.tenant_id, who.member_id, ready)
+    if not aid:
+        raise HTTPException(409, f"There is an agent called {name} already. Use that one, or rename it first.")
+    await audit(tx, who.tenant_id, who.member_id, "agent.created", aid, name=name, ready=True)
+    return {"id": aid}
+
+
 @router.get("/{agent_id}")
 async def get_agent(agent_id: UUID, tx: Tr, who: Who) -> dict[str, Any]:
     a = await agent_for(tx, who, agent_id)

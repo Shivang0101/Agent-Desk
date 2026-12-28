@@ -9,18 +9,19 @@
 #   long    prices for the whole request once its input passes `above` tokens
 #
 # A free key is counted at these prices too, because we cannot see which kind it is. `free` is for a provider
-# that charges nobody. `timeout_s` and `max_tokens` keep a free provider from holding up the ones after it.
+# that charges nobody. `timeout_s` is how long one try may take before the next model is asked; the second try gets
+# twice as long, the third three times. `max_tokens` is the longest answer to ask for.
 providers:
-  anthropic: { kind: anthropic, base_url: https://api.anthropic.com }
-  openai: { kind: openai_compat, base_url: https://api.openai.com/v1, max_tokens_param: max_completion_tokens }
-  gemini: { kind: openai_compat, base_url: https://generativelanguage.googleapis.com/v1beta/openai }
-  xai: { kind: openai_compat, base_url: https://api.x.ai/v1 }
-  openrouter: { kind: openai_compat, base_url: https://openrouter.ai/api/v1 }
+  anthropic: { kind: anthropic, base_url: https://api.anthropic.com, timeout_s: 150 }
+  openai: { kind: openai_compat, base_url: https://api.openai.com/v1, max_tokens_param: max_completion_tokens, timeout_s: 150 }
+  gemini: { kind: openai_compat, base_url: https://generativelanguage.googleapis.com/v1beta/openai, timeout_s: 40 }
+  xai: { kind: openai_compat, base_url: https://api.x.ai/v1, timeout_s: 90 }
+  openrouter: { kind: openai_compat, base_url: https://openrouter.ai/api/v1, timeout_s: 90 }
   # Groq's free limit for these models is 8000 tokens a minute, and it counts the answer we allow for as well.
   # A longer question is refused (HTTP 413) and goes to the next model.
-  groq: { kind: openai_compat, base_url: https://api.groq.com/openai/v1, max_tokens_param: max_completion_tokens, max_tokens: 3000, timeout_s: 60 }
+  groq: { kind: openai_compat, base_url: https://api.groq.com/openai/v1, max_tokens_param: max_completion_tokens, max_tokens: 3000, timeout_s: 15 }
   # NVIDIA's hosted models are a free trial for building and testing, not for real customers.
-  nvidia: { kind: openai_compat, base_url: https://integrate.api.nvidia.com/v1, free: true, timeout_s: 90 }
+  nvidia: { kind: openai_compat, base_url: https://integrate.api.nvidia.com/v1, free: true, timeout_s: 40 }
   local: { kind: openai_compat, free: true, no_key: true }  # your own machine; address in LOCAL_MODEL_URL
 
 models:
@@ -39,6 +40,10 @@ models:
   "gemini:gemini-3.8-flash": { input: 1.50, output: 7.50, cached: 0.15 }  # the price from 1 January 2027
   "gemini:gemini-3.5-flash-lite": { input: 0.30, output: 2.50, cached: 0.03 }
   "groq:openai/gpt-oss-120b": { input: 0.33, output: 0.71, extra: { reasoning_effort: low } }
+  "groq:openai/gpt-oss-20b": { input: 0.17, output: 0.36, extra: { reasoning_effort: low } }
+  # A preview, which Groq says is for trying out and not for real use. So it is in no list of ours; its price is
+  # here for people who name it themselves.
+  "groq:qwen/qwen3.8-27b": { input: 0.80, output: 4.0, extra: { reasoning_effort: low, reasoning_format: hidden } }
   "nvidia:nvidia/nemotron-3-ultra-550b-a55b":
     { input: 0, output: 0, extra: { chat_template_kwargs: { enable_thinking: false } } }
   "xai:grok-4.7": { input: 2.0, output: 6.0 }

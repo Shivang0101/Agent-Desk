@@ -86,7 +86,7 @@ class Settings(BaseSettings):
     # later ones are smaller or free: they keep agents going while the better ones are busy.
     model_main: str = (
         "anthropic:claude-sonnet-5-6, openai:gpt-6.2-sol, gemini:gemini-3.8-flash, xai:grok-4.7, "
-        "gemini:gemini-3.5-flash-lite, groq:openai/gpt-oss-120b, "
+        "gemini:gemini-3.5-flash-lite, groq:openai/gpt-oss-120b, groq:openai/gpt-oss-20b, "
         "nvidia:nvidia/nemotron-3-ultra-550b-a55b, nvidia:z-ai/glm-5.3-flash"
     )
     # Smaller jobs. When none of these can answer, the models for the main job are used.
@@ -98,7 +98,8 @@ class Settings(BaseSettings):
     # ---- limits
     rate_limit_member_per_minute: int = 300
     rate_limit_workspace_per_minute: int = 1500
-    rate_limit_public_per_minute: int = 60
+    rate_limit_public_per_minute: int = 120
+    rate_limit_watch_per_minute: int = 600  # looking at a game again and again, also from one address
     run_max_steps: int = 40
     run_max_tokens: int = 1_500_000
     run_max_cost_usd: float = 2.0
@@ -118,10 +119,18 @@ class Settings(BaseSettings):
 
     # ---- games in a practice workspace (app/practice.py). Off unless switched on.
     robbery_game: bool = False  # anyone who can reach the page may try to trick a practice agent
-    robbery_per_minute: int = 6  # from one address
-    robbery_most_a_day: int = 60
+    # From one address, which can be a whole college whose students press at the same moment. The line keeps it orderly.
+    robbery_per_minute: int = 30
+    robbery_at_once_per_address: int = 15
+    robbery_most_a_day: int = (
+        50  # Groq's free limit is 100 answers a day for each of two models; a game needs 2 to 4
+    )
+    robbery_at_once: int = 3  # the others wait in line; keep it under worker_slots, so real work gets through
+    robbery_line: int = 30  # how many may wait
+    robbery_longest_s: int = 120  # then a game is ended and the next one gets in
     robbery_most_usd_a_day: float = 1.0  # for all games together; never taken from a real workspace's budget
     robbery_model: str = ""  # like model_main, for visitors only; empty = the same models as everyone
+    robbery_spare_models: str = ""  # used after robbery_model, when that one is busy or used up for today
     crash_button: bool = False  # lets an admin kill a worker; refused where the public can reach it
 
     otel_endpoint: str = ""

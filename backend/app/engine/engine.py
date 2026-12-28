@@ -17,6 +17,7 @@ import socket
 from typing import Any
 from uuid import UUID, uuid4, uuid5
 
+from app import limits
 from app.db import Db, Row, Tx, notify
 from app.domain import ToolCall, ToolResult, ToolSpec
 from app.engine.builtin import Builtins, spawn_helpers
@@ -73,6 +74,7 @@ class Run:
         self.builtins = Builtins(st, db, models)
         self.sess: Row = {}
         self.agent: Row = {}
+        self.limits: Row = {}  # this agent's own; app/limits.py
         self.tools: dict[str, ToolSpec] | None = None
 
     def _tx(self) -> Any:
@@ -89,6 +91,19 @@ class Run:
         else:
             await append(
                 tx, self.tenant_id, self.session_id, list(events), lease=self.lease, expected_seq=expected
+            )
+
+    async def _doing(self, model: str, failed: str | None) -> None:
+        """Which AI is being asked, for the page that says "working". A slow or silent one is not a mystery then."""
+        name, before = model.split(":", 1)[1].split("/")[-1], ""
+        if failed:
+            before = f"{failed.split(':', 1)[1].split('/')[-1]} did not answer. "
+        async with self._tx() as tx:
+            await tx.run(
+                "UPDATE sessions SET doing = :d, doing_since = now() WHERE id = :s AND lease_token = :l",
+                d=f"{before}Asking {name}",
+                s=self.session_id,
+                l=self.lease,
             )
 
     async def _status(self, status: str) -> None:
@@ -113,8 +128,9 @@ class Run:
                     return "gone"
                 stopped = await tx.value("SELECT status <> 'active' FROM tenants WHERE id = :t", t=self.tenant_id)
                 events = await load(tx, self.session_id)
+                own = await limits.of(tx, sess["agent_id"])
             assert agent
-            self.sess, self.agent, state = sess, agent, fold(events)
+            self.sess, self.agent, self.limits, state = sess, agent, own, fold(events)
             if stopped or agent["status"] != "active":
                 await self._status("waiting")  # picked up again when a person resumes it
                 return "paused"
@@ -145,12 +161,14 @@ class Run:
             specs = [t for t in ALL if t.runs_in != "guard"] + await self.guard.tools(
                 self.tenant_id, self.session_id
             )
+            specs = [t for t in specs if limits.may_use(self.limits, t.name)]
             self.tools = {t.name: t for t in offered(self.sess, specs, self.st.max_depth)}
         return self.tools
 
     # ------------------------------------------------------------------ ask the model
     async def _think(self, events: list[Event], state: State) -> bool:
         tools = await self._load_tools()
+        run = self.sess["options"].get("limits") or {}
         try:
             if size(state.messages) > self.st.compact_after_chars and (upto := compaction_point(events, state)):
                 summary = await summarize(self.models, events, upto)
@@ -176,6 +194,8 @@ class Run:
                     messages=state.messages,
                     epoch=state.compacted_upto,
                     tools=[t.model_view() for t in tools.values()],
+                    on_try=self._doing,
+                    **{k: v for k, v in run.items() if k in ("max_tokens", "within_s")},
                 ),
                 self.agent["model_overrides"],
             )
@@ -210,6 +230,7 @@ class Run:
     async def _over_budget(self, state: State) -> str | None:
         st, lim = self.st, self.sess["options"].get("limits") or {}
         steps, cost = int(lim.get("steps", st.run_max_steps)), float(lim.get("cost_usd", st.run_max_cost_usd))
+        steps = min(steps, self.limits["steps"] or steps)
         if state.steps >= steps:
             return f"this run reached its limit of {steps} steps"
         if state.tokens >= st.run_max_tokens:
@@ -218,6 +239,9 @@ class Run:
             return f"this run reached its limit of ${cost:.2f}"
         async with self._tx() as tx:
             left = await day_budget(tx, self.tenant_id, st.daily_cost_limit_usd)
+            if left and (own := self.limits["ai_usd_a_day"]):
+                if await limits.ai_spent_today(tx, self.tenant_id, self.agent["id"]) >= own:
+                    return f"I used up my own AI budget for today, ${own:.2f}"
         return None if left else "the workspace reached today's AI budget"
 
     # ------------------------------------------------------------------ tool calls
@@ -235,7 +259,7 @@ class Run:
                     )
                     continue
                 await self._emit(announce)
-            if spec is None and call.name in BY_NAME:
+            if spec is None and call.name in BY_NAME and limits.may_use(self.limits, call.name):
                 await self._result(
                     call, ToolResult(content=f"'{call.name}' is not available here.", is_error=True)
                 )
@@ -249,10 +273,12 @@ class Run:
                 await self._emit(("decision", {"call_id": call.id, **c.decision}))
                 moved = True
             if spec is None or c.decision["effect"] == "deny":
+                denied = c.decision["effect"] == "deny"
+                why = c.decision["reason"] if denied else f"{self.agent['name']} may not use {call.name} any more"
                 await self._result(
                     call,
                     ToolResult(
-                        content=f"Refused: {c.decision['reason']}. Do not try it again; say what you wanted to do and why.",
+                        content=f"Refused: {why}. Do not try it again; say what you wanted to do and why.",
                         is_error=True,
                     ),
                 )

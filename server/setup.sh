@@ -65,6 +65,7 @@ OPENROUTER_API_KEY=
 MODEL_MAIN=
 # What visitors play with. Groq's terms allow visitors on a free key; Google's do not for Europe, and NVIDIA's do not at all.
 ROBBERY_MODEL=groq:openai/gpt-oss-120b
+ROBBERY_SPARE_MODELS=groq:openai/gpt-oss-20b
 ROBBERY_GAME=true
 APP_NAME=Agent Desk
 # Shown to visitors as "Read the code". Leave it empty while the repository is private
