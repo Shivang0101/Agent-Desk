@@ -3,15 +3,21 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { useGet, workspace, type Row } from "@/lib/api";
-import { signOut } from "@/lib/auth";
+import { signOut, token } from "@/lib/auth";
 import { useConfig } from "@/lib/config";
+import { Welcome } from "./welcome";
 
 const PUBLIC = ["/signin", "/join", "/pay/", "/rob"];
 
-/** The side menu around every page, except sign-in, invitations and the customer's payment page. */
+/** The side menu around every page, except sign-in, invitations and the customer's payment page. On a public site
+ * someone who has not signed in sees at the first address what this is, and not a password box. */
 export function Shell({ children }: { children: ReactNode }) {
   const path = usePathname();
+  const { welcome } = useConfig();
+  const [visitor, setVisitor] = useState<boolean | null>(null); // null: not known yet; the server cannot tell
+  useEffect(() => setVisitor(!token("everyday")), []);
   if (PUBLIC.some((p) => path.startsWith(p))) return <>{children}</>;
+  if (welcome && path === "/" && visitor !== false) return visitor ? <Welcome /> : null;
   return (
     <div className="shell">
       <Menu path={path} />

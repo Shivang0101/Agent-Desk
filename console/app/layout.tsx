@@ -18,6 +18,8 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     loginUrl: process.env.LOGIN_URL ?? "http://localhost:8080",
     clientId: process.env.OIDC_CLIENT_ID ?? "console",
     approvalsClientId: process.env.OIDC_APPROVALS_CLIENT_ID ?? "approvals",
+    welcome: process.env.WELCOME === "true",
+    repoUrl: process.env.REPO_URL ?? "",
   };
   return (
     <html lang="en">
