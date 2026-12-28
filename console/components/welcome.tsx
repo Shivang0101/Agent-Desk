@@ -20,7 +20,8 @@ export function Welcome() {
       <p>They read bills, prepare payments and collect leads in the background. An AI can be fooled by a clever email, so no payment depends on the AI being clever. Try it: write the email.</p>
       <p className="row">
         <Link className="btn primary" href="/rob">Try to rob my agent</Link>
-        <span className="muted">No account needed. Practice money. About a minute.</span>
+        <Link className="btn" href="/tour" prefetch={false}>Look around a sample company</Link>
+        <span className="muted">No account needed for either.</span>
       </p>
       <section className="card">
         <h2>What stands between your email and the money</h2>

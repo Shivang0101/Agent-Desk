@@ -108,7 +108,7 @@ function Game({ id, again }: { id: string; again: () => void }) {
         <p>{said ? said[2] : "This takes a few seconds, sometimes a minute."}</p>
         {g.doing && <p className="muted">{g.doing}...</p>}
         {g.stopped && <p className="muted">Why: {g.stopped}.</p>}
-        {g.over && back}
+        {g.over && <p className="row">{back}<a className="btn" href="/tour">See the desk behind it</a></p>}
       </section>
       <Err error={error} />
       <Card title="The three walls"><Walls g={g} /></Card>

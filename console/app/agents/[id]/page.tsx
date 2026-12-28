@@ -24,6 +24,7 @@ export default function Agent({ params }: { params: Promise<{ id: string }> }) {
         <>
           <Badge>{a.status}</Badge>
           <Link className="btn" href={`/chat/${id}`}>Chat</Link>
+          <Link className="btn" href="/limits">Limits</Link>
           {mine && <Btn disabled={busy} onClick={() => status(a.status === "active" ? "paused" : "active")}>{a.status === "active" ? "Pause" : "Resume"}</Btn>}
           {mine && <Btn tone="danger" disabled={busy} onClick={() => confirm(`Archive ${a.name}? It stops working and leaves this list.`) && status("archived")}>Archive</Btn>}
         </>

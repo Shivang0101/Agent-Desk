@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { justSignedIn, signIn, token } from "./auth";
+import { recorded, SHOWN_ONLY, touring } from "./tour";
 
 export type Row = Record<string, any>;
 
@@ -25,6 +26,13 @@ export const workspace = {
 
 /** Paths under /guard need the approvals sign-in; everything else the everyday one. */
 export async function api<T = any>(method: string, path: string, body?: unknown, idempotencyKey?: string): Promise<T> {
+  if (touring()) {
+    if (path === "/v1/notifications/read") return {} as T; // the inbox does this by itself
+    if (method !== "GET") throw new ApiError(SHOWN_ONLY, 0);
+    const answer = await recorded(path);
+    if (answer === undefined) throw new ApiError("This is not part of the tour.", 404);
+    return answer as T;
+  }
   const kind = path.startsWith("/guard/") ? "approvals" : "everyday";
   const t = token(kind);
   if (!t) return signIn(kind);

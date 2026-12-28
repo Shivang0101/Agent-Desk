@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Any, Literal
@@ -16,8 +17,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, field_validator
 
+from app import limits
 from app.db import Db, Row, Tx, audit, make_engine
 from app.domain import Person
 from app.guard import drills, people
@@ -29,8 +31,9 @@ from app.guard.service import Answer, CallIn, Guard, Refused, StepUp
 from app.guard.slack import SlackError
 from app.models.router import ModelRouter
 from app.models.types import Models
-from app.safety.netguard import BlockedDestination, check_url
+from app.safety.netguard import BlockedDestination, check_url, host_of
 from app.settings import Settings, get_settings
+from app.tools import ALL, BY_NAME
 from app.web import auth, context
 from app.web.http import caller_address, problem, setup
 from app.web.logging import configure_logging
@@ -537,6 +540,104 @@ async def unlink_connector(agent_id: UUID, key: str, g: G, who: Fresh) -> dict[s
         )
         await _found(gone, "connected app on this agent")
         await audit(tx, who.tenant_id, who.member_id, "agent.connector_removed", agent_id, connector=key)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ what one agent may do at most
+ToolName = Annotated[str, Field(pattern=r"^[A-Za-z0-9_*-]{1,64}$")]
+
+
+class LimitsIn(BaseModel):
+    """Nothing given means no limit of its own; an empty list means none at all."""
+
+    tools: list[ToolName] | None = Field(None, max_length=100)
+    sites: list[Annotated[str, Field(max_length=300)]] | None = Field(None, max_length=50)
+    ai_usd_a_day: float | None = Field(None, ge=0.01, le=10_000)
+    steps: int | None = Field(None, ge=1, le=100)
+
+    @field_validator("tools")
+    @classmethod
+    def _real(cls, v: list[str] | None) -> list[str] | None:
+        for name in v or []:
+            if name not in BY_NAME and "*" not in name and not name.startswith("mcp_"):
+                raise ValueError(f"there is no tool called '{name}'")
+        return None if v is None else list(dict.fromkeys(v))
+
+    @field_validator("sites")
+    @classmethod
+    def _hosts(cls, v: list[str] | None) -> list[str] | None:
+        """People paste whole addresses; what counts is the site."""
+        out = []
+        for s in filter(None, (x.strip() for x in v or [])):
+            host = host_of(s if "://" in s else f"https://{s.removeprefix('*.')}") or ""
+            if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", host):
+                raise ValueError(f"'{s[:60]}' is not a web site; write it like example.com")
+            out.append(host.removeprefix("www."))
+        return None if v is None else list(dict.fromkeys(out))
+
+
+@router.get("/limits")
+async def all_limits(g: G, who: Who) -> dict[str, Any]:
+    """Every agent this person can see, with all that limits it, on one page."""
+    async with g.db.tenant(who.tenant_id) as tx:
+        agents = await tx.all(
+            "SELECT a.id, a.name, a.status, l.tools, l.sites, l.ai_usd_a_day::float AS ai_usd_a_day, l.steps, l.updated_at, "
+            "m.display_name AS set_by, (SELECT coalesce(sum(u.cost_usd), 0)::float FROM usage_events u WHERE u.agent_id = a.id "
+            "AND u.created_at >= period_start('day', a.tenant_id)) AS ai_usd_today, "
+            "(SELECT coalesce(array_agg(c.connector_key ORDER BY c.connector_key), '{}') FROM agent_connectors c WHERE c.agent_id = a.id) AS apps, "
+            "(SELECT count(*) FROM policy_rules r WHERE r.agent_id = a.id AND r.scope = 'admin') AS rules "
+            "FROM agents a LEFT JOIN agent_limits l ON l.agent_id = a.id LEFT JOIN members m ON m.id = l.set_by "
+            "WHERE a.status <> 'archived' AND (:admin OR a.visibility = 'workspace' OR a.owner_member_id = :m "
+            "OR EXISTS (SELECT 1 FROM agent_access x WHERE x.agent_id = a.id AND x.member_id = :m)) ORDER BY a.name",
+            m=who.member_id,
+            admin=who.at_least("admin"),
+        )
+        money = (
+            await tx.all(
+                "SELECT agent_id, currency, per_payment_minor, daily_minor, monthly_minor FROM payment_limits ORDER BY currency"
+            )
+            if who.approver or who.at_least("admin")
+            else None
+        )
+        cap = await tx.value("SELECT daily_cost_limit_usd::float FROM tenants WHERE id = :t", t=who.tenant_id)
+    return {
+        "agents": agents,
+        "money": money,  # None: this person may not see payments
+        "tools": [
+            {"name": t.name, "risk": t.risk.value}
+            for t in ALL
+            if t.source != "practice" and t.name not in limits.ALWAYS
+        ],
+        "workspace": {
+            "ai_usd_a_day": g.st.daily_cost_limit_usd if cap is None else cap,
+            "steps": g.st.run_max_steps,
+        },
+        "you_can_change": who.at_least("admin"),
+    }
+
+
+@router.put("/agents/{agent_id}/limits")
+async def set_agent_limits(agent_id: UUID, b: LimitsIn, g: G, who: Admin) -> dict[str, bool]:
+    """Counts from the agent's next step, also in work that runs already."""
+    async with g.db.tenant(who.tenant_id) as tx:
+        await _agent_exists(tx, agent_id)
+        if b == LimitsIn():
+            await tx.run("DELETE FROM agent_limits WHERE agent_id = :a", a=agent_id)
+        else:
+            await tx.run(
+                "INSERT INTO agent_limits (agent_id, tenant_id, tools, sites, ai_usd_a_day, steps, set_by) "
+                "VALUES (:a, :t, :tools, :sites, CAST(:usd AS numeric), :steps, :m) ON CONFLICT (agent_id) DO UPDATE SET "
+                "tools = EXCLUDED.tools, sites = EXCLUDED.sites, ai_usd_a_day = EXCLUDED.ai_usd_a_day, steps = EXCLUDED.steps, "
+                "set_by = EXCLUDED.set_by, updated_at = now()",
+                a=agent_id,
+                t=who.tenant_id,
+                tools=b.tools,
+                sites=b.sites,
+                usd=b.ai_usd_a_day,
+                steps=b.steps,
+                m=who.member_id,
+            )
+        await audit(tx, who.tenant_id, who.member_id, "agent.limits_set", agent_id, **b.model_dump(mode="json"))
     return {"ok": True}
 
 

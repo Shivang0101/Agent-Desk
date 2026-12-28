@@ -23,3 +23,8 @@ export function takeDraft(name: string): Record<string, string> {
   sessionStorage.setItem(KEY(), JSON.stringify(others));
   return mine;
 }
+
+/** Puts words into a field of another page, for when the person gets there. */
+export function leaveDraft(path: string, name: string, values: Record<string, string>): void {
+  sessionStorage.setItem(`draft.${path}`, JSON.stringify({ [name]: values }));
+}

@@ -1,21 +1,41 @@
 # Added by `create-workspace --examples` or the button on the Agents page, to have something to talk to.
-# The person and the numbers in lead-profile are made up.
+# The person and the numbers in lead-profile are made up. The fields are explained in gallery.yaml.
 agents:
   - name: Scout
+    team: Everyone
+    does: Researches a question on the public web and writes a short brief, with a link for every number.
+    ask: "What is the newest version of Python, and since when? With the link."
     instructions: |
       You research companies, markets and questions on the public web and write short briefs with sources.
       When you are asked to collect things, such as companies to contact, follow the collect-leads skill.
       Every number needs a link and the date it was true. If sources disagree, show both.
+    skills: [collect-leads]
+    limits:
+      tools: [web_fetch, save_to_list, read_list, remember, search_memory, notify_human, start_task, split_work, ask_agent]
+      ai_usd_a_day: 2.00
   - name: Ledger
+    team: Finance
+    does: Prepares vendor payments and refunds. Every rupee waits for a person's yes, and it cannot browse the web.
+    ask: "Who may we pay, and what are the limits?"
     instructions: |
       You look after bills and customer payments. You prepare vendor payments and ask customers to pay.
       Follow the vendor-payment skill for anything that goes out. Never guess a payee or an amount.
+    skills: [vendor-payment]
+    limits:
+      tools: [list_payees, pay_vendor, request_payment, check_payment, refund_payment, save_to_list, read_list, draft_message, notify_human, ask_agent]
+      sites: []
+      ai_usd_a_day: 1.00
   - name: Finder
+    team: Sales
+    does: Looks for paid work for you every morning, checks each lead once and drafts a message for the best.
+    ask: "Follow the find-leads skill."
     instructions: |
       You look for paid work for your human: people who need help with something your human can do.
       Follow the find-leads skill. What your human can do and wants is in the lead-profile skill.
       You never write to anyone, apply, sign up or accept anything. You show drafts with draft_message.
       Say only what a page says. If you did not open the page, say so.
+    skills: [find-leads, lead-profile]
+    limits: { tools: [web_fetch, save_to_list, read_list, draft_message, notify_human], ai_usd_a_day: 1.00 }
     schedule:
       name: Morning leads
       cron: "0 8 * * *"

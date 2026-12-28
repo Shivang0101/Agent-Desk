@@ -5,9 +5,11 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useGet, workspace, type Row } from "@/lib/api";
 import { signOut, token } from "@/lib/auth";
 import { useConfig } from "@/lib/config";
+import { leaveTour, touring } from "@/lib/tour";
+import { Guide } from "./guide";
 import { Welcome } from "./welcome";
 
-const PUBLIC = ["/signin", "/join", "/pay/", "/rob"];
+const PUBLIC = ["/signin", "/join", "/pay/", "/rob", "/tour"];
 
 /** The side menu around every page, except sign-in, invitations and the customer's payment page. On a public site
  * someone who has not signed in sees at the first address what this is, and not a password box. */
@@ -15,14 +17,15 @@ export function Shell({ children }: { children: ReactNode }) {
   const path = usePathname();
   const { welcome } = useConfig();
   const [visitor, setVisitor] = useState<boolean | null>(null); // null: not known yet; the server cannot tell
-  useEffect(() => setVisitor(!token("everyday")), []);
+  const [tour, setTour] = useState<boolean | null>(null);
+  useEffect(() => { setVisitor(!token("everyday")); setTour(touring()); }, []);
   if (PUBLIC.some((p) => path.startsWith(p))) return <>{children}</>;
-  if (welcome && path === "/" && visitor !== false) return visitor ? <Welcome /> : null;
+  if (welcome && path === "/" && visitor !== false && !tour) return visitor ? <Welcome /> : null;
   return (
     <div className="shell">
-      <Menu path={path} />
+      <Menu path={path} tour={Boolean(tour)} />
       <div>
-        <Notice />
+        {tour ? <Guide /> : <Notice />}
         {children}
       </div>
     </div>
@@ -38,7 +41,7 @@ function Notice() {
   return text ? <div className="page" style={{ paddingBottom: 0 }}><p className="notice">{text}</p></div> : null;
 }
 
-function Menu({ path }: { path: string }) {
+function Menu({ path, tour }: { path: string; tour: boolean }) {
   const { appName } = useConfig();
   const me = useGet<Row>("/v1/me", 20_000);
   const games = useGet<Row>("/v1/practice");
@@ -82,6 +85,7 @@ function Menu({ path }: { path: string }) {
       {item("/schedules", "Schedules")}
       {item("/skills", "Skills")}
       {item("/connectors", "Connections")}
+      {item("/limits", "Limits")}
       {item("/rules", "Permissions")}
       {item("/payments", "Payments")}
       {admin && item("/admin", "Admin")}
@@ -91,7 +95,7 @@ function Menu({ path }: { path: string }) {
       <div className="spacer" />
       {me.data?.workspace.status === "stopped" && <p className="warning">All agents are stopped.</p>}
       {me.error && <p className="error">{me.error}</p>}
-      <button className="btn ghost" onClick={signOut}>Sign out</button>
+      {tour ? <button className="btn ghost" onClick={() => leaveTour()}>Leave the tour</button> : <button className="btn ghost" onClick={signOut}>Sign out</button>}
     </nav>
   );
 }

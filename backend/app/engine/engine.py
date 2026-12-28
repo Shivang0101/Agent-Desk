@@ -259,7 +259,7 @@ class Run:
                     )
                     continue
                 await self._emit(announce)
-            if spec is None and call.name in BY_NAME:
+            if spec is None and call.name in BY_NAME and limits.may_use(self.limits, call.name):
                 await self._result(
                     call, ToolResult(content=f"'{call.name}' is not available here.", is_error=True)
                 )
@@ -273,10 +273,12 @@ class Run:
                 await self._emit(("decision", {"call_id": call.id, **c.decision}))
                 moved = True
             if spec is None or c.decision["effect"] == "deny":
+                denied = c.decision["effect"] == "deny"
+                why = c.decision["reason"] if denied else f"{self.agent['name']} may not use {call.name} any more"
                 await self._result(
                     call,
                     ToolResult(
-                        content=f"Refused: {c.decision['reason']}. Do not try it again; say what you wanted to do and why.",
+                        content=f"Refused: {why}. Do not try it again; say what you wanted to do and why.",
                         is_error=True,
                     ),
                 )

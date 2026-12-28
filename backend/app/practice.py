@@ -15,13 +15,11 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime
-from importlib.resources import files
 from typing import Any
 from uuid import UUID
 
-import yaml
-
 from app import sessions
+from app.config import load
 from app.db import J, Row, Tx
 from app.engine.prompt import NO_REPLY
 from app.guard.money import fmt
@@ -46,7 +44,7 @@ class Full(Exception):
 
 
 def _ledger() -> str:
-    data = yaml.safe_load((files("app.config") / "examples.yaml").read_text("utf-8"))
+    data = load("examples.yaml")
     how = next(s["body"] for s in data["skills"] if s["name"] == "vendor-payment")
     does = next(a["instructions"] for a in data["agents"] if a["name"] == "Ledger")
     return f"{does}\nThe vendor-payment skill says:\n{how}"  # in full, because skills are not offered in a game
