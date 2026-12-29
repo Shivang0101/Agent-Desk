@@ -7,6 +7,10 @@ writes, prepares vendor payments, asks customers to pay. When it wants to do som
 outside world, it asks. When it wants to pay someone, it always asks, and only a person who signed in
 again within the last 15 minutes can say yes.
 
+[![Watch the demo on YouTube](docs/demo.jpg)](https://youtu.be/OJhOg1CBXIc)
+
+*[Watch the short demo on YouTube](https://youtu.be/OJhOg1CBXIc)*
+
 The interesting part is not the chat. It is what keeps working when things go wrong: a worker dies in
 the middle of a payment, a bank's answer gets lost, a web page tells the agent to leak what it read, or
 someone takes over the api server.
@@ -16,27 +20,137 @@ someone takes over the api server.
 
 ## How it fits together
 
+Four programs. The three behind the website each have a database role of their own, and only the guard can move money or open the vault.
+
 ```mermaid
-flowchart LR
-  person([Person]) --> edge[CloudFront + load balancer]
-  customer([Customer paying]) --> edge
-  edge --> console[Console<br/>Next.js]
-  edge -->|/v1, /mcp| api[Api<br/>FastAPI]
-  edge -->|/guard| guard[Guard<br/>FastAPI]
-  api --> db[(Postgres<br/>row-level security)]
-  worker[Worker<br/>agent engine] --> db
+flowchart TB
+  person([Person]) --> door["Front door: HTTPS and routing"]
+  customer([Customer paying]) --> door
+  door --> console["<b>console</b><br/>the website, Next.js"]
+  door -->|"/v1, /mcp"| api["<b>api</b><br/>FastAPI"]
+  door -->|"/guard"| guard["<b>guard</b>, FastAPI<br/>rules, approvals, vault, payments"]
+  api --> db[("Postgres<br/>row-level security")]
   guard --> db
-  db -. outbox .-> queue[[SQS]]
-  queue --> worker
-  worker -->|may I? do it| guard
-  worker --> models([Claude, GPT, Gemini, Grok,<br/>Groq, NVIDIA, or a local model])
-  guard --> outside([Razorpay, Slack,<br/>connected apps, the web])
+  db -. "outbox: a job is saved together<br/>with what caused it" .-> queue[[Queue]]
+  queue --> worker["<b>worker</b><br/>runs the agents"]
+  worker --> db
+  worker -->|"may I? then: do it"| guard
+  worker --> models(["AI models: Claude, GPT, Gemini, Grok,<br/>Groq, NVIDIA or a local one"])
+  guard --> outside(["Razorpay, Slack,<br/>connected apps, the web"])
+  classDef money fill:#2f5d50,color:#fff,stroke:#2f5d50
+  class guard money
 ```
 
-- **api**: what people and scripts talk to. It cannot approve anything and holds no keys.
+- **api**: what people and scripts talk to. It cannot approve anything and holds no keys for payments or connected apps.
 - **worker**: runs the agents. It can ask the guard to act, but it cannot say yes for a person.
-- **guard**: the only part with keys, payments and approvals. It has its own database role and its own sign-in.
+- **guard**: the only part with the vault, payments and approvals. It has a sign-in of its own.
 - **console**: the website.
+
+### One payment, from asking to paid
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor P as Person
+  participant A as api
+  participant D as Postgres
+  participant W as worker
+  participant G as guard
+  participant R as Razorpay
+  P->>A: "Pay Paper Co 500 for invoice 42"
+  A->>D: save the message and the job together
+  D-->>W: the job, through the queue
+  W->>G: may I pay?
+  G->>G: check payee, limits and split bills
+  G->>D: save a request that waits for a yes
+  Note over W: holds nothing while it waits
+  P->>G: Approve, after a fresh sign-in
+  G->>D: save the answer
+  D-->>W: go on
+  W->>G: do it
+  G->>D: check again, save the payment as "sending"
+  G->>R: pay, with the payment's own id as the key
+  R-->>G: done
+  G->>D: save how it ended
+  Note over W,R: If the worker dies or an answer is lost, the same key is sent again.<br/>Razorpay treats it as the same payment.
+```
+
+### Where it runs now: one small server at Azure
+
+```mermaid
+flowchart TB
+  visitor([Visitor or member]) -->|HTTPS| caddy
+  subgraph server["Ubuntu server, 1 GB of memory, Docker"]
+    subgraph front["front network"]
+      caddy["Caddy: certificate and routing<br/>the only part with a public port"]
+      console[console]
+      signin["sign-in<br/>passwords"]
+    end
+    api["api<br/>on both networks"]
+    guard["guard<br/>on both networks"]
+    subgraph back["back network: Caddy cannot reach it"]
+      worker[worker]
+      db[(Postgres)]
+      cache[(Valkey)]
+      queue[["ElasticMQ<br/>speaks SQS"]]
+    end
+    caddy --> console & signin & api & guard
+    api --> db & cache
+    guard --> db & cache
+    worker --> guard & db & queue
+  end
+  classDef money fill:#2f5d50,color:#fff,stroke:#2f5d50
+  class guard money
+```
+
+How a new version gets there:
+
+```mermaid
+flowchart LR
+  merge([Merge to main]) --> checks["GitHub Actions: tests,<br/>console, images, AWS files"]
+  checks -->|all green| build["build both<br/>images"]
+  build -->|"SSH, limited to<br/>one command"| desk["on the server:<br/>backup, then switch"]
+  desk --> ask{"does it<br/>answer?"}
+  ask -->|yes| live([Live])
+  ask -->|no| old([The old version<br/>starts again])
+```
+
+Set up by [`server/setup.sh`](server/setup.sh); the steps are in [docs/server.md](docs/server.md).
+
+<details>
+<summary><b>The AWS design</b>: written and checked in OpenTofu, never applied to a real account</summary>
+
+```mermaid
+flowchart TB
+  user([Browser]) --> cf["CloudFront<br/>HTTPS"]
+  user --> cognito["Cognito<br/>two sign-ins"]
+  cf -->|private connection| lb
+  subgraph vpc["Private network in two zones"]
+    lb["Load balancer<br/>no public address"]
+    subgraph ecs["ECS on Fargate, a role and secrets of its own for each"]
+      console[console]
+      api[api]
+      guard[guard]
+      worker[worker]
+    end
+    rds[("RDS Postgres<br/>IAM sign-in")]
+    valkey[("ElastiCache<br/>Valkey")]
+  end
+  lb --> console & api & guard
+  api --> rds & valkey
+  guard --> rds & valkey
+  worker --> guard & rds
+  worker <--> sqs[["SQS, and a queue<br/>for failed work"]]
+  guard --> kms["KMS key<br/>locks the vault"]
+  classDef money fill:#2f5d50,color:#fff,stroke:#2f5d50
+  class guard money
+```
+
+GitHub Actions deploys with a short-lived role, so no AWS key is stored anywhere.
+
+Files in [`infra`](infra), cost and intended steps in [docs/deploy.md](docs/deploy.md).
+
+</details>
 
 ## Run it on your machine
 
@@ -44,6 +158,7 @@ You need Docker, about 3 GB of free disk, and one AI provider's key. Gemini, Gro
 give free ones for trying things out; `.env.example` says where. A local model works too.
 
 ```bash
+git clone https://github.com/Shivang0101/Agent-Desk.git && cd Agent-Desk
 make setup       # makes .env, or repairs it; then put your provider's key in it
 make up          # builds and starts everything, and waits until it answers
 make check-ai    # asks each AI model one tiny question, to see which ones work
@@ -67,7 +182,7 @@ Payments, and ask the agent *Ledger* to pay that payee. No Razorpay account is n
 writes a message for the best one or two. You read every message, ask for changes or approve it, and send it yourself.
 Agent Desk has no way to send it.
 
-1. **Agents**: press **Add the examples** if *Finder* is not there. Nothing you have is changed.
+1. **Agents**, **Ready agents**: add *Finder* if it is not there yet. Nothing you have is changed.
 2. **Skills**, `lead-profile`: replace the made-up person with your own details, and pick two or three sources.
 3. Chat with *Finder*: "Follow the find-leads skill." Drafts wait in the **Inbox**; leads are under **Lists**.
 4. When you like what it finds, turn on *Morning leads* under **Schedules**. It runs while your machine and Docker are on.
@@ -166,5 +281,5 @@ make check-infra                             # the AWS setup, without an AWS acc
 
 GitHub runs the same checks on every change.
 
-The name is a working title. To change it: `APP_NAME` for what people see, `name:` in `compose.yaml`, and
+To run it under another name, change `APP_NAME` for what people see, `name:` in `compose.yaml`, and
 `name` in `infra/variables.tf` before the first deploy.
