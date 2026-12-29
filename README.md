@@ -15,8 +15,8 @@ The interesting part is not the chat. It is what keeps working when things go wr
 the middle of a payment, a bank's answer gets lost, a web page tells the agent to leak what it read, or
 someone takes over the api server.
 
-> **Status.** It runs on one small public server at Azure, and updates itself there after each merge. The AWS setup is written and
-> checked but has never been applied, and payments accept test keys only. [What is not proved yet](docs/not-proved-yet.md) keeps the list honest.
+> **Status.** It runs on one small public server at Azure, and updates itself there after each merge. Payments accept test keys only.
+> [What is not proved yet](docs/not-proved-yet.md) keeps the list honest.
 
 ## How it fits together
 
@@ -92,7 +92,7 @@ flowchart TB
       worker[worker]
       db[(Postgres)]
       cache[(Valkey)]
-      queue[["ElasticMQ<br/>speaks SQS"]]
+      queue[["ElasticMQ<br/>the job queue"]]
     end
     caddy --> console & signin & api & guard
     api --> db & cache
@@ -107,7 +107,7 @@ How a new version gets there:
 
 ```mermaid
 flowchart LR
-  merge([Merge to main]) --> checks["GitHub Actions: tests,<br/>console, images, AWS files"]
+  merge([Merge to main]) --> checks["GitHub Actions: tests,<br/>console, images"]
   checks -->|all green| build["build both<br/>images"]
   build -->|"SSH, limited to<br/>one command"| desk["on the server:<br/>backup, then switch"]
   desk --> ask{"does it<br/>answer?"}
@@ -116,41 +116,6 @@ flowchart LR
 ```
 
 Set up by [`server/setup.sh`](server/setup.sh); the steps are in [docs/server.md](docs/server.md).
-
-<details>
-<summary><b>The AWS design</b>: written and checked in OpenTofu, never applied to a real account</summary>
-
-```mermaid
-flowchart TB
-  user([Browser]) --> cf["CloudFront<br/>HTTPS"]
-  user --> cognito["Cognito<br/>two sign-ins"]
-  cf -->|private connection| lb
-  subgraph vpc["Private network in two zones"]
-    lb["Load balancer<br/>no public address"]
-    subgraph ecs["ECS on Fargate, a role and secrets of its own for each"]
-      console[console]
-      api[api]
-      guard[guard]
-      worker[worker]
-    end
-    rds[("RDS Postgres<br/>IAM sign-in")]
-    valkey[("ElastiCache<br/>Valkey")]
-  end
-  lb --> console & api & guard
-  api --> rds & valkey
-  guard --> rds & valkey
-  worker --> guard & rds
-  worker <--> sqs[["SQS, and a queue<br/>for failed work"]]
-  guard --> kms["KMS key<br/>locks the vault"]
-  classDef money fill:#2f5d50,color:#fff,stroke:#2f5d50
-  class guard money
-```
-
-GitHub Actions deploys with a short-lived role, so no AWS key is stored anywhere.
-
-Files in [`infra`](infra), cost and intended steps in [docs/deploy.md](docs/deploy.md).
-
-</details>
 
 ## Run it on your machine
 
@@ -232,13 +197,7 @@ and no money moves, but you see what you missed. **Turn on** sends one about onc
 that down. About half a minute later another one takes over, and there is still one payment. To see it from outside, run
 `docker compose logs --follow worker` in a second window and look for `killed on purpose`.
 
-On a public site the crash button is refused, and on AWS *Rob my agent* is off until you set `ROBBERY_GAME`.
-
-## Put it online
-
-[One small server](docs/server.md) is enough for a public link and a few people: HTTPS, a real sign-in, nightly backups, and a new
-version after each merge to `main`. The steps are written for Windows and a free student server. [AWS](docs/deploy.md) is the
-version for real use.
+On a public site the crash button is refused.
 
 ## Find your way around
 
@@ -253,7 +212,7 @@ version for real use.
 | `backend/migrations/sql` | the tables, and who may touch them |
 | `backend/tests` | tests against a real Postgres; `tests/evals` holds the attacks on the agent |
 | `console` | the website |
-| `infra` | AWS, written in OpenTofu |
+| `infra` | a bigger cloud setup in OpenTofu; not in use |
 | `server` | the version for one small public server |
 
 To understand the code, read in this order: `migrations/sql/0001_tables.sql`, `app/sessions.py`,
@@ -266,8 +225,7 @@ To understand the code, read in this order: `migrations/sql/0001_tables.sql`, `a
 - [Why it is built this way](docs/decisions.md): each main choice, what else was possible, and what it costs
 - [Security](docs/security.md): what is protected from whom, and what is not
 - [Payments](docs/payments.md): paying vendors, getting paid, and never doing either twice
-- [Putting it online on one small server](docs/server.md): steps, cost, updates and backups
-- [Putting it on AWS](docs/deploy.md): steps, cost, and how to switch it off
+- [Putting it online on a small Azure server](docs/server.md): steps, cost, updates and backups
 - [What is not proved yet](docs/not-proved-yet.md)
 - [What changed](CHANGELOG.md)
 
@@ -276,10 +234,13 @@ To understand the code, read in this order: `migrations/sql/0001_tables.sql`, `a
 ```bash
 docker compose up -d postgres && make test   # backend
 make lint                                    # style and types (these two need uv and Node 22)
-make check-infra                             # the AWS setup, without an AWS account (needs OpenTofu)
+make check-infra                             # the files in infra, without a cloud account (needs OpenTofu)
 ```
 
 GitHub runs the same checks on every change.
 
-To run it under another name, change `APP_NAME` for what people see, `name:` in `compose.yaml`, and
-`name` in `infra/variables.tf` before the first deploy.
+To run it under another name, change `APP_NAME` for what people see and `name:` in `compose.yaml`.
+
+## Licence
+
+[MIT](LICENSE)
