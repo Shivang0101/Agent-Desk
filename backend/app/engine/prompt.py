@@ -83,6 +83,7 @@ def offered(sess: Row, specs: list[ToolSpec], max_depth: int) -> list[ToolSpec]:
             "save_to_list",
             "read_list",
             "draft_message",
+            "list_payments",
         }  # these belong to one person
     if sess["options"].get("practice"):  # the guard refuses the rest anyway; this keeps them out of sight
         specs = [t for t in specs if t.runs_in == "guard"]

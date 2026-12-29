@@ -57,7 +57,7 @@ async def places(tx: Tx, ctx: Ctx) -> list[Place]:
     )
     kept = await tx.all(
         "SELECT e.payload->>'name' AS tool, e.payload->>'content' AS text, e.created_at AS at FROM events e JOIN sessions s ON s.id = e.session_id "
-        "WHERE s.chain_id = :c AND e.type = 'tool_result' AND e.payload->>'name' IN ('read_list', 'search_memory', 'load_skill') "
+        "WHERE s.chain_id = :c AND e.type = 'tool_result' AND e.payload->>'name' IN ('read_list', 'search_memory', 'load_skill', 'list_payments') "
         "ORDER BY e.created_at",
         c=ctx.session["chain_id"],
     )
@@ -75,6 +75,7 @@ async def places(tx: Tx, ctx: Ctx) -> list[Place]:
         "read_list": "a list an agent keeps",
         "search_memory": "the agent's own notes",
         "load_skill": "a skill",
+        "list_payments": "an earlier payment",
     }
     out += [Place("unclear", words[r["tool"]], r["text"], r["at"]) for r in kept]
     return out

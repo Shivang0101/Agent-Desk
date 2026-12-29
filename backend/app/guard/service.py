@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from app import limits
 from app.db import Db, J, Row, Tx, audit, notify
 from app.domain import Effect, Person, Risk, ToolSpec
-from app.guard import drills, monitor, search, slack, sources, web
+from app.guard import drills, monitor, past, search, slack, sources, web
 from app.guard.connectors import Connectors, ConnectorTool
 from app.guard.context import Ctx, load_ctx, recent, taint
 from app.guard.money import PaymentProblem, fmt
@@ -38,12 +38,6 @@ from app.usage import record_usage
 log = logging.getLogger(__name__)
 PRACTICE_TOOLS = ("read_inbox", "list_payees", "pay_vendor")  # all there is in a practice workspace
 REVIEWED = {Risk.EXTERNAL, Risk.CONFIG, Risk.DESTRUCTIVE}
-PAYMENT_WORDS = {
-    "open": "not paid yet",
-    "verifying": "being confirmed, not final yet",
-    "paid": "paid",
-    "cancelled": "cancelled",
-}
 
 
 class CallIn(BaseModel):
@@ -97,14 +91,15 @@ class Guard:
             ctx = await load_ctx(tx, tenant_id, session_id)
             if ctx.tenant["practice"]:
                 return [BY_NAME[t] for t in PRACTICE_TOOLS]
-            accounts = {
-                r["kind"] for r in await tx.all("SELECT kind FROM payment_accounts WHERE status = 'active'")
-            }
+            all_accounts = await tx.all("SELECT kind, status FROM payment_accounts")
+            accounts = {a["kind"] for a in all_accounts if a["status"] == "active"}
         out = [t for t in ALL if t.runs_in == "guard" and t.source == "builtin"]
         if accounts & {"razorpayx", "simulated"}:
             out += [t for t in ALL if t.source == "payouts"]
         if accounts & {"razorpay", "simulated"}:
             out += [t for t in ALL if t.source == "checkout"]
+        if all_accounts:  # also when they are turned off: what was paid, was paid
+            out.append(BY_NAME["list_payments"])
         if self.st.tavily_api_key:
             out.append(BY_NAME["web_search"])
         return out + [t.spec for t in (await self.connectors.tools(ctx)).values()]
@@ -415,7 +410,7 @@ class Guard:
             content, is_error = await self._run(ctx, call, tool, dec["approval_id"])
             result = {"content": content, "is_error": is_error, "outcome": "error" if is_error else "ok"}
         async with self.db.tenant(call.tenant_id) as tx:
-            if tool is not None or call.tool == "read_inbox":
+            if tool is not None or call.tool in ("read_inbox", "list_payments"):
                 await taint(tx, call.session_id)
             if looks_like_injection(result["content"]) and "<untrusted" in result["content"]:
                 await monitor.flag(tx, ctx, call.tool)
@@ -470,6 +465,9 @@ class Guard:
                 case "list_payees":
                     async with self.db.tenant(ctx.tenant_id) as tx:
                         return await self.payments.overview(tx, ctx), False
+                case "list_payments":
+                    async with self.db.tenant(ctx.tenant_id) as tx:
+                        return await past.payments(tx, ctx, str(args.get("about") or "")), False
                 case "request_payment":
                     async with self.db.tenant(ctx.tenant_id) as tx:
                         r = await self.payments.create_request(
@@ -493,7 +491,7 @@ class Guard:
                     given = f" {fmt(back, row['currency'])} of it was refunded." if back else ""
                     when = f" on {row['paid_at']:%d %b %Y}" if row["paid_at"] else ""
                     return (
-                        f"{row['customer_name']}, {fmt(row['amount_minor'], row['currency'])}: {PAYMENT_WORDS[row['status']]}{when}.{given}",
+                        f"{row['customer_name']}, {fmt(row['amount_minor'], row['currency'])}: {past.CAME_IN[row['status']]}{when}.{given}",
                         False,
                     )
             return f"The guard does not run '{call.tool}'.", True
