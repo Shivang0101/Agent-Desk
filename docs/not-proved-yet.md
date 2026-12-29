@@ -14,7 +14,7 @@ second list and say how it was shown.
 - **How good real AI models are at the work.** The tests use scripted answers. On the real server, Groq's and Gemini's models answered and
   used their tools in a few tries. How good the leads are that an agent collects is not known. Run the attack cases against a real model with
   `EVAL_LIVE=1` (see `backend/tests/test_evals.py`).
-- **Web search.** Tested against a stand-in written from Tavily's documentation, not with a real key. It is not wired up in the AWS setup.
+- **Web search on AWS.** It is not wired up in the AWS setup. On the small server it works.
 - **The copy of backups elsewhere, and the watch.** The copy was made, locked, opened and restored here against a stand-in for Azure's
   storage. The watch ran here by hand; GitHub has not run it.
 - **NVIDIA.** With a real key its models did not answer. Leave the key out, or see what `make check-ai` says.
@@ -23,7 +23,7 @@ second list and say how it was shown.
   the three sources and with a stand-in that follows the skill by fixed rules. The feed reader also read real feeds from PyPI
   and npm. Not shown: that the three job sites answer this program, how well a real model chooses, and whether it spots a
   scam. Read the posts yourself. No warning means only that none was found.
-- **How often a real AI falls for an email.** *Rob my agent* was played five times against a real model on the public server. That says
+- **How often a real AI falls for an email.** *Rob my agent* was played about a dozen times against real models on the public server. That says
   little: the same email can go another way the next time.
 - **Whether the fake requests make people more careful.** They work as built. Nobody was tested with them.
 - **The new screens on Windows.** Version 0.3 ran there. The two workers of 0.6 were tried in Docker on Linux only.
@@ -32,23 +32,21 @@ second list and say how it was shown.
 
 ## Shown since version 0.3
 
+- **Web search with a real key.** On the public server, *Scout* searched through Tavily three times. It found the newest versions of Python and
+  Node.js with the right links, and once read the wrong date from the page.
 - **From 0.8 to 0.9, and back.** On a pretend server, with data. Everything was there each time.
 - **A worker killed in the middle of a visitor's game.** The game ended after about 30 seconds, with one payment.
-
-- **The small public server.** Since 28 December 2026 version 0.7 runs on an Azure server with 1 GB: made by its script from Windows, a real
+- **The small public server.** Since 28 December 2026 it runs on an Azure server with 1 GB. Version 0.7 was the first: made by its script from Windows, a real
   certificate, and the first version sent by GitHub over SSH. A visitor's game, a sign-in, a payment, a refund and a stop of all agents
   worked there in a browser.
 - **From 0.7 to 0.8, and back.** On a pretend server, a 0.7 with data was updated, taken back and updated again. Everything was there each
   time, and the site paused for about 12 seconds.
-
 - **A worker killed for real.** In Docker, with two workers, the one that had just paid was killed in the middle, six times in all, also
   while other chats were running and also when it was the only worker left. Each time there was one payment, and the work went on
   after about half a minute. Both workers were also killed at once during a game, and it finished.
 - **From 0.5 to 0.6.** A running 0.5 with a payment waiting for its answer was updated. The payment was approved and made afterwards.
-
 - **Windows.** Version 0.3 was set up, started and signed in to on a Windows laptop, and reached Gemini.
 - **GitHub's checks.** The backend tests, the console build and both images, built for the processor that AWS uses, passed there.
-
 - **The images and `compose.yaml`.** Both images were built and all eight services ran together on Linux, from a folder with
   spaces in its name. A chat, an approval, a payment, a checkout, a refund and a list went through.
 - **Stopping any part.** The database, cache, queue, guard and sign-in were each stopped or frozen while work was going on, and
