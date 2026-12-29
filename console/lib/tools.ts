@@ -13,6 +13,7 @@ export const TOOLS: Record<string, string> = {
   ask_agent: "ask other agents",
   split_work: "split work between helpers",
   list_payees: "see who can be paid",
+  list_payments: "look up past payments",
   pay_vendor: "ask to pay vendors",
   refund_payment: "ask to refund customers",
   request_payment: "make payment pages for customers",

@@ -1,5 +1,17 @@
 # What changed
 
+## 0.9.1
+
+**Fixed**
+
+- **An agent can look up past payments.** Before, it could not see them, and answered "no payments went out today" when one had. It now sees
+  what went out, what waits for a yes, and what customers paid, with the totals of today and this month. It shows no more than the *Payments*
+  page would show to the person who asks: approvers and admins see everything, others what they asked for themselves.
+- `list_payees` promised to say how much is left of the limits, and now it does.
+- The ready skill for paying a vendor looks first whether the invoice was paid before. Your own copy of the skill stays as it is.
+
+**To update:** merge to `main`; the server follows by itself. The database does not change.
+
 ## 0.9
 
 What gets in the way when you use it every day.

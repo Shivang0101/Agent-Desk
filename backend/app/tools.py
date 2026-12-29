@@ -204,6 +204,18 @@ ALL: list[ToolSpec] = [
         input_schema=obj([]),
     ),
     ToolSpec(
+        name="list_payments",
+        risk=Risk.READ,
+        runs_in="guard",
+        repeatable=True,
+        source="payments",
+        description="Look up past payments: what went out, to whom, when and what for, what still waits for a person's yes, and what "
+        "customers paid or still owe. Use it before you say what was or was not paid.",
+        input_schema=obj(
+            [], about=_s("Only payments that mention this, e.g. a name or an invoice number. Leave out for all.")
+        ),
+    ),
+    ToolSpec(
         name="pay_vendor",
         risk=Risk.SPEND,
         runs_in="guard",

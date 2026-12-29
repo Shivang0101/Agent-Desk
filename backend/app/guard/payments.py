@@ -28,8 +28,10 @@ from uuid import UUID, uuid4
 import httpx
 
 from app.db import Db, J, Row, Tx, audit, notify
+from app.guard import past
 from app.guard.context import Ctx
 from app.guard.money import PaymentProblem, currency_of, fmt, to_minor
+from app.guard.past import COUNTED
 from app.guard.razorpay import NoAnswer, NotSent, Razorpay, checkout_signature_ok, webhook_signature_ok
 from app.guard.refunds import Refunds
 from app.guard.vault import Vault
@@ -37,8 +39,6 @@ from app.settings import Settings
 
 log = logging.getLogger(__name__)
 
-# Everything that has moved money, or may have.
-COUNTED = "('sending', 'unknown', 'processing', 'processed')"
 RESEND_FOR_MINUTES = 60  # after this, a person has to look; we do not know how long keys are remembered
 
 
@@ -111,14 +111,7 @@ class Payments:
             return f"no workspace payment limit is set for {currency}, so nothing can be paid in it"
         for lim in rows:
             whose = "the workspace's" if lim["agent_id"] is None else "this agent's"
-            spent = await tx.one(
-                "SELECT coalesce(sum(amount_minor) FILTER (WHERE created_at >= period_start('day', tenant_id)), 0) AS day, "
-                f"coalesce(sum(amount_minor), 0) AS month FROM payouts WHERE currency = :c AND status IN {COUNTED} "
-                "AND created_at >= period_start('month', tenant_id) AND (CAST(:a AS uuid) IS NULL OR agent_id = :a)",
-                c=currency,
-                a=lim["agent_id"],
-            )
-            assert spent
+            spent = await past.spent(tx, currency, lim["agent_id"])
             if amount > lim["per_payment_minor"]:
                 return f"{fmt(amount, currency)} is over {whose} limit of {fmt(lim['per_payment_minor'], currency)} per payment"
             if spent["day"] + amount > lim["daily_minor"]:
@@ -147,12 +140,16 @@ class Payments:
             if payees
             else ["No payees are saved yet."]
         )
+        everything = await past.sees_all(tx, ctx)
         for lim in limits:
             lines.append(
                 f"{'Workspace' if lim['agent_id'] is None else 'Your own'} limits: "
                 f"{fmt(lim['per_payment_minor'], lim['currency'])} per payment, "
                 f"{fmt(lim['daily_minor'], lim['currency'])} a day, {fmt(lim['monthly_minor'], lim['currency'])} a month."
+                + (f" {await past.left(tx, lim)}" if everything else "")
             )
+        if not ctx.tenant["practice"]:
+            lines.append("What was paid before is not in this list: list_payments shows it.")
         return "\n".join(lines)
 
     # ------------------------------------------------------------------ going out

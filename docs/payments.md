@@ -32,6 +32,11 @@ the first rule and not past the second, the daily limit or the person.
 
 Taking a payee off the list stops payments that still wait for a yes as well. The database refuses them too.
 
+An agent looks up past payments with `list_payments` (`app/guard/past.py`): what went out and how it ended, what waits for a yes, and what
+customers paid. Approvers and admins get everything, as on the Payments page; for others it holds only what they asked for, and says that there
+may be more. After reading it, the agent needs a yes before it opens a new web page, because it now knows something private. In a channel where
+others read along, it is not offered.
+
 ## Getting paid (Checkout)
 
 1. A person or an agent creates a payment request. The amount is saved on our side.

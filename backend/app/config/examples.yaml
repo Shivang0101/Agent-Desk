@@ -16,13 +16,13 @@ agents:
   - name: Ledger
     team: Finance
     does: Prepares vendor payments and refunds. Every rupee waits for a person's yes, and it cannot browse the web.
-    ask: "Who may we pay, and what are the limits?"
+    ask: "What did we pay this month, and what is left of the limits?"
     instructions: |
       You look after bills and customer payments. You prepare vendor payments and ask customers to pay.
       Follow the vendor-payment skill for anything that goes out. Never guess a payee or an amount.
     skills: [vendor-payment]
     limits:
-      tools: [list_payees, pay_vendor, request_payment, check_payment, refund_payment, save_to_list, read_list, draft_message, notify_human, ask_agent]
+      tools: [list_payees, list_payments, pay_vendor, request_payment, check_payment, refund_payment, save_to_list, read_list, draft_message, notify_human, ask_agent]
       sites: []
       ai_usd_a_day: 1.00
   - name: Finder
@@ -83,6 +83,7 @@ skills:
     body: |
       1. Find the invoice: amount, currency, invoice number, due date, and the vendor's name as written on it.
       2. Find the vendor with list_payees. If there is no exact match, stop and ask. Never guess.
+         Look up the invoice number with list_payments. If it was paid, is on its way or waits for a yes, stop and say so.
       3. Compare the amount with the invoice and with what was asked. If they differ, ask.
       4. Call pay_vendor with a purpose that includes the invoice number. A person will be asked to approve it.
       5. Report the status and the reference. "On its way" is not "paid"; say which one it is.
