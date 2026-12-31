@@ -13,6 +13,8 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as NoFreeConnection
 from starlette.exceptions import HTTPException
 
 from app.text import clean
@@ -84,13 +86,21 @@ def in_words(e: dict[str, Any]) -> str:
     return f"{name} {what}."
 
 
+BUSY = "The server is busy for a moment. Please try again."
+
+
 class _TooLarge(Exception):
     pass
 
 
+# Pages look again by themselves, so when hundreds look at the same moment some are told to come back, in a few bytes. What a
+# person sends is always taken. Without this, a slow minute of the database fills the memory with people who wait for it.
+LOOKING_AT_ONCE = 100
+
+
 class RequestMiddleware:
     def __init__(self, app: Any, max_body_bytes: int = 1_000_000) -> None:
-        self.app, self.max = app, max_body_bytes
+        self.app, self.max, self.looking = app, max_body_bytes, 0
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope["type"] != "http":
@@ -132,19 +142,25 @@ class RequestMiddleware:
                 ]
             await send(message)
 
-        async def too_large() -> None:
-            body = json.dumps({"title": "Content Too Large", "status": 413, "request_id": rid}).encode()
-            await send_with_headers(
-                {
-                    "type": "http.response.start",
-                    "status": 413,
-                    "headers": [(b"content-type", b"application/problem+json")],
-                }
-            )
+        async def refuse(code: int, title: str, detail: str | None = None) -> None:
+            body = json.dumps({"title": title, "status": code, "detail": detail, "request_id": rid}).encode()
+            kind = [(b"content-type", b"application/problem+json")]
+            if code == 503:
+                kind.append((b"retry-after", b"2"))
+            await send_with_headers({"type": "http.response.start", "status": code, "headers": kind})
             await send({"type": "http.response.body", "body": body})
 
+        async def too_large() -> None:
+            await refuse(413, "Content Too Large")
+
+        looks = scope["method"] == "GET" and scope["path"] not in ("/healthz", "/readyz")
+        self.looking += looks
         try:
-            if headers.get("content-length", "0").isdigit() and int(headers.get("content-length", "0")) > self.max:
+            if looks and self.looking > LOOKING_AT_ONCE:
+                await refuse(503, "Service Unavailable", BUSY)
+            elif (
+                headers.get("content-length", "0").isdigit() and int(headers.get("content-length", "0")) > self.max
+            ):
                 await too_large()
             else:
                 await self.app(scope, limited_receive, send_with_headers)
@@ -152,6 +168,7 @@ class RequestMiddleware:
             if not sent:
                 await too_large()
         finally:
+            self.looking -= looks
             route = scope.get("route")
             log.info(
                 "request",
@@ -177,6 +194,13 @@ def setup(app: FastAPI) -> None:
     async def _invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
         errors = [{"where": ".".join(str(x) for x in e["loc"][1:]), "problem": e["msg"]} for e in exc.errors()]
         return problem(422, " ".join(dict.fromkeys(in_words(e) for e in exc.errors())), errors=errors)
+
+    @app.exception_handler(NoFreeConnection)
+    @app.exception_handler(OperationalError)
+    @app.exception_handler(InterfaceError)
+    async def _no_database(request: Request, exc: Exception) -> JSONResponse:
+        log.error("database not reachable", extra={"error": type(exc).__name__})
+        return problem(503, BUSY, {"Retry-After": "2"})
 
     @app.exception_handler(Exception)
     async def _crash(request: Request, exc: Exception) -> JSONResponse:

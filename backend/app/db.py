@@ -85,7 +85,16 @@ def make_engine(st: Settings) -> AsyncEngine:
     url = URL.create(
         "postgresql+psycopg", username=st.db_user, host=st.db_host, port=st.db_port, database=st.db_name
     )
-    args: dict[str, Any] = {"options": "-c statement_timeout=30000", "application_name": st.db_user}
+    args: dict[str, Any] = {
+        "options": "-c statement_timeout=30000",
+        "application_name": st.db_user,
+        # A database that vanishes says nothing. Without these, its connections look busy for half a minute after it is back.
+        "connect_timeout": 5,
+        "keepalives_idle": 5,
+        "keepalives_interval": 2,
+        "keepalives_count": 3,
+        "tcp_user_timeout": 8000,
+    }
     if st.db_ca_file:
         args |= {"sslmode": "verify-full", "sslrootcert": st.db_ca_file}
     engine = create_async_engine(
@@ -94,6 +103,7 @@ def make_engine(st: Settings) -> AsyncEngine:
         max_overflow=st.db_pool_size,
         pool_pre_ping=True,
         pool_recycle=900,
+        pool_timeout=8,  # seconds to wait for a free connection. Longer, and hundreds of people pile up in memory
         connect_args=args,
     )
     password = (

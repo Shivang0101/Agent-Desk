@@ -182,21 +182,35 @@ starts: dict[str, float] = {}
 lost: list[str] = []
 
 
-def memory() -> tuple[int, int]:
-    """(MB that all parts hold together, how often one was stopped for memory). Files that Linux keeps in spare memory do not count."""
+def memory() -> int:
+    """MB that all parts hold together. Files that Linux keeps in spare memory do not count."""
     new, old = Path("/sys/fs/cgroup/desk-crowd"), Path("/sys/fs/cgroup/memory/desk-crowd")
-    here, names, events = (
-        (new, ("anon", "shmem"), "memory.events")
-        if new.exists()
-        else (old, ("total_rss", "total_shmem"), "memory.oom_control")
-    )
+    here, names = (new, ("anon", "shmem")) if new.exists() else (old, ("total_rss", "total_shmem"))
     if not here.exists():
-        return 0, 0
+        return 0
     lines = dict(x.split()[:2] for x in (here / "memory.stat").read_text().splitlines())
-    kills = 0
-    for file in here.rglob(events):
-        kills += sum(int(x.split()[1]) for x in file.read_text().splitlines() if x.startswith("oom_kill "))
-    return sum(int(lines[n]) for n in names) // 1048576, kills
+    return sum(int(lines[n]) for n in names) // 1048576
+
+
+def stopped(since: float) -> list[str]:
+    """The parts that Linux stopped because the memory was full, from Docker's own record."""
+    ask = [
+        "docker",
+        "events",
+        "--since",
+        str(int(since)),
+        "--until",
+        str(int(time.time()) + 1),
+        "--filter",
+        "event=oom",
+    ]
+    said = subprocess.run(
+        [*ask, "--format", '{{index .Actor.Attributes "com.docker.compose.service"}}'],
+        capture_output=True,
+        text=True,
+        check=True,
+    )  # noqa: E501, S603
+    return said.stdout.split()
 
 
 async def main() -> int:
@@ -252,11 +266,11 @@ async def main() -> int:
     took("inviting everyone", time.perf_counter() - t)
     crowd = [Someone(i, r["join_link"], limits) for i, r in enumerate(rows, 1)]
 
-    most, stop = [0, memory()[1]], asyncio.Event()
+    most, stop = [0], asyncio.Event()
 
     async def watch() -> None:
         while not stop.is_set():
-            used, _ = await asyncio.to_thread(memory)
+            used = await asyncio.to_thread(memory)
             most[0] = max(most[0], used)
             await asyncio.sleep(1)
 
@@ -405,7 +419,7 @@ async def main() -> int:
         "questions asked": len(starts),
         "ai": {k: ai[k] for k in ("questions", "most at once")},
         "requests a second while chatting": round(len(waits.get("a page's request", [])) / max(time.time() - peak, 1), 1),
-        "memory": {"most MB": most[0], "stopped for memory": memory()[1] - most[1]},
+        "memory": {"most MB": most[0], "stopped for memory": stopped(began)},
         "killed": killed,
         "tried again": dict(problems),
         "payments": {"asked": len(waiting), "presses": dict(pressed), "paid": len(paid), "paid twice": sum(n - 1 for n in purposes.values())},
@@ -414,7 +428,15 @@ async def main() -> int:
         "examples": {"leaks": leaks[:3], "lost": lost[:5], "mixed": ai["mixed"][:3]},
     }  # fmt: skip
     print(json.dumps(out, indent=1, ensure_ascii=False))
-    bad = leaks or ai["mixed_count"] or lost or open_tasks or len(paid) != len(waiting) or refused != tried
+    bad = (
+        stopped(began)
+        or leaks
+        or ai["mixed_count"]
+        or lost
+        or open_tasks
+        or len(paid) != len(waiting)
+        or refused != tried
+    )
     return 1 if bad else 0
 
 

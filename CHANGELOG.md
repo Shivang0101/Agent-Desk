@@ -25,6 +25,8 @@ For a company with many people.
 - A worker does 24 things at once instead of 8, and a new agent 10 instead of 3. Agents that still had 3 now have 10.
 - An agent is paused for odd behaviour when it happens with one person several times, not when many people each meet one odd page.
 - The sign-in page holds less memory, and an office of 200 can come in from one address.
+- When the database is gone for a moment, pages say nothing and look again. Before, 200 waiting people could fill the server's memory.
+- A long conversation goes to a provider that can take all of it, when there is one, before one that cannot.
 
 **To update:** merge to `main`; the server follows by itself. The database only gets additions, so `desk back` works.
 

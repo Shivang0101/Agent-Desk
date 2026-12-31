@@ -86,8 +86,8 @@ person and send it yourself, because the site sends no mail. The link lets them 
 
 Under **Teams**, choose who is the manager and who stands in. Under **A fair share for everyone**, set how much AI one person may use in a day.
 
-**How many people?** The server is rarely what stops you. A free AI key is: Groq's and Gemini's free plans together answered about 175 questions
-a day here by calculation. For a real team, enter a paid key. What this size of server carries by itself is in [not-proved-yet.md](not-proved-yet.md).
+**How many people?** The server is rarely what stops you. A free AI key is: Groq's and Gemini's free plans together are enough for
+about 175 questions a day, by calculation. For a real team, enter a paid key. What this size of server carries by itself is in [not-proved-yet.md](not-proved-yet.md).
 
 ## Three switches
 

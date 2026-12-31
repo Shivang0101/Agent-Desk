@@ -68,6 +68,7 @@ export function useGet<T = any>(path: string | null, everyMs = 0) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const latest = useRef(0);
+  const missed = useRef(0);
   const reload = useCallback(async () => {
     if (!path) return;
     const mine = ++latest.current;
@@ -76,11 +77,15 @@ export function useGet<T = any>(path: string | null, everyMs = 0) {
       if (mine === latest.current) {
         setData(d); // an older, slower answer never replaces a newer one
         setError(null);
+        missed.current = 0;
       }
     } catch (e) {
-      if (mine === latest.current) setError((e as Error).message);
+      if (mine !== latest.current) return;
+      // The server was busy for a moment, and the page looks again by itself: nothing to say yet.
+      const passing = everyMs > 0 && e instanceof ApiError && (e.status === 0 || e.status >= 500) && ++missed.current < 3;
+      if (!passing) setError((e as Error).message);
     }
-  }, [path]);
+  }, [path, everyMs]);
   useEffect(() => setData(null), [path]); // never show one conversation under another one's name
   useEffect(() => {
     void reload();

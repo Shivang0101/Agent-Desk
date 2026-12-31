@@ -7,8 +7,11 @@ second list and say how it was shown.
   has never been applied to a real account.
 - **Parts of the small server.** Not shown there: going back a version, a restore, an Arm processor, and many visitors at once. These ran
   in Docker on a machine here, set up by the server's own script.
-- **Whether 1 GB is enough for a crowd.** Here, all parts within 650 MB, about what Ubuntu leaves free, served 20 visitors who played at
-  once and nothing was stopped. The real server has had single visitors only.
+- **A crowd on the real server.** The crowd test below ran on a machine here, with the server's own setup and limits. The real server has had
+  single visitors only, and its processor is another one.
+- **A crowd with a real AI.** The test's AI always answers after about two seconds. A free key would stop such a crowd within minutes.
+- **The pages of 0.10 in a real browser.** Every new page was pressed through by a script that has no screen. How they look on a phone was not seen.
+- **Memories found by their meaning.** The search was tested with made-up vectors, not with Gemini's or OpenAI's. Without them, words are compared.
 - **Razorpay.** Tested against a stand-in written from their documentation, not with real test keys. That
   includes refunds and their webhooks.
 - **How good real AI models are at the work.** The tests use scripted answers. On the real server, Groq's and Gemini's models answered and
@@ -28,10 +31,28 @@ second list and say how it was shown.
 - **Whether the fake requests make people more careful.** They work as built. Nobody was tested with them.
 - **The new screens on Windows.** Version 0.3 ran there. The two workers of 0.6 were tried in Docker on Linux only.
 - **Slack and connected apps.** Tested against stand-ins.
-- **Load.** Nothing was measured on the real server. Say no numbers until there are some.
+- **Load on the real server.** Nothing was measured there. The numbers below are from a machine here.
 
 ## Shown since version 0.3
 
+- **A crowd, with the setup of the small server.** `local/crowd` in December 2026: all parts within 650 MB, two processors, a pretend AI that
+  takes two seconds, and two such questions for each answer. Everyone arrives in the same second and asks at the same time, and one person starts 30 to 100 tasks first.
+
+  | People | Processor | Answer: half within | 19 of 20 within | Most memory |
+  |---|---|---|---|---|
+  | 10 | 2 | 6 s | 6 s | 555 MB |
+  | 50 | 2 | 6 s | 11 s | 566 MB |
+  | 200, worker and database killed in the middle | 2 | 31 s | 76 s | 591 MB |
+  | 20, arriving within 30 s | 0.4 | 14 s | 23 s | 581 MB |
+  | 50, arriving within a minute | 0.4 | 36 s | 44 s | 603 MB |
+
+  The last two rows are for a B2ats v2 that used up its saved processor time: then it gets a fifth of its two processors. In every run nobody
+  saw a word of another person, no question to the AI held the words of two people, no answer or task was lost, and each of 10 payments that
+  were approved by two presses at once went out once.
+- **What the crowd found.** 200 people joining in one second filled the memory; so did a database that vanished while 200 people looked at their pages. An office
+  behind one address was stopped at the door. 50 people waited 21 seconds for an answer that now takes 6. All of it is fixed in 0.10.
+- **From 0.9.1 to 0.10, and back.** On a pretend server, with data, there and back and there again, with work and a payment at each stop. Nothing was
+  lost, and the site answered again after 6 seconds. The tests of 0.9.1 pass on the new tables.
 - **Web search with a real key.** On the public server, *Scout* searched through Tavily three times. It found the newest versions of Python and
   Node.js with the right links, and once read the wrong date from the page.
 - **From 0.8 to 0.9, and back.** On a pretend server, with data. Everything was there each time.
