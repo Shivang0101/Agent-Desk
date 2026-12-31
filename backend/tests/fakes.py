@@ -234,6 +234,14 @@ class MemoryQueue:
         self._out: dict[str, tuple[float, str, int]] = {}
         self._ids = itertools.count()
         self.shift = 0.0
+        self.made = 1
+
+    async def born(self) -> str:
+        return str(self.made)
+
+    def restart(self) -> None:
+        """Everything in it is gone."""
+        self._heap, self._out, self.made = [], {}, self.made + 1
 
     def now(self) -> float:
         return time.monotonic() + self.shift

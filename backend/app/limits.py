@@ -53,7 +53,7 @@ def may_open(limits: Row, host: str) -> bool:
 async def ai_spent_today(tx: Tx, tenant: UUID, agent_id: UUID) -> float:
     return float(
         await tx.value(
-            "SELECT coalesce(sum(cost_usd), 0) FROM usage_events WHERE agent_id = :a AND created_at >= period_start('day', :t)",
+            "SELECT coalesce(sum(cost_usd), 0) FROM usage_events WHERE agent_id = :a AND created_at >= (SELECT period_start('day', :t))",
             a=agent_id,
             t=tenant,
         )

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import threading
+from pathlib import Path
 
 import pytest
 from conftest import World, settings
@@ -112,3 +113,31 @@ async def test_unreadable_messages_are_left_for_the_dead_letter_queue(world: Wor
     await world.queue.send([("not json", 0)])
     [m] = await world.queue.receive(1, 0)
     assert not await world.worker.handle(m) and len(world.queue) == 1
+
+
+async def test_what_a_restarted_queue_has_lost_is_sent_again(world: World):
+    """The small server's queue keeps everything in memory. 28 people waited ten minutes for an answer when it was killed."""
+    owner = await world.workspace()
+    agent = await world.agent(owner)
+    assert await world.worker.new_queue() == 0  # nothing was waiting when the worker started
+    r = await world.api.post("/v1/threads", json={"agent_id": agent["id"]}, headers=owner.everyday())
+    thread = r.json()["id"]
+    await world.api.post(f"/v1/threads/{thread}/messages", json={"text": "hello"}, headers=owner.everyday())
+    assert await relay(world.worker_db, world.queue)
+    world.queue.restart()
+    assert await relay(world.worker_db, world.queue) == 0 and not len(
+        world.queue
+    )  # as far as the outbox knows, it was sent
+    assert await world.worker.new_queue() == 1
+    assert await world.worker.new_queue() == 0  # once is enough
+    world.models.script = [says("Here I am.")]
+    await world.work()
+    assert await world.replies(owner, thread) == ["Here I am."]
+
+
+def test_a_day_begins_once_and_not_for_every_row():
+    """`created_at >= period_start(...)` in a filter is worked out for every row, and the cost of the day is added up at every step."""
+    app = Path(__file__).parents[1] / "app"
+    bare = [f"{f.name}: {line.strip()[:90]}" for f in app.rglob("*.py") for line in f.read_text("utf-8").splitlines()
+            if ">= period_start(" in line and "AS today" not in line]  # fmt: skip
+    assert not bare, "write >= (SELECT period_start(...))"

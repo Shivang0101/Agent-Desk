@@ -29,6 +29,9 @@ class Queue(Protocol):
     async def receive(self, limit: int, wait_s: int) -> list[Message]: ...
     async def delete(self, m: Message) -> None: ...
     async def hide(self, m: Message, seconds: int) -> None: ...
+    async def born(self) -> str:
+        """When this queue was made. ElasticMQ keeps everything in memory, so after a restart it is another one, and empty."""
+        ...
 
 
 class SqsQueue:
@@ -66,3 +69,7 @@ class SqsQueue:
 
     async def hide(self, m: Message, seconds: int) -> None:
         await self._call("change_message_visibility", ReceiptHandle=m.receipt, VisibilityTimeout=seconds)
+
+    async def born(self) -> str:
+        got = await self._call("get_queue_attributes", AttributeNames=["CreatedTimestamp"])
+        return str(got.get("Attributes", {}).get("CreatedTimestamp", ""))

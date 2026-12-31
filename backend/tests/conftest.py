@@ -310,7 +310,9 @@ async def world(dbs: dict[str, Db]) -> AsyncIterator[World]:
         await tx.run(
             "UPDATE sessions SET status = 'cancelled', queued_at = NULL WHERE status IN ('running', 'waiting')"
         )
-        await tx.run("UPDATE sessions SET lease_token = NULL, lease_until = NULL WHERE lease_token IS NOT NULL")
+        await tx.run(
+            "UPDATE sessions SET lease_token = NULL, lease_until = NULL, queued_at = NULL WHERE lease_token IS NOT NULL OR queued_at IS NOT NULL"
+        )
         await tx.run("UPDATE jobs SET state = 'cancelled' WHERE state = 'running'")
         await tx.run("UPDATE check_runs SET state = 'stopped' WHERE state = 'running'")
         await tx.run("DELETE FROM checks_due")

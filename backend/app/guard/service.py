@@ -613,7 +613,7 @@ class Guard:
     async def _searches_today(self, ctx: Ctx) -> int:
         async with self.db.tenant(ctx.tenant_id) as tx:
             return await tx.value(
-                "SELECT count(*) FROM decisions WHERE tool_name = 'web_search' AND exec_started_at >= period_start('day', :t)",
+                "SELECT count(*) FROM decisions WHERE tool_name = 'web_search' AND exec_started_at >= (SELECT period_start('day', :t))",
                 t=ctx.tenant_id,
             )
 

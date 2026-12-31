@@ -48,9 +48,10 @@ async def sees_all(tx: Tx, ctx: Ctx) -> bool:
 async def spent(tx: Tx, currency: str, agent_id: object) -> Row:
     """What counts against the limits, today and this month. agent_id None: all agents together."""
     row = await tx.one(
-        "SELECT coalesce(sum(amount_minor) FILTER (WHERE created_at >= period_start('day', tenant_id)), 0) AS day, "
+        "WITH since AS MATERIALIZED (SELECT period_start('day', id) AS day, period_start('month', id) AS month FROM tenants) "
+        "SELECT coalesce(sum(amount_minor) FILTER (WHERE created_at >= (SELECT day FROM since)), 0) AS day, "
         f"coalesce(sum(amount_minor), 0) AS month FROM payouts WHERE currency = :c AND status IN {COUNTED} "
-        "AND created_at >= period_start('month', tenant_id) AND (CAST(:a AS uuid) IS NULL OR agent_id = :a)",
+        "AND created_at >= (SELECT month FROM since) AND (CAST(:a AS uuid) IS NULL OR agent_id = :a)",
         c=currency,
         a=agent_id,
     )

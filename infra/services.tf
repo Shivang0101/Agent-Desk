@@ -112,7 +112,7 @@ module "service" {
   environment   = each.value.environment
   secrets       = each.value.secrets
   database_user = each.value.database_user == null ? null : "arn:aws:rds-db:${var.region}:${local.account}:dbuser:${aws_db_instance.main.resource_id}/${each.value.database_user}"
-  permissions   = each.key == "worker" ? { queue = { actions = ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"], resource = aws_sqs_queue.jobs.arn } } : {}
+  permissions   = each.key == "worker" ? { queue = { actions = ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes"], resource = aws_sqs_queue.jobs.arn } } : {}
 
   service = contains(local.one_off, each.key) ? null : {
     cluster_arn       = aws_ecs_cluster.main.arn

@@ -515,7 +515,7 @@ async def usage(tx: Tr, who: Who) -> dict[str, Any]:
     since = "FROM usage_events u LEFT JOIN agents a ON a.id = u.agent_id WHERE u.created_at > now() - interval '30 days'"
     return {
         "today_usd": await tx.value(
-            "SELECT coalesce(sum(cost_usd), 0)::float FROM usage_events WHERE created_at >= period_start('day', :t)",
+            "SELECT coalesce(sum(cost_usd), 0)::float FROM usage_events WHERE created_at >= (SELECT period_start('day', :t))",
             t=who.tenant_id,
         ),
         "by_day": await tx.all(
@@ -527,7 +527,7 @@ async def usage(tx: Tr, who: Who) -> dict[str, Any]:
         # How much, never what for. Someone who has left is still in the sum.
         "by_person": await tx.all(
             f"SELECT coalesce(m.display_name, 'someone who left') AS person, sum(u.cost_usd)::float AS cost_usd, count(*) AS calls, "
-            "coalesce(sum(u.cost_usd) FILTER (WHERE u.created_at >= period_start('day', :t)), 0)::float AS today_usd "
+            "coalesce(sum(u.cost_usd) FILTER (WHERE u.created_at >= (SELECT period_start('day', :t))), 0)::float AS today_usd "
             f"{since.replace('WHERE', 'LEFT JOIN members m ON m.id = u.member_id WHERE')} GROUP BY m.id, m.display_name ORDER BY 2 DESC",
             t=who.tenant_id,
         ),

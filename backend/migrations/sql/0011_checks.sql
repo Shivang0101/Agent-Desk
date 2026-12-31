@@ -97,6 +97,12 @@ CREATE TABLE check_settings (
   ran_on date
 );
 
+-- What today cost is added up before every step of every agent, and there are more rows with each answer. With the amount inside the
+-- index Postgres does not have to visit the table. The first of them takes the place of usage_day_idx.
+CREATE INDEX usage_day_cost_idx ON usage_events (tenant_id, created_at) INCLUDE (cost_usd);
+CREATE INDEX usage_agent_cost_idx ON usage_events (agent_id, created_at) INCLUDE (cost_usd);
+DROP INDEX usage_day_idx;
+
 -- Whoever looks after an agent sees and changes its checks: its owner, the managers it was given, and admins.
 CREATE FUNCTION manages_agent(a uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
   SELECT EXISTS (SELECT 1 FROM agents x JOIN members m ON m.id = me() AND m.tenant_id = x.tenant_id AND m.status = 'active'

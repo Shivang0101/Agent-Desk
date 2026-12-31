@@ -43,6 +43,7 @@ class Worker:
         self.st, self.db, self.queue, self.models, self.guard = st, db, queue, models, guard
         self.live = live or Speaker()
         self.fair = (st.person_jobs, st.person_jobs_most)
+        self.queue_born: str | None = None  # not looked yet
         self.handlers: dict[str, Callable[[UUID, dict[str, Any], int], Awaitable[None]]] = {
             "session.wake": self._session,
             "slack.message": self._slack_message,
@@ -170,6 +171,17 @@ class Worker:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(stop.wait(), timeout=seconds)
 
+    async def new_queue(self) -> int:
+        """Did the queue lose what was in it? Also asked when the worker starts, because both may have been away."""
+        born = await self.queue.born()
+        if born == self.queue_born:
+            return 0
+        n = await leases.send_again(self.db)
+        self.queue_born = born
+        if n:
+            log.warning("the queue is a new one; sent again what may have been in it", extra={"count": n})
+        return n
+
     async def games(self) -> int:
         """Let the next visitors of "Rob my agent" in, as soon as others are done."""
         async with self.db.system() as tx:
@@ -196,6 +208,7 @@ class Worker:
             self.every(0.5, "relay", lambda: relay(self.db, self.queue), stop),
             self.every(1, "games", self.games, stop),
             self.every(5, "recover", lambda: leases.recover(self.db), stop),
+            self.every(3, "look at the queue", self.new_queue, stop),
             self.every(2, "let in", lambda: leases.let_in(self.db, self.fair, most=20), stop),
             self.every(2, "jobs", self.jobs, stop),
             self.every(2, "checks", lambda: checks.advance(self.db, self.live), stop),

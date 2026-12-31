@@ -744,7 +744,7 @@ async def all_limits(g: G, who: Who) -> dict[str, Any]:
         agents = await tx.all(
             "SELECT a.id, a.name, a.status, l.tools, l.sites, l.ai_usd_a_day::float AS ai_usd_a_day, l.steps, l.asks, l.updated_at, "
             "m.display_name AS set_by, (SELECT coalesce(sum(u.cost_usd), 0)::float FROM usage_events u WHERE u.agent_id = a.id "
-            "AND u.created_at >= period_start('day', a.tenant_id)) AS ai_usd_today, "
+            "AND u.created_at >= (SELECT period_start('day', a.tenant_id))) AS ai_usd_today, "
             "(SELECT coalesce(array_agg(c.connector_key ORDER BY c.connector_key), '{}') FROM agent_connectors c WHERE c.agent_id = a.id) AS apps, "
             "(SELECT count(*) FROM policy_rules r WHERE r.agent_id = a.id AND r.scope = 'admin') AS rules "
             "FROM agents a LEFT JOIN agent_limits l ON l.agent_id = a.id LEFT JOIN members m ON m.id = l.set_by "

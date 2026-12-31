@@ -140,6 +140,22 @@ async def recover(db: Db) -> int:
     return len(rows)
 
 
+async def send_again(db: Db) -> int:
+    """The queue is a new and empty one. Wake what was woken lately and nobody has begun: its message is gone, and `recover` would
+    only notice after ten minutes. Waking something twice does no harm. Slack's messages go again too; those keep a note of what
+    was done, so none is answered twice."""
+    async with db.system() as tx:
+        rows = await tx.all(
+            "UPDATE sessions SET woken_at = now() WHERE lease_token IS NULL AND queued_at IS NULL AND status IN ('running', 'waiting') "
+            "AND coalesce(woken_at, updated_at) > now() - interval '15 minutes' RETURNING id, tenant_id"
+        )
+        for r in rows:
+            await enqueue(tx, r["tenant_id"], "session.wake", {"session_id": str(r["id"])})
+        return len(rows) + await tx.run(
+            "UPDATE outbox SET published_at = NULL WHERE topic = 'slack.message' AND published_at > now() - interval '15 minutes'"
+        )
+
+
 async def give_up(db: Db, tenant_id: UUID, session_id: UUID, reason: str) -> None:
     """After several crashes on the same session, stop retrying and tell whoever is waiting for it."""
     sorry = "This stopped because of a problem on our side. Nothing after that point was done."
