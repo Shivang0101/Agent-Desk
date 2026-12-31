@@ -12,6 +12,7 @@ from app.domain import ToolResult
 from app.models.types import Models
 from app.sessions import append, create, start_task, wake
 from app.settings import Settings
+from app.tools import place_of
 
 
 class Builtins:
@@ -82,6 +83,7 @@ class Builtins:
                         surface=sess["surface"],
                         chain_id=sess["chain_id"],
                         hop=sess["hop"],
+                        options=place_of(sess),
                     )
                     return ToolResult(
                         content=f"Started (task {task['id']}). Its report will arrive in this conversation."
@@ -94,7 +96,7 @@ class Builtins:
         """Work that starts more work must end somewhere. Counted over an hour, because a conversation can
         last for months."""
         n = await tx.value(
-            "SELECT count(*) FROM sessions WHERE chain_id = :c AND id <> :s AND kind = 'task' "
+            "SELECT count(*) FROM sessions WHERE chain_id = :c AND id <> :s AND kind = 'task' AND NOT options ? 'job_step' "
             "AND created_at > now() - interval '1 hour'",
             c=sess["chain_id"],
             s=sess["id"],
@@ -162,7 +164,7 @@ class Builtins:
             hop=sess["hop"] + 1,
             title=f"Asked by {agent['name']}",
             unattended=True,
-            options={"reply_to": str(sess["id"])},
+            options={"reply_to": str(sess["id"])} | place_of(sess),
         )
         await append(
             tx,
@@ -224,7 +226,7 @@ async def spawn_team(
             hop=sess["hop"] + 1,
             title=text[:120],
             unattended=sess["unattended"],
-            options={"parent_call_id": call_id, "limits": limits, "asked_by": agent["name"]},
+            options={"parent_call_id": call_id, "limits": limits, "asked_by": agent["name"]} | place_of(sess),
         )
         asked = {"text": text, "from_agent": agent["name"], "kind": "request"}
         await append(tx, sess["tenant_id"], child["id"], [("agent_message", asked)])
@@ -256,7 +258,7 @@ async def spawn_helpers(
             hop=sess["hop"],
             title=text[:120],
             unattended=sess["unattended"],
-            options={"parent_call_id": call_id, "limits": limits},
+            options={"parent_call_id": call_id, "limits": limits} | place_of(sess),
         )
         await append(tx, sess["tenant_id"], child["id"], [("note", {"text": text})])
         await wake(tx, sess["tenant_id"], child["id"])

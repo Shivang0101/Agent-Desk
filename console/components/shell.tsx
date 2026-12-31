@@ -84,12 +84,14 @@ function Menu({ path, tour }: { path: string; tour: boolean }) {
       )}
       {item("/", "Agents")}
       {item("/inbox", "Inbox", me.data?.member.unread)}
+      {item("/rooms", "Rooms", me.data?.member.rooms_unread)}
+      {item("/jobs", "Jobs")}
       {item("/work", "Work")}
       <small className="nav-group">Company</small>
       {item("/documents", "Documents")}
       {item("/customers", "Customers")}
       {item("/tickets", "Tickets")}
-      {item("/tasks", "Tasks")}
+      {item("/tasks", "Tasks", me.data?.member.my_steps)}
       {item("/leave", "Leave")}
       <small className="nav-group">Set up</small>
       {item("/lists", "Lists")}

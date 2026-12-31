@@ -30,4 +30,5 @@ ENV PATH=/venv/bin:$PATH PYTHONPATH=/srv PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFE
 # Not root, and nothing here can be changed at run time: on AWS the disk is read-only except /tmp.
 USER 10001:10001
 EXPOSE 8000
-CMD ["uvicorn", "app.api.app:main", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header"]
+# Five seconds at the end, because pages that listen for news stay connected for minutes.
+CMD ["uvicorn", "app.api.app:main", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header", "--timeout-graceful-shutdown", "5"]

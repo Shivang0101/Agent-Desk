@@ -96,7 +96,7 @@ async def agent_for(tx: Tx, who: Person, agent_id: UUID, manage: bool = False) -
 async def thread_for(tx: Tx, who: Person, thread_id: UUID) -> Row:
     """Private threads belong to the person who started them; shared ones to anyone who took part."""
     row = await tx.one(
-        "SELECT * FROM threads t WHERE t.id = :th AND (t.created_by = :m OR (t.surface = 'shared' AND EXISTS "
+        "SELECT * FROM threads t WHERE t.id = :th AND NOT t.room AND (t.created_by = :m OR (t.surface = 'shared' AND EXISTS "
         "(SELECT 1 FROM sessions s WHERE s.thread_id = t.id AND s.requested_by = :m)))",
         th=thread_id,
         m=who.member_id,

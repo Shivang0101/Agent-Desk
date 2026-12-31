@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, Literal, Protocol
 
 import httpx
@@ -25,6 +25,9 @@ class ChatRequest(BaseModel):
     within_s: float | None = None  # give up after this long, for someone who will not wait
     # Told before each model that is asked: which one, and which one just failed. For the person who waits.
     on_try: Callable[[str, str | None], Awaitable[None]] | None = Field(None, exclude=True)
+    # Told the answer so far while it is being written, and "" when it starts again from the beginning. Never needed: the whole
+    # answer comes back at the end as well.
+    on_text: Callable[[str], Awaitable[None]] | None = Field(None, exclude=True)
     # Makes the request fit a model that takes less, and says what was left out. Asked once for each model that is tried.
     fit: Callable[[ChatRequest, int | None], tuple[ChatRequest, dict[str, Any]]] | None = Field(None, exclude=True)
 
@@ -112,6 +115,37 @@ async def post_json(http: httpx.AsyncClient, url: str, **kw: Any) -> dict[str, A
     if not isinstance(data, dict):
         raise ProviderError("the answer is not JSON", temporary=True)
     return data
+
+
+async def stream_json(http: httpx.AsyncClient, url: str, **kw: Any) -> AsyncIterator[dict[str, Any] | None]:
+    """The same, for an answer that comes piece by piece. The last thing is None when the provider said that this was all."""
+    try:
+        async with http.stream("POST", url, **kw) as r:
+            if r.status_code != 200:
+                await r.aread()
+                raise _refusal(r)
+            if "json" in r.headers.get("content-type", ""):  # it does not know pieces, and sent everything at once
+                yield {"whole": json.loads(await r.aread())}
+                return
+            async for text in r.aiter_lines():
+                if not text.startswith("data:"):
+                    continue
+                if (text := text[5:].strip()) == "[DONE]":
+                    yield None
+                    return
+                try:
+                    data = json.loads(text)
+                except ValueError as e:
+                    raise ProviderError("a piece of the answer is not JSON", temporary=True) from e
+                if not isinstance(data, dict):
+                    raise ProviderError("a piece of the answer is in an unknown shape", temporary=True)
+                if data.get("error"):
+                    raise ProviderError(f"it broke off: {str(data['error'])[:200]}", temporary=True)
+                yield data
+    except httpx.HTTPError as e:
+        raise ProviderError(f"{type(e).__name__}: {e}", temporary=True) from e
+    except ValueError as e:
+        raise ProviderError("the answer is not JSON", temporary=True) from e
 
 
 class Models(Protocol):

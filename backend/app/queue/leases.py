@@ -150,12 +150,13 @@ async def give_up(db: Db, tenant_id: UUID, session_id: UUID, reason: str) -> Non
         await close(tx, tenant_id, session_id, reason)
         # A conversation stays open, so the next message goes on from here instead of starting from nothing.
         await set_status(tx, session_id, "idle" if s["kind"] == "chat" else "failed")
-        if await hand_back(tx, s, s["agent"], sorry):
+        if await hand_back(tx, s, s["agent"], sorry, reason):
             return
         if s["thread_id"]:
             await tx.run(
-                "INSERT INTO messages (tenant_id, thread_id, author_kind, author_id, content, session_id) "
-                "VALUES (:t, :th, 'agent', :a, :c, :s)",
+                "INSERT INTO messages (tenant_id, thread_id, author_kind, author_id, content, session_id, asked_by) "
+                "VALUES (:t, :th, 'agent', :a, :c, :s, :m)",
+                m=s["requested_by"] if s["options"].get("room") else None,
                 t=tenant_id,
                 th=s["thread_id"],
                 a=s["agent_id"],

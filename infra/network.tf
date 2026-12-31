@@ -98,7 +98,7 @@ resource "aws_route" "private_out" {
 #
 #   CloudFront -> load balancer -> console, api, guard
 #   worker -> guard
-#   api, guard, worker -> database        api, guard -> cache
+#   api, guard, worker -> database        api, guard, worker -> cache
 #
 # Anything not in this list is refused. In particular the api has no way to reach the guard.
 
@@ -114,6 +114,7 @@ locals {
     database-from-worker       = { to = "database", from = "worker" }
     cache-from-api             = { to = "cache", from = "api" }
     cache-from-guard           = { to = "cache", from = "guard" }
+    cache-from-worker          = { to = "cache", from = "worker" }
   }
 }
 

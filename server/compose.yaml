@@ -122,6 +122,7 @@ services:
       <<: [*common, *db, *models]
       DB_USER: app_worker
       DB_PASSWORD: ${APP_WORKER_PASSWORD:?}
+      CACHE_URL: redis://cache:6379/0 # carries answers to the pages while they are written
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:?}
       GUARD_INTERNAL_URL: http://guard:8000
       QUEUE_URL: http://queue:9324/000000000000/jobs

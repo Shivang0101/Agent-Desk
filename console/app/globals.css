@@ -136,3 +136,12 @@ td select, td input[type="number"] { max-width: 190px; }
 .from { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 6px; font-size: 12px; } .from p { margin: 0; }
 .quote { border-left: 3px solid var(--line); padding-left: 10px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 860px) { .nav-group { display: none; } }
+.line { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); text-decoration: none; }
+.line:last-child { border-bottom: 0; } .line > :first-child { min-width: 0; overflow-wrap: anywhere; } a.line:hover b { text-decoration: underline; }
+.line .btn { padding: 2px 9px; }
+.side-cards { overflow-y: auto; }
+.msg.agent { border-left: 3px solid var(--accent); } .msg.writing { border-style: dashed; }
+.chips { gap: 6px; margin-top: 10px; } .chips + .composer { margin-top: 6px; }
+.chip { border: 1px solid var(--line); background: none; color: var(--ink); border-radius: 999px; padding: 2px 10px; font: inherit; font-size: 12px; cursor: pointer; } .chip:hover { border-color: var(--accent); }
+.plan li { margin: 4px 0; }
+@media (max-width: 860px) { .chip { padding: 7px 12px; } .side-cards { overflow: visible; } }

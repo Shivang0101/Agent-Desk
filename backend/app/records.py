@@ -109,7 +109,7 @@ CUSTOMER = (
 )
 
 
-def _like(text: str) -> str:
+def like(text: str) -> str:
     return "%" + re.sub(r"([\\%_])", r"\\\1", text.strip()) + "%"
 
 
@@ -121,7 +121,7 @@ async def find_customers(tx: Tx, about: str = "", stage: str | None = None, most
         + "WHERE (CAST(:s AS text) IS NULL OR c.stage = :s) AND (:q = '%%' OR c.name ILIKE :q OR c.company ILIKE :q OR c.email ILIKE :q "
         "OR c.phone ILIKE :q OR c.notes ILIKE :q) ORDER BY c.updated_at DESC, c.id LIMIT :n",
         s=stage,
-        q=_like(about),
+        q=like(about),
         n=most,
     )
 
@@ -235,7 +235,7 @@ async def list_tickets(
         "CASE WHEN t.status = 'solved' THEN extract(epoch FROM now() - t.updated_at) ELSE extract(epoch FROM t.updated_at) END, t.number LIMIT :n",
         s=status,
         a=assignee,
-        q=_like(about),
+        q=like(about),
         w=about.strip().lstrip("#"),
         n=most,
     )

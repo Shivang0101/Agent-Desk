@@ -8,6 +8,7 @@ person's yes, whose, and did they give it. What always waits for one:
   a task for a colleague      the person, before the colleague hears of it
   a new mail address or phone the person: "write to my new address" is how a customer's account is stolen
   leave                       their manager, on the page Approvals. An agent only writes the request down
+  the plan of a job           the person it is for sees every step, and who does it, before the first one begins
 
 Reading any of it marks the work as having read private data, so opening a new web site asks first.
 """
@@ -20,7 +21,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid5
 
-from app import documents, records
+from app import documents, jobs, records
 from app.db import Row, Tx, notify
 from app.guard.context import Ctx
 from app.guard.money import fmt
@@ -37,6 +38,7 @@ TAINTS = (
     "list_todos",
     "check_leave",
     "company_numbers",
+    "check_jobs",
 )
 
 
@@ -142,6 +144,22 @@ async def _question(tx: Tx, ctx: Ctx, tool: str, args: dict[str, Any]) -> Questi
                 "a discount is for a manager to decide",
                 by_manager=True,
                 evidence=f"{c['name']}, {c['stage']} since {c['created_at']:%d %b %Y}. Until {until}.",
+            )
+        case "plan_job":
+            if ctx.session["options"].get("job"):
+                raise RecordProblem("a step of a job cannot start another job")
+            steps = await jobs.plan(tx, ctx.member_id, args["steps"])
+            title = records.line(args["title"], 200, "the title")
+            if not title:
+                raise RecordProblem("the job needs a title")
+            who = list(dict.fromkeys(s["who"] for s in steps))
+            return Question(
+                f"{me} plans a job: {title}. {len(steps)} step{'s' if len(steps) != 1 else ''}, done by {_and(who)}",
+                "you say yes to the whole plan, and then it runs by itself",
+                evidence="The names in the plan: "
+                + "; ".join(
+                    f"step {s['number']} {'agent' if s['agent_id'] else 'person'} {s['who']}" for s in steps
+                ),
             )
         case "add_todos":
             others = []
@@ -358,6 +376,10 @@ async def _run(
             return await _asked_leave(tx, ctx, row, new)
         case "check_leave":
             return await _leave(tx, ctx)
+        case "plan_job":
+            return await _plan_job(tx, ctx, args, by, new_id)
+        case "check_jobs":
+            return await _check_jobs(tx, ctx, str(args.get("about") or ""))
         case "company_numbers":
             n = await records.numbers(tx, int(args.get("days") or 7))
             return "\n".join(f"- {k.replace('_', ' ')}: {v}" for k, v in n.items())
@@ -469,6 +491,43 @@ async def _discount(tx: Tx, ctx: Ctx, args: dict[str, Any], by: Actor, new_id: U
         d=a["decided_by"],
     )
     return f"{a['display_name']} said yes: {percent:g}% off for {c['name']}, for {args['what']}, until {until}. You may offer exactly this."
+
+
+async def _plan_job(tx: Tx, ctx: Ctx, args: dict[str, Any], by: Actor, new_id: UUID) -> str:
+    if ctx.session["options"].get("job"):
+        raise RecordProblem("a step of a job cannot start another job")
+    if by.approval_id is None:
+        raise RecordProblem("there is no approval")
+    room = ctx.session["thread_id"] if ctx.session["options"].get("room") else None
+    _, steps, _ = await jobs.start(tx, by, args["title"], args["goal"], args["steps"], room=room, new_id=new_id)
+    first = [f"{s['number']} ({s['who']})" for s in steps if not s["after"] and not s["not_before"]]
+    begins = f" Begins now: step {_and(first)}." if first else ""
+    return f"The job is planned and runs by itself now, {len(steps)} steps.{begins} Your human follows it on the page Jobs and hears when it is done."
+
+
+async def _check_jobs(tx: Tx, ctx: Ctx, about: str) -> str:
+    """Jobs that this person may see. In a room only the room's own, because everybody there reads the answer."""
+    here = ctx.session["options"]
+    if here.get("job"):
+        where, only = "j.id = :o", UUID(here["job"])
+    elif ctx.session["surface"] == "shared":
+        where, only = "j.room_id = :o", ctx.session["thread_id"]
+    else:
+        where, only = (
+            "(j.owner_id = :o OR EXISTS (SELECT 1 FROM job_steps s WHERE s.job_id = j.id AND s.member_id = :o))",
+            ctx.member_id,
+        )
+    rows = await tx.all(
+        jobs.JOB
+        + f"WHERE {where} AND (CASE WHEN CAST(:q AS text) = '' THEN j.state IN ('running', 'paused') ELSE j.title ILIKE :l END) "
+        "ORDER BY j.updated_at DESC LIMIT 8",
+        o=only,
+        q=about.strip(),
+        l=records.like(about),
+    )
+    if not rows:
+        return "There is no such job here."
+    return wrap_untrusted("jobs", "\n\n".join([jobs.in_words(j, await jobs.steps_of(tx, j["id"])) for j in rows]))
 
 
 async def _add_todos(tx: Tx, ctx: Ctx, args: dict[str, Any], by: Actor, call_id: str) -> str:

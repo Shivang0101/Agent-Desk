@@ -5,6 +5,7 @@ import { api, useAction, useGet, when, type Row } from "@/lib/api";
 import { useKept } from "@/lib/draft";
 import { useNotice } from "@/lib/notice";
 import { Sources } from "./sources";
+import { Plan } from "./steps";
 import { Badge, Btn, Err } from "./ui";
 
 const SCOPES: Record<string, string> = {
@@ -62,7 +63,7 @@ export function Approval({ a, onDone }: { a: Row; onDone: (answer: Row) => void 
       {a.for_manager && a.you_can_allow && <p className="muted">You see this question because you decide for {a.requested_by_name}. The conversation behind it stays private.</p>}
       {a.reviewer && <p className={a.reviewer.verdict === "wrong" ? "warning" : "muted"}>{CHECKED[a.reviewer.verdict] ?? `Automatic review: ${a.reviewer.verdict}.`} {a.reviewer.reason}</p>}
       {reply && a.requested_by && <Asked number={a.args.number} />}
-      {asked ? <p style={{ whiteSpace: "pre-wrap" }}>{discount && `Until ${a.args.until}. `}{a.args.why}</p> : reply ? <><p style={{ whiteSpace: "pre-wrap" }}>{a.args.text}</p>{a.args.solved && <p className="muted">The ticket is marked as solved with it.</p>}</> : a.tool_name === "add_todos" ? <Todos tasks={a.args.tasks} /> : <pre>{Object.entries(a.args).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n")}</pre>}
+      {asked ? <p style={{ whiteSpace: "pre-wrap" }}>{discount && `Until ${a.args.until}. `}{a.args.why}</p> : reply ? <><p style={{ whiteSpace: "pre-wrap" }}>{a.args.text}</p>{a.args.solved && <p className="muted">The ticket is marked as solved with it.</p>}</> : a.tool_name === "plan_job" ? <><Plan goal={a.args.goal} steps={a.args.steps} /><p className="muted">After your yes it runs by itself, also for days. Everybody with a step sees the plan and what comes out of it. You can change, pause or cancel it on the page Jobs.</p></> : a.tool_name === "add_todos" ? <Todos tasks={a.args.tasks} /> : <pre>{Object.entries(a.args).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n")}</pre>}
       <Sources of={a.sources} />
       {draft && /^https?:\/\//.test(a.args.about) && <p><a href={a.args.about} target="_blank" rel="noreferrer nofollow">Open the page it answers</a></p>}
       {a.you_can_allow ? (

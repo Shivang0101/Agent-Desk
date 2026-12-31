@@ -32,7 +32,7 @@ from app.safety.netguard import guarded_client, host_of
 from app.safety.redaction import redact
 from app.sessions import append, wake
 from app.settings import Settings
-from app.tools import ALL, BY_NAME, destination, looks_like_money, never_allowed
+from app.tools import ALL, BY_NAME, destination, looks_like_money, never_allowed, private_here
 from app.usage import record_usage
 
 log = logging.getLogger(__name__)
@@ -212,6 +212,9 @@ class Guard:
                 else f"there is no tool called '{call.tool}' here"
             )
             return Decision(Effect.DENY, "unavailable", why), facts
+        if spec.name in private_here(ctx.session):
+            where = "in a job" if ctx.session["options"].get("job") else "where others read along"
+            return Decision(Effect.DENY, "privacy", f"{spec.name} is not there {where}"), facts
         if why := self._outside_limits(ctx, spec.name, call.args):
             source = "agent limit" if not limits.may_use(ctx.limits, spec.name) else "site limit"
             return Decision(Effect.DENY, source, why), facts
@@ -409,7 +412,12 @@ class Guard:
             else scopes_offered(spec.risk, ctx.session),
             fm=manager,
             no=d.reason[:500],
-            e=datetime.now(UTC) + timedelta(seconds=self.st.approval_ttl_s),
+            e=datetime.now(UTC)
+            + timedelta(
+                seconds=self.st.step_approval_ttl_s
+                if ctx.session["options"].get("job")
+                else self.st.approval_ttl_s
+            ),
         )
         who = (
             "SELECT member_id FROM approvers"

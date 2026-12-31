@@ -55,6 +55,14 @@ async def places(tx: Tx, ctx: Ctx) -> list[Place]:
         f"WHERE s.chain_id = :c AND d.exec_state = 'done' AND d.result->>'is_error' = 'false' AND {OUTSIDE} ORDER BY d.created_at",
         c=ctx.session["chain_id"],
     )
+    planned = await tx.all(  # in a job, the plan and what people wrote into it
+        "SELECT CASE WHEN j.agent_id IS NULL THEN 'person' ELSE 'unclear' END AS kind, 'the plan of the job' AS name, "
+        "concat_ws(' ; ', j.title, j.goal, (SELECT string_agg(concat_ws(' ; ', s.title, s.details), ' ; ') FROM job_steps s WHERE s.job_id = j.id)) "
+        "AS text, j.created_at AS at FROM jobs j WHERE j.id = :c UNION ALL "
+        "SELECT 'person', concat(m.display_name, ', in a step of the job'), s.result, s.finished_at FROM job_steps s "
+        "JOIN members m ON m.id = s.finished_by WHERE s.job_id = :c AND s.agent_id IS NULL AND s.result <> ''",
+        c=ctx.session["chain_id"],
+    )
     kept = await tx.all(
         "SELECT e.payload->>'name' AS tool, e.payload->>'content' AS text, e.created_at AS at FROM events e JOIN sessions s ON s.id = e.session_id "
         "WHERE s.chain_id = :c AND e.type = 'tool_result' AND e.payload->>'name' IN ('read_list', 'search_memory', 'load_skill', 'list_payments') "
@@ -70,6 +78,7 @@ async def places(tx: Tx, ctx: Ctx) -> list[Place]:
         )
         for r in written
     ]
+    out += [Place(**r) for r in planned]
     out += [Place("outside", _fenced(r["tool"], r["text"]), r["text"], r["at"]) for r in read]
     words = {
         "read_list": "a list an agent keeps",

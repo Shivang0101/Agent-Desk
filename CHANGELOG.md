@@ -1,5 +1,30 @@
 # What changed
 
+## 0.12
+
+Work that takes days, and rooms where several people and agents talk.
+
+**New**
+
+- **Jobs.** An agent, or you by hand, turns a big request into steps with owners. Steps can wait for each other or for a day. You approve the plan before anything starts.
+  Agents do their steps by themselves, people press *Done* on theirs. A job goes on after a restart and does no step twice. When a step fails, the job waits for you: try
+  again, change it, skip it or stop.
+- **Rooms.** Several people and agents in one chat. `@Name` calls an agent, and an agent can call another one a few times in a row. Only the people in the room can read it. An open
+  room can be walked into by any colleague.
+- **Live answers.** Words appear while the AI writes them. When an AI breaks off in the middle and another one takes over, the unfinished text is replaced, not continued.
+- Front Desk, People and Operations can plan jobs.
+
+**Changed**
+
+- In a room, agents have no tools that read private things: memory, earlier chats, your own lists, tasks and leave.
+- Someone who leaves the company hands their jobs and rooms to their manager, and their open steps are shown as failed instead of waiting for ever.
+- The worker reads and writes Valkey as well. If Valkey is down, answers still arrive, in one piece as before.
+- Work goes to the queue ten pieces at a time. One at a time held up a crowd.
+- The api and the guard need 23 MB less memory each while no app is connected.
+- A version that still runs while an update changes the tables says "try again" instead of failing.
+
+**To update:** merge to `main`; the server follows by itself. The database only gets additions, so `desk back` works. Going back hides jobs and rooms, and keeps them.
+
 ## 0.11
 
 What a company knows and keeps, and a team of agents that works with it.

@@ -72,12 +72,19 @@ There is no mailbox in Agent Desk. *Instead:* connecting one, which makes every 
 SQS can keep groups apart, but not say "two at a time for each person, more when nobody waits". So the queue only wakes workers, and Postgres decides who is
 next. *Cost:* one more query each time a piece of work starts and ends.
 
-### Asking every second and a half, not streaming
-The console asks for news. *Instead:* a live stream, which needs long connections, a message bus between servers, and
-care at every deploy. *Cost:* answers appear in one piece, up to one and a half seconds late.
+### Live words that nobody depends on
+Words are sent to the page while the AI writes them, and thrown away. The saved message is the answer. *Instead:* saving each piece, so that a page could pick up where it stopped, which would write to the database
+hundreds of times for one answer. *Cost:* somebody who opens the page in the middle sees the text from the next third of a second on, and an update of the site breaks the stream for a moment. The page then asks every second and a half, as it did before 0.12.
 
-### Valkey for rate limits, and only that
-Several servers must share one count. If Valkey is down, each server counts for itself: looser limits, no outage.
+### Jobs in Postgres, not in a workflow engine
+Temporal and its like do this for a living. They are one more server to run, and this one has 1 GB. The agents' sessions already survive a crash, because they are replayed from events, so a job only has to start them in the right
+order. *Cost:* steps cannot loop or branch, and a job has at most 30 of them.
+
+### An agent in a room knows less than in a chat
+It could be told to keep private things to itself. Models do not do that reliably, so it does not get them. *Cost:* "how many days of leave do I have?" is not answered in a room; ask it in your own chat.
+
+### Valkey for what may be lost
+It counts for the rate limits, because several servers must share one count, and it passes on live words. Nothing that must not be lost is in it. If it is down, each server counts for itself and answers come in one piece: no outage.
 Valkey is the open-source continuation of Redis, and the smaller machine on AWS costs less with it.
 
 ### Next.js for the console

@@ -12,8 +12,16 @@
 5. The worker reads all events of the session and replays them (`fold` in `app/sessions.py`). That gives what the
    model should see and what still has to be done. Nothing else is remembered between steps.
 6. It asks the model, saves the answer as an event, and carries out the tools the model asked for.
-7. When the model answers without asking for a tool, the answer is saved as a message. The console, which looks
-   every one and a half seconds while an agent is working, shows it.
+7. When the model answers without asking for a tool, the answer is saved as a message. The console, which holds
+   a line open while an agent is working, shows it (see *Words as they are written*).
+
+### Words as they are written
+
+The worker asks the AI for a stream. About three times a second it sends what it has so far to Valkey, and the api passes it on to the pages that are open on this chat (`app/live.py`).
+
+These words are only for the eye. Nothing is decided by them and nothing is saved from them: the answer is the message in the database, as before. That keeps the
+hard part simple. When a word gets lost, the message still arrives. When an AI breaks off, the page is told to forget the unfinished text. When Valkey is down, the pages go back to asking every
+one and a half seconds. The api checks again every 30 seconds whether the reader still may read, and at once when somebody was taken out of a room.
 
 ### When many people ask at once
 
@@ -109,6 +117,30 @@ Leave goes to the manager, or the stand-in. While somebody is on approved leave,
 *Front Desk* has the tool `ask_team`. Each part becomes a piece of work of its own, for another agent, with that agent's limits and tools; Front Desk waits until all have answered. One request can
 be split into six parts, passed on three times and handed out twenty times in an hour, so agents cannot send each other round in circles. Nothing gets easier by asking a colleague: what any of them
 read counts for all, so when Knowledge opened a page from outside, Front Desk has to ask before it sends something to a new site.
+
+## A job that runs for days
+
+A job is a row in `jobs` and a few in `job_steps`. No program stays awake for it. Every two seconds a worker looks which steps are due (`advance` in `app/jobs.py`) and starts them: for an
+agent's step, one transaction writes "this step is being done", creates the agent's session and puts the work in the outbox. All of it happens or nothing does.
+
+When the agent has finished, the transaction that saves its answer also marks the step as done. So there is no moment in which a crash could leave an answer without a finished step, or a finished step without an answer.
+What happens inside a step is safe by the same rules as any other work: a tool that must not run twice does not.
+
+- **Who plans.** An agent proposes with `plan_job`, and that always asks. Postgres refuses a job from an agent when no person allowed a plan of theirs, and the guard compares the plan with what was on the screen. A plan made by hand needs no second yes.
+- **Whose hands.** Each step runs with the rights of the person whose job it is, never with more. A payment in a step still needs an approver.
+- **People.** A person's step appears on their *Tasks* page. They see the job's plan, get a reminder once a day when it is late, and see what the steps before theirs came to, but nothing of the owner's chats.
+- **When a step fails**, those after it wait and the owner is told. An agent that could not do its step says so, and that counts as failed, not as done.
+- **Someone leaves.** The job goes to their manager, or to an admin. It stands still until the new owner lets it go on, because the yes was the other person's. Steps that waited for whoever left are shown as failed.
+
+## A room for several people
+
+A room is a chat with members. Each agent has one session for each person who calls it there, because an agent always works for somebody: with that person's rights, and on that person's share of the AI money.
+What the others wrote is shown to it as text from other people, fenced like a web page, so a colleague cannot give your agent an order.
+
+An answer in a room is read by everyone there. That is why an agent called from a room gets nothing private (`PRIVATE` in `app/tools.py`): no memory of the person, no earlier chats, no lists, own tasks or leave. The tools are not offered, and
+the guard refuses them when the worker asks anyway.
+
+An agent may call another one by name. After three such calls in a row a person has to say something, so that they cannot go on among themselves.
 
 ## What the checker does
 

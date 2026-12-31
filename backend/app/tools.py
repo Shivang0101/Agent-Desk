@@ -462,6 +462,40 @@ ALL: list[ToolSpec] = [
         who=S,
     ),
     _record(
+        "plan_job",
+        Risk.WRITE,
+        "Plan work that has several steps, takes days or needs several people, such as an onboarding. Each step has one who does it: a "
+        "colleague, me for your human, or an agent. Your human sees the whole plan and says yes; then it runs by itself, also for days. "
+        "Everybody with a step reads the results, so put nothing private in it.",
+        ["title", "goal", "steps"],
+        always_asks=True,
+        title=S,
+        goal=_s("what is true when the job is done, with every name and date the steps need"),
+        steps={
+            "type": "array",
+            "items": obj(
+                ["title", "who"],
+                title=S,
+                who=_s("a colleague's name, me, or an agent's name"),
+                details=_s("what exactly to do, and what to bring back"),
+                after={
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "numbers of the steps that must be over first; the first step is 1. Left out: it can begin at once",
+                },
+                not_before=_s("the first day or time, as 2027-01-31 or 2027-01-31 14:00"),
+                due=_s("the last day, as 2027-01-31"),
+            ),
+        },
+    ),
+    _record(
+        "check_jobs",
+        Risk.READ,
+        "See how jobs are going, step by step, with their results. Without `about`: the ones that are running.",
+        [],
+        about=_s("words from the title"),
+    ),
+    _record(
         "request_leave",
         Risk.WRITE,
         "Ask for days off for your human. Their manager decides; you cannot approve it.",
@@ -486,6 +520,29 @@ ALL: list[ToolSpec] = [
     ),
 ]
 BY_NAME = {t.name: t for t in ALL}
+# What belongs to one person, and so is not there where others read along. The worker does not offer it and the guard refuses it.
+PRIVATE = frozenset(
+    ("remember", "search_memory", "search_chats", "save_to_list", "read_list", "list_payments")
+    + ("check_leave", "request_leave", "list_todos", "update_todo")
+)
+
+
+def private_here(sess: dict[str, Any]) -> frozenset[str]:
+    """The tools that this piece of work does not have because of where it is."""
+    if sess["surface"] != "shared":
+        return frozenset()
+    if sess["options"].get("room"):
+        return PRIVATE
+    if sess["options"].get("job"):  # a step of a job starts no work beside it: the plan is what people said yes to
+        return PRIVATE | {"start_task", "plan_job"}
+    return PRIVATE | {"draft_message", "plan_job"}  # a channel in Slack, where nobody can press a button
+
+
+def place_of(sess: dict[str, Any]) -> dict[str, Any]:
+    """What work that is started from here has to know about where it is."""
+    return {k: v for k, v in sess["options"].items() if k in ("room", "job")}
+
+
 # Opened to an agent by name, never by leaving its limits empty: an agent that nobody thought about does not read the customers.
 BY_INVITATION = frozenset(t.name for t in ALL if t.source == "records")
 

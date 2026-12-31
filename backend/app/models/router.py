@@ -93,6 +93,7 @@ def _advice(last: dict[str, ProviderError]) -> str:
 class ModelRouter:
     def __init__(self, st: Settings, http: httpx.AsyncClient | None = None) -> None:
         self.st, self.http = st, http or httpx.AsyncClient()
+        self.whole: set[str] = set()  # models that refused to send an answer piece by piece
         self.rests: dict[str, tuple[float, int]] = {}  # model: (until when, how often it failed in a row)
 
     def _key(self, provider: str) -> str:
@@ -159,6 +160,8 @@ class ModelRouter:
                     resp = await self._ask(task, provider, model, req, attempt, left)
                 except ProviderError as e:
                     log.warning("model call failed", extra={"model": name, "error": str(e)[:300]})
+                    if req.on_text:
+                        await req.on_text("")  # the next one starts from the beginning
                     failures.append(f"{name}: {e}")
                     last[name], failed = e, name
                     self._rest(name, e)
@@ -219,18 +222,35 @@ class ModelRouter:
         extra = load("models.yaml")["models"].get(name, {}).get("extra", {})
         most = left if left is not None else float(self.st.model_timeout_s)
         timeout = min(most, conf.get("timeout_s", most) * attempt)
+
+        async def once(req: ChatRequest) -> ChatResponse:
+            with span("model", model=name, task=task):
+                if conf["kind"] == "anthropic":
+                    return await anthropic.complete(self.http, conf, key, model, req, timeout, extra)
+                return await openai_compat.complete(self.http, provider, conf, key, model, req, timeout, extra)
+
+        in_one = req.model_copy(update={"on_text": None})
         try:
             # The whole answer in this time: httpx alone would start counting again with every byte.
             async with asyncio.timeout(timeout):
-                with span("model", model=name, task=task):
-                    if conf["kind"] == "anthropic":
-                        resp = await anthropic.complete(self.http, conf, key, model, req, timeout, extra)
-                    else:
-                        resp = await openai_compat.complete(
-                            self.http, provider, conf, key, model, req, timeout, extra
-                        )
+                try:
+                    resp = await once(in_one if name in self.whole else req)
+                except ProviderError as e:
+                    if e.status not in (400, 422) or not req.on_text or name in self.whole:
+                        raise
+                    resp = await once(in_one)  # it may not know how to send pieces. If this works, that was it
+                    self.whole.add(name)
         except TimeoutError:
             raise ProviderError(f"no answer within {timeout:.0f} seconds", temporary=True) from None
+        if req.on_text and not (
+            resp.usage.tokens_in or resp.usage.tokens_out
+        ):  # never $0 because a number was missing
+            asked = (
+                len(req.system)
+                + sum(len(m.content) + len(str(m.tool_calls)) for m in req.messages)
+                + len(str(req.tools))
+            )
+            resp.usage = Usage(tokens_in=asked // 3 + 1, tokens_out=len(resp.text + str(resp.tool_calls)) // 3 + 1)
         resp.usage.cost_usd, resp.usage.price_known = price(provider, model, resp.usage)
         if not resp.usage.price_known:
             log.warning("no price for this model; charging the highest known price", extra={"model": name})

@@ -48,7 +48,9 @@ class WorkspaceIn(BaseModel):
 async def me(tx: Tr, who: Who, request: Request) -> dict[str, Any]:
     m = await tx.one(
         "SELECT id, display_name, role, timezone, away_until, memory_on, (SELECT name FROM teams t WHERE t.id = members.team_id) AS team, (SELECT count(*) FROM notifications n WHERE n.member_id = members.id AND n.read_at IS NULL) "
-        "AS unread FROM members WHERE id = :m",
+        "AS unread, (SELECT count(*) FROM room_people p WHERE p.member_id = members.id AND EXISTS (SELECT 1 FROM messages x WHERE x.thread_id = p.room_id "
+        "AND x.created_at > p.read_at)) AS rooms_unread, (SELECT count(*) FROM job_steps s JOIN jobs j ON j.id = s.job_id AND j.state IN ('running', 'paused') "
+        "WHERE s.member_id = members.id AND s.state = 'doing') AS my_steps FROM members WHERE id = :m",
         m=who.member_id,
     )
     t = await tx.one(

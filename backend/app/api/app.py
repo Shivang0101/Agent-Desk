@@ -15,8 +15,9 @@ from fastapi import FastAPI, HTTPException, Request
 from starlette.routing import Route
 
 from app import documents, records, slack_in
-from app.api import agents, company, mcp_server, practice, work, workspace
+from app.api import agents, company, jobs, mcp_server, practice, rooms, work, workspace
 from app.db import Db, J, make_engine
+from app.live import Listeners, Speaker, connect
 from app.settings import Settings, get_settings
 from app.web import auth
 from app.web.http import setup
@@ -33,8 +34,10 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        async with srv.session_manager.run():
-            yield
+        yield
+        await mcp.close()
+        await app.state.listeners.close()
+        await app.state.live.close()
         await db.close()
 
     app = FastAPI(
@@ -47,9 +50,19 @@ def create_app(
     app.state.st, app.state.db = st, db
     app.state.verifier = verifier or auth.TokenVerifier(st.oidc_issuer, st.oidc_client_id, st.oidc_jwks_url)
     app.state.limiter = Limiter(redis if redis is not None else connect_cache(st.cache_url))
+    app.state.live = Speaker(connect_cache(st.cache_url))
+    app.state.listeners = Listeners(connect(st.cache_url), st.live_pages if st.live_answers else 0)
     setup(app, larger={"/v1/documents": documents.LARGEST})
     app.add_exception_handler(records.RecordProblem, company.refused)
-    for r in (agents.router, work.router, workspace.router, practice.router, company.router):
+    for r in (
+        agents.router,
+        work.router,
+        workspace.router,
+        practice.router,
+        company.router,
+        rooms.router,
+        jobs.router,
+    ):
         app.include_router(r)
 
     @app.post("/v1/webhooks/slack")
@@ -83,10 +96,9 @@ def create_app(
             await tx.value("SELECT 1")
         return {"status": "ok"}
 
-    srv = mcp_server.build(db, st.app_name)
     # Two exact addresses and not a mount: a mount answers /mcp with a redirect, which would point at this
     # container's own name instead of the public address.
-    mcp = mcp_server.McpApp(app, srv)
+    mcp = mcp_server.McpApp(app, db, st.app_name)
     app.router.routes += [Route(p, mcp) for p in ("/mcp", "/mcp/")]
     return app
 

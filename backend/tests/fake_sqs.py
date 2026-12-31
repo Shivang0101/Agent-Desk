@@ -33,6 +33,9 @@ def handler(store: Store) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
             self.wfile.write(body)
 
+        def SendMessageBatch(self, q: dict[str, Any]) -> dict[str, Any]:
+            return {"Successful": [{"Id": e["Id"], **self.SendMessage(e)} for e in q["Entries"]], "Failed": []}
+
         def SendMessage(self, q: dict[str, Any]) -> dict[str, Any]:
             import hashlib
 

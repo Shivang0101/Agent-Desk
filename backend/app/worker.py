@@ -16,10 +16,11 @@ from uuid import UUID
 
 import httpx
 
-from app import documents, memory, schedules, slack_in
+from app import documents, jobs, memory, schedules, slack_in
 from app.db import Db, make_engine
 from app.engine.engine import Run
 from app.engine.guard_client import GuardClient
+from app.live import Speaker
 from app.models.router import ModelRouter
 from app.models.types import Models
 from app.queue import leases
@@ -28,6 +29,7 @@ from app.queue.sqs import VISIBILITY_S, Message, Queue, SqsQueue
 from app.sessions import LostRace
 from app.settings import Settings, get_settings
 from app.web.logging import configure_logging
+from app.web.ratelimit import connect_cache
 from app.web.telemetry import configure_tracing, span
 
 log = logging.getLogger(__name__)
@@ -35,8 +37,11 @@ MAX_ATTEMPTS = 5  # after this many failures the queue moves a message to the de
 
 
 class Worker:
-    def __init__(self, st: Settings, db: Db, queue: Queue, models: Models, guard: GuardClient) -> None:
+    def __init__(
+        self, st: Settings, db: Db, queue: Queue, models: Models, guard: GuardClient, live: Speaker | None = None
+    ) -> None:
         self.st, self.db, self.queue, self.models, self.guard = st, db, queue, models, guard
+        self.live = live or Speaker()
         self.fair = (st.person_jobs, st.person_jobs_most)
         self.handlers: dict[str, Callable[[UUID, dict[str, Any], int], Awaitable[None]]] = {
             "session.wake": self._session,
@@ -79,7 +84,9 @@ class Worker:
         lease = await leases.acquire(self.db, tenant, sid, self.st.session_lease_s, self.fair)
         if not isinstance(lease, UUID):
             return  # "full" keeps its place in the database, and is woken when there is room
-        run = asyncio.create_task(Run(self.st, self.db, self.models, self.guard, tenant, sid, lease).go())
+        run = asyncio.create_task(
+            Run(self.st, self.db, self.models, self.guard, tenant, sid, lease, self.live).go()
+        )
         beat = asyncio.create_task(self._heartbeat(tenant, sid, lease))
         try:
             finished, _ = await asyncio.wait({run, beat}, return_when=asyncio.FIRST_COMPLETED)
@@ -156,7 +163,7 @@ class Worker:
         while not stop.is_set():
             again = False
             try:
-                again = bool(await job()) and name in ("relay", "read documents")
+                again = bool(await job()) and name in ("relay", "read documents", "jobs")
             except Exception:  # noqa: BLE001
                 log.exception("background job failed", extra={"job": name})
             if not again:
@@ -169,6 +176,10 @@ class Worker:
             return await tx.value(
                 "SELECT let_games_in(:n, :s)", n=self.st.robbery_at_once, s=self.st.robbery_longest_s
             )
+
+    async def jobs(self) -> int:
+        """Begin the steps of jobs whose time has come (app/jobs.py)."""
+        return await jobs.advance(self.db, self.live)
 
     async def tidy(self) -> int:
         """Delete bookkeeping that is no longer needed. History (events, audit) is kept."""
@@ -186,6 +197,7 @@ class Worker:
             self.every(1, "games", self.games, stop),
             self.every(5, "recover", lambda: leases.recover(self.db), stop),
             self.every(2, "let in", lambda: leases.let_in(self.db, self.fair, most=20), stop),
+            self.every(2, "jobs", self.jobs, stop),
             self.every(60, "embed", lambda: memory.embed_new(self.db, self.models), stop),
             self.every(2, "read documents", lambda: documents.read_new(self.db), stop),
             self.every(20, "embed documents", lambda: documents.embed_new(self.db, self.models), stop),
@@ -202,10 +214,11 @@ async def main() -> None:
     stop = asyncio.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
-    db = Db(make_engine(st))
+    db, live = Db(make_engine(st)), Speaker(connect_cache(st.cache_url))
     async with httpx.AsyncClient() as http:
         log.info("worker started")
-        await Worker(st, db, SqsQueue(st), ModelRouter(st, http), GuardClient(st)).run(stop)
+        await Worker(st, db, SqsQueue(st), ModelRouter(st, http), GuardClient(st), live).run(stop)
+    await live.close()
     await db.close()
 
 

@@ -2,28 +2,33 @@
 
 The caller signs in with an API key and acts as that key's owner, with the same limits and approvals.
 There is deliberately no tool for approving.
+
+The MCP library is loaded with the first call and not before. It takes 24 MB, and most installations never use this door.
 """
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
-from mcp.server import MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
-from mcp.server.transport_security import TransportSecuritySettings
 
 from app import sessions
 from app.api.deps import VISIBLE, authenticate
 from app.db import Db, Row, Tx
 from app.domain import Person
 
+if TYPE_CHECKING:
+    from mcp.server import MCPServer
+
 _who: contextvars.ContextVar[Person] = contextvars.ContextVar("mcp_person")
 
 
 async def _agent(tx: Tx, name: str) -> Row:
+    from mcp.server.mcpserver.exceptions import ToolError
+
     who = _who.get()
     row = await tx.one(
         VISIBLE + "AND lower(a.name) = lower(:n) AND a.status = 'active'",
@@ -37,6 +42,9 @@ async def _agent(tx: Tx, name: str) -> Row:
 
 
 def build(db: Db, name: str) -> MCPServer:
+    from mcp.server import MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError
+
     srv = MCPServer(
         name,
         instructions="Give work to the AI agents of this workspace. They may need a person's approval before acting; get_task shows that.",
@@ -101,15 +109,44 @@ def build(db: Db, name: str) -> MCPServer:
 class McpApp:
     """Finds out who is calling before the MCP library sees the request."""
 
-    def __init__(self, api: Any, srv: MCPServer) -> None:
-        self.api = api
+    def __init__(self, api: Any, db: Db, name: str) -> None:
+        self.api, self.db, self.name = api, db, name
+        self.inner: Any = None
+        self.starting, self.stop = asyncio.Lock(), asyncio.Event()
+        self.task: asyncio.Task[None] | None = None
+
+    async def _run(self, ready: asyncio.Event) -> None:
+        """Holds the library's own background work open until the api ends."""
+        from mcp.server.transport_security import TransportSecuritySettings
+
+        srv = build(self.db, self.name)
         # No cookies are involved and every call carries a key, so the browser-only host check adds nothing.
-        self.inner = srv.streamable_http_app(
+        inner = srv.streamable_http_app(
             streamable_http_path="/",
             stateless_http=True,
             json_response=True,
             transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
         )
+        async with srv.session_manager.run():
+            self.inner = inner
+            ready.set()
+            await self.stop.wait()
+
+    async def _start(self) -> None:
+        async with self.starting:
+            if self.inner is None:
+                ready = asyncio.Event()
+                self.task = asyncio.create_task(self._run(ready))
+                waiting = asyncio.create_task(ready.wait())
+                await asyncio.wait({self.task, waiting}, return_when=asyncio.FIRST_COMPLETED)
+                if not ready.is_set():
+                    waiting.cancel()
+                    self.task.result()  # it did not start: say why
+
+    async def close(self) -> None:
+        self.stop.set()
+        if self.task:
+            await asyncio.wait({self.task}, timeout=5)
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         if scope["type"] != "http":
@@ -132,6 +169,8 @@ class McpApp:
             )
             await send({"type": "http.response.body", "body": json.dumps({"error": e.detail}).encode()})
             return
+        if self.inner is None:
+            await self._start()
         token = _who.set(who)
         try:
             await self.inner({**scope, "path": "/", "raw_path": b"/", "root_path": ""}, receive, send)

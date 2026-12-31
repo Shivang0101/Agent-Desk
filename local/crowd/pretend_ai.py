@@ -1,8 +1,9 @@
 """An AI for the crowd test: always there, always after the same pause, and free.
 
-It answers in OpenAI's format, so the program cannot tell the difference. Every made-up person has a secret word. The
+It answers in OpenAI's format, piece by piece when it is asked to, so the program cannot tell the difference. Every made-up
+person has a secret word, w0001x..., and every room has one of its own, r0001x.... The
 pretend AI answers with the word that it finds, and writes down when it finds the words of two people in one question:
-that would mean that one person's chat reached another person's agent.
+that would mean that one person's chat reached another person's agent, or that something private came into a room.
 """
 
 import asyncio
@@ -12,11 +13,14 @@ import random
 import re
 import time
 from collections import Counter
+from collections.abc import AsyncIterator
+from typing import Any
 
 from fastapi import FastAPI, Request
+from fastapi.responses import StreamingResponse
 
 PAUSE = float(os.environ.get("PAUSE_S", "2"))  # what a fast real one takes for a short answer
-WORD = re.compile(r"\bw\d{4}x[0-9a-f]{8}\b")
+WORD = re.compile(r"\b[wr]\d{4}x[0-9a-f]{8}\b")
 app = FastAPI()
 first: dict[str, float] = {}  # "word round": when the first question about it arrived
 seen: Counter[str] = Counter()
@@ -24,8 +28,28 @@ mixed: list[list[str]] = []
 
 
 @app.post("/v1/chat/completions")
-async def answer(request: Request) -> dict:
+async def answer(request: Request) -> Any:
     body = await request.json()
+    if body.get("stream"):
+        return StreamingResponse(in_pieces(body), media_type="text/event-stream")
+    return await think(body)
+
+
+async def in_pieces(body: dict) -> AsyncIterator[str]:
+    """The first word after half of the time, and the rest while one reads."""
+    whole = await think(body, 0.5)
+    message, pause = whole["choices"][0]["message"], PAUSE / 2 / 10
+    words = re.findall(r"\S+\s*", message["content"])
+    for i in range(0, len(words), max(1, len(words) // 10)):
+        piece = {"content": "".join(words[i : i + max(1, len(words) // 10)])}
+        yield f"data: {json.dumps({'choices': [{'delta': piece, 'finish_reason': None}]})}\n\n"
+        await asyncio.sleep(pause)
+    calls = [{"index": i, **c} for i, c in enumerate(message.get("tool_calls") or [])]
+    last = {"choices": [{"delta": {"tool_calls": calls} if calls else {}, "finish_reason": "stop"}]}
+    yield f"data: {json.dumps(last)}\n\ndata: {json.dumps({'choices': [], 'usage': whole['usage']})}\n\ndata: [DONE]\n\n"
+
+
+async def think(body: dict, part: float = 1) -> dict:
     text, messages = json.dumps(body, ensure_ascii=False), body["messages"]
     words = sorted(set(WORD.findall(text)))
     asked = next(
@@ -40,7 +64,7 @@ async def answer(request: Request) -> dict:
     seen["now"] += 1
     seen["most at once"] = max(seen["most at once"], seen["now"])
     try:
-        await asyncio.sleep(PAUSE * random.uniform(0.7, 1.5))  # noqa: S311
+        await asyncio.sleep(part * PAUSE * random.uniform(0.7, 1.5))  # noqa: S311
     finally:
         seen["now"] -= 1
     if body.get("response_format"):
@@ -52,6 +76,18 @@ async def answer(request: Request) -> dict:
             return says("", "pay_vendor", {"payee": "Paper Co", "amount": int(m[1]), "purpose": f"Bill of {word}"})
         if "my manager" in asked:
             return says("", "ask_manager", {"request": f"A day off for {word}", "why": "There is a wedding"})
+        if "plan a job" in asked:
+            steps = [
+                {"title": f"Find the rule for {word}", "who": "Knowledge"},
+                {
+                    "title": "Read it",
+                    "who": (m[1] if (m := re.search(r"with (\w+ \w+)", asked)) else "me"),
+                    "after": [1],
+                },
+            ]
+            return says(
+                "", "plan_job", {"title": "A small job", "goal": "Everybody knows the rule.", "steps": steps}
+            )
         if me == "Front Desk":  # two parts, for two other agents
             parts = [
                 ("Knowledge", "How many days of leave can move into the next year?"),

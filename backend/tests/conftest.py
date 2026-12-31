@@ -15,7 +15,7 @@ from fakes import FakeRazorpay, MemoryQueue, ScriptedModels
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from app import cli
+from app import cli, jobs
 from app.api.app import create_app as api_app
 from app.db import Db, Row, make_engine
 from app.engine.guard_client import GuardClient
@@ -252,6 +252,8 @@ class World:
                 await self.worker.handle(m)
             if not sent and not got and await let_in(self.worker_db, self.worker.fair, most=20):
                 continue
+            if not sent and not got and await jobs.advance(self.worker_db, self.worker.live):
+                continue
             if not sent and not got:
                 if not len(self.queue):
                     return
@@ -301,6 +303,10 @@ async def world(dbs: dict[str, Db]) -> AsyncIterator[World]:
     LOCAL_SERVERS.clear()
     async with dbs["owner"].system() as tx:  # leave nothing queued for the next test
         await tx.run("DELETE FROM outbox")
+        await tx.run(
+            "UPDATE sessions SET status = 'cancelled', queued_at = NULL WHERE status IN ('running', 'waiting')"
+        )
+        await tx.run("UPDATE jobs SET state = 'cancelled' WHERE state = 'running'")
 
 
 @pytest.fixture(autouse=True)

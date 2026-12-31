@@ -13,7 +13,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import InterfaceError, NotSupportedError, OperationalError
 from sqlalchemy.exc import TimeoutError as NoFreeConnection
 from starlette.exceptions import HTTPException
 
@@ -139,7 +139,11 @@ class RequestMiddleware:
                     *message.get("headers", []),
                     (b"x-request-id", rid.encode()),
                     (b"x-content-type-options", b"nosniff"),
-                    (b"cache-control", b"no-store"),
+                    *(
+                        []
+                        if any(k == b"cache-control" for k, _ in message.get("headers", []))
+                        else [(b"cache-control", b"no-store")]
+                    ),
                     *extra,
                 ]
             await send(message)
@@ -155,7 +159,12 @@ class RequestMiddleware:
         async def too_large() -> None:
             await refuse(413, "Content Too Large")
 
-        looks = scope["method"] == "GET" and scope["path"] not in ("/healthz", "/readyz")
+        # A page that listens for news stays for minutes and costs next to nothing; app/live.py counts those.
+        looks = (
+            scope["method"] == "GET"
+            and scope["path"] not in ("/healthz", "/readyz")
+            and not scope["path"].endswith("/live")
+        )
         self.looking += looks
         try:
             if looks and self.looking > LOOKING_AT_ONCE:
@@ -201,6 +210,14 @@ def setup(app: FastAPI, larger: dict[str, int] | None = None) -> None:
     async def _no_database(request: Request, exc: Exception) -> JSONResponse:
         log.error("database not reachable", extra={"error": type(exc).__name__})
         return problem(503, BUSY, {"Retry-After": "2"})
+
+    @app.exception_handler(NotSupportedError)
+    async def _changed(request: Request, exc: NotSupportedError) -> JSONResponse:
+        """The tables were changed under us by an update. The next try gets a new connection."""
+        if not exc.connection_invalidated:
+            return await _crash(request, exc)
+        log.warning("the tables have changed")
+        return problem(503, BUSY, {"Retry-After": "1"})
 
     @app.exception_handler(Exception)
     async def _crash(request: Request, exc: Exception) -> JSONResponse:

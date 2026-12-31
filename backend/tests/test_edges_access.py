@@ -103,6 +103,13 @@ async def furnished(w: World) -> tuple:
         content=b"# b1b2b3\n\nsecret plans",
     )
     assert await documents.read_new(w.worker_db)
+    room = await w.api.post(
+        "/v1/rooms", headers=ev, json={"name": "secret plans", "people": [str(friend.id)], "agents": [agent["id"]]}
+    )
+    await w.api.post(f"/v1/rooms/{room.json()['id']}/messages", headers=ev, json={"text": "secret plans"})
+    steps = [{"title": "secret plans", "who": "me"}, {"title": "b1b2b3", "who": "Max", "after": [1]}]
+    job = await w.api.post("/v1/jobs", headers=ev, json={"title": "secret plans", "steps": steps})
+    await w.work()
     [payee] = [str(r["id"]) for r in await w.rows("SELECT id FROM payees WHERE tenant_id = :t", **t)]
     [limit] = [str(r["id"]) for r in await w.rows("SELECT id FROM payment_limits WHERE tenant_id = :t", **t)]
     return owner, {
@@ -114,6 +121,7 @@ async def furnished(w: World) -> tuple:
         "token": "x" * 32, "team_id": team.json()["id"], "answer": "yes", "proposal": str(proposal["id"]),
         "customer_id": c.json()["id"], "number": 1, "message_id": str(reply[0]["id"]), "todo_id": todo.json()["id"],
         "leave_id": leave.json()["id"], "document_id": doc.json()["id"], "assignee_id": str(friend.id), "owner_id": str(friend.id),
+        "room_id": room.json()["id"], "job_id": job.json()["id"], "place": room.json()["id"], "kind": "rooms", "do": "pause",
     }  # fmt: skip
 
 
@@ -165,7 +173,7 @@ async def test_no_address_shows_or_changes_another_workspace(world: World):
     owner, ids = await furnished(world)
     stranger = await world.workspace("Elsewhere")
     await world.agent(stranger, "Mine")
-    tables = "agents members threads messages schedules skills api_keys memories alerts grants policy_rules approvals payouts payment_requests payment_accounts payment_limits payees connector_installs agent_connectors slack_links refunds list_rows drills teams memory_proposals documents document_files document_pieces customers tickets ticket_messages discounts todos leave_requests events sessions invites".split()
+    tables = "agents members threads messages schedules skills api_keys memories alerts grants policy_rules approvals payouts payment_requests payment_accounts payment_limits payees connector_installs agent_connectors slack_links refunds list_rows drills teams memory_proposals documents document_files document_pieces customers tickets ticket_messages discounts todos leave_requests rooms room_people room_agents jobs job_steps job_log events sessions invites".split()
 
     async def snapshot():
         return {

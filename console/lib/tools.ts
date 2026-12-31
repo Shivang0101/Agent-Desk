@@ -22,6 +22,8 @@ export const TOOLS: Record<string, string> = {
   check_payment: "check if a customer has paid",
   load_skill: "follow your procedures",
   ask_team: "hand parts of a job to other agents",
+  plan_job: "plan jobs that take days",
+  check_jobs: "see how jobs are going",
   search_documents: "look in the company's documents",
   read_document: "read a page of a document",
   list_people: "see who works here",

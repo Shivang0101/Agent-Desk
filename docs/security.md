@@ -23,11 +23,21 @@ Postgres enforces it for the api, so a forgotten check in the code shows nothing
 - **Managers:** a question that was put to them, and nothing around it.
 - **Everyone here:** documents, customers, tickets, tasks that somebody gave to somebody else, and on which days a colleague is away.
 - **Nobody else:** a task that you gave yourself. The reason for leave is read by whoever decides about it, and by no admin beside that.
+- **The people in a room:** all that is said there, also what was said before they came. An admin who is not in the room sees neither its name nor its words. A room
+  that was made open is different: everyone sees its name and may walk in, and the others see that they did.
+- **Someone with a step in your job:** the plan and the results of the steps, not the chat it came from.
 - **Whoever runs the server** can read its database and its backups. No setting changes that. Say so to the people who use it.
 
 No admin can put another login on someone's name or give them a new password, because that would open their conversations. Someone who
 forgets a password gets a new one from the person who runs the server. `backend/tests/test_company.py` opens every address as a manager, a
-stand-in, an admin and an owner, and asks the database directly, and looks for a colleague's words.
+stand-in, an admin and an owner, and asks the database directly, and looks for a colleague's words. `test_rooms.py` does the same for rooms: it gives a person private notes, chats, lists and leave, lets them call each agent in a room, and
+looks for those words in all that the AI was sent and in all that the others can open.
+
+An agent in a room works with the rights of the person who called it, and its answer is read by everybody there. So it has no tool that reads something private, and gets no memory. One gap
+is left, and it is a person's own: whoever pastes a private thing into a room has shown it to the room.
+
+The live words go through Valkey, by the id of the chat. The api passes them to a page only after Postgres has said that this person may read this chat. Valkey itself has no such walls; whoever can sign in to it on the
+inner network can read words while they are written. It keeps none.
 
 ## Approving a payment
 
@@ -65,6 +75,7 @@ fenced like a web page, and an agent that read it asks before it opens a new sit
 | an answer to a customer | the person whose agent wrote it | guard, and a trigger in Postgres |
 | a discount | the manager, the stand-in or an admin | guard, and a trigger in Postgres |
 | a task or ticket for a colleague, a new mail address or phone for a customer | the person | guard |
+| the plan of a job | the person whose job it is | guard, and a trigger in Postgres |
 | leave | the manager, never the person or an agent | guard; the api's login cannot do it |
 | a payment or refund | an approver, freshly signed in | guard, see above |
 | anything Engineering writes in a connected app | the person | guard, through the agent's limits |

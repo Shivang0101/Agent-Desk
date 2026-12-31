@@ -256,6 +256,32 @@ async def play(w: World) -> Member:
     ]  # fmt: skip
     await w.chat(olive, agents["Front Desk"], "A parcel for 800 rupees arrived damaged, what do we do? And somebody asks what 25 notebooks cost.")  # fmt: skip
 
+    # A room: Olive and Max plan an evening there with two agents, and it becomes a job that runs for days.
+    room = await ok(await w.api.post("/v1/rooms", json={"name": "Reading evening", "about": "Our first evening with readers", "people": [str(max_.id)], "agents": [agents["Front Desk"]["id"], agents["Knowledge"]["id"]]}, headers=head))  # fmt: skip
+
+    async def room_says(who: Member, text: str) -> None:
+        await ok(await w.api.post(f"/v1/rooms/{room['id']}/messages", json={"text": text}, headers=who.everyday()))
+        await w.work()
+
+    await room_says(
+        max_, "The cafe by the lake would host us, if we come on a Thursday. I can ask them this week."
+    )
+    plan = {"title": "Reading evening in the cafe", "goal": "An evening for thirty readers, on a Thursday, with notebooks as a small present.", "steps": [
+        {"title": "What do 30 notebooks cost?", "who": "Knowledge", "details": "From the price list, with the page."},
+        {"title": "Agree on a Thursday with the cafe", "who": "Max", "due": friday, "details": "Thirty people, two hours."},
+        {"title": "Write the invitation", "who": "Sales", "after": [1, 2], "details": "Under 80 words, with the date from step 2."},
+        {"title": "Hang it in the window", "who": "me", "after": [3]}]}  # fmt: skip
+    w.models.script = [
+        says("", ("plan_job", plan), cost=0.002),
+        says("It runs now. @Max, the cafe is your step, until Friday. I bring the price of the notebooks in a moment.", cost=0.001),
+        says("", ("search_documents", {"question": "notebook price from 20 pieces"}), cost=0.001),
+        says("30 notebooks cost 100 rupees each from 20 pieces, so 3,000 rupees [Price list 2027, page 1].", cost=0.001),
+    ]  # fmt: skip
+    await room_says(olive, "Lovely. @Front Desk please plan it: the price of 30 notebooks as presents, Max agrees on the Thursday until Friday, then Sales writes the invitation, and I hang it in the window.")  # fmt: skip
+    await w.answer(olive, next(x for x in await w.waiting(olive) if x["tool_name"] == "plan_job"))
+    await room_says(max_, "Asked them just now. They call back tomorrow.")
+    await ok(await w.api.post(f"/v1/rooms/{room['id']}/read", headers=head))
+
     # Knowledge names the page.
     w.models.script = [
         says("", ("search_documents", {"question": "change delivery address"}), cost=0.001),
@@ -332,6 +358,27 @@ async def spread(who: Member) -> None:
             AND e.type IN ('user_message', 'model_response') AND e.payload->>'text' = q.content""",
             t,
         )
+        await c.execute(  # the job: planned in its room, then the agent's step, then the wait for a person
+            """UPDATE jobs j SET created_at = m.at + interval '1 minute', updated_at = m.at + interval '3 minutes' FROM moved m JOIN sessions s ON s.id = m.id
+            WHERE j.tenant_id = %(t)s AND s.thread_id = j.room_id AND s.surface = 'shared'""",
+            t,
+        )
+        await c.execute(
+            "UPDATE job_steps s SET started_at = j.created_at + interval '2 seconds', finished_at = CASE WHEN s.finished_at IS NOT NULL THEN "
+            "j.created_at + interval '9 seconds' END FROM jobs j WHERE j.id = s.job_id AND s.started_at IS NOT NULL AND s.tenant_id = %(t)s",
+            t,
+        )
+        await c.execute(
+            "UPDATE job_log l SET created_at = j.created_at + CASE l.what WHEN 'planned' THEN interval '0' WHEN 'done' THEN interval '9 seconds' "
+            "ELSE interval '2 seconds' END FROM jobs j WHERE j.id = l.job_id AND l.tenant_id = %(t)s",
+            t,
+        )
+        await c.execute(  # what was said there without an agent
+            "UPDATE messages q SET created_at = j.created_at + CASE WHEN q.author_kind = 'agent' THEN interval '10 seconds' "
+            "WHEN q.content LIKE 'The cafe%%' THEN -interval '9 minutes' ELSE interval '2 minutes' END FROM jobs j WHERE q.thread_id = j.room_id "
+            "AND q.tenant_id = %(t)s AND q.created_at > now() - interval '30 minutes'",
+            t,
+        )
         await c.execute(
             "UPDATE threads t SET updated_at = coalesce((SELECT max(e.created_at) FROM events e JOIN sessions s ON s.id = e.session_id WHERE s.thread_id = t.id), updated_at) WHERE tenant_id = %(t)s",
             t,
@@ -384,6 +431,10 @@ async def write_down(w: World, who: Member) -> dict[str, Any]:
         await get(f"/v1/documents/{d['id']}")
     for c in await get("/v1/customers?q="):
         await get(f"/v1/customers/{c['id']}")
+    for r in (await get("/v1/rooms"))["mine"]:
+        await get(f"/v1/rooms/{r['id']}")
+    for j in (await get("/v1/jobs"))["jobs"]:
+        await get(f"/v1/jobs/{j['id']}")
     for t in answers["/v1/tickets?q="] + answers["/v1/tickets?q=&status=solved"]:
         await get(f"/v1/tickets/{t['number']}")
     answers["/v1/practice"] = {"robbery": True, "crash": False}

@@ -17,6 +17,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 from uuid import UUID
 
+from psycopg.errors import FeatureNotSupported
 from psycopg.types.json import Jsonb
 from sqlalchemy import URL, event, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
@@ -117,6 +118,13 @@ def make_engine(st: Settings) -> AsyncEngine:
     def _password(dialect: Any, record: Any, cargs: Any, cparams: dict[str, Any]) -> None:
         if value := password():
             cparams["password"] = value
+
+    @event.listens_for(engine.sync_engine, "handle_error")
+    def _tables_changed(it: Any) -> None:
+        """While an update is under way, this version still runs and the tables have a new column already. Postgres then refuses the
+        plans that a connection has kept. New connections have none, so all of them are replaced; see `_changed` in web/http.py."""
+        if isinstance(it.original_exception, FeatureNotSupported) and "cached plan" in str(it.original_exception):
+            it.is_disconnect = True
 
     return engine
 

@@ -59,7 +59,11 @@ class ScriptedModels:
         )
         if isinstance(step, Exception):
             raise step
-        return step(req) if callable(step) else step
+        out = step(req) if callable(step) else step
+        if req.on_text and out.text:  # as a real one does: half of it, and then all of it
+            await req.on_text(out.text[: len(out.text) // 2])
+            await req.on_text(out.text)
+        return out
 
     async def embed(self, text: str) -> None:
         return None
@@ -228,8 +232,10 @@ class MemoryQueue:
     def now(self) -> float:
         return time.monotonic() + self.shift
 
-    async def send(self, body: str, delay_s: int = 0) -> None:
-        heapq.heappush(self._heap, (self.now() + delay_s, next(self._ids), body, 0))
+    async def send(self, messages: list[tuple[str, int]]) -> list[str | None]:
+        for body, delay_s in messages:
+            heapq.heappush(self._heap, (self.now() + delay_s, next(self._ids), body, 0))
+        return [None] * len(messages)
 
     async def receive(self, limit: int, wait_s: int) -> list[Message]:
         for receipt, (until, body, n) in list(self._out.items()):

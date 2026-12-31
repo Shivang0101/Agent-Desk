@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from app import jobs, rooms
 from app.db import Row, Tx, audit
 from app.domain import ROLE_RANK, Person
 from app.guard.service import Refused
@@ -135,6 +136,8 @@ async def change_member(tx: Tx, who: Person, member_id: UUID, role: str | None, 
             raise Refused("a workspace needs at least one owner")
     if remove:
         await set_approver(tx, who, member_id, False, removing=True)
+        await jobs.leaves(tx, member_id)  # while it is still known who decides for them
+        await rooms.leaves(tx, member_id)
         await tx.run(
             "UPDATE members SET status = 'removed', subject = NULL, team_id = NULL, away_until = NULL WHERE id = :m",
             m=member_id,

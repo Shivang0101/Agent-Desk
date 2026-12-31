@@ -1,10 +1,12 @@
 "use client";
 import Link from "@/components/link";
 import { use, useEffect, useRef, useState } from "react";
+import { BeingWritten, Composer, From, team } from "@/components/chat";
 import { Text } from "@/components/text";
 import { Btn, Card, Empty, Err, Loading } from "@/components/ui";
 import { takeDraft } from "@/lib/draft";
 import { api, useAction, useGet, type Row } from "@/lib/api";
+import { useLive } from "@/lib/live";
 
 export default function Chat({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -14,7 +16,11 @@ export default function Chat({ params }: { params: Promise<{ id: string }> }) {
   const thread = chosen === undefined ? threads.data?.[0]?.id ?? null : chosen;
   const [working, setWorking] = useState(false);
   const [line, setLine] = useState(false); // others are first: looking less often leaves the server more for them
-  const view = useGet<Row>(thread ? `/v1/threads/${thread}/messages` : null, line ? 4000 : working ? 1500 : 8000);
+  const look = useRef<() => Promise<unknown>>(async () => null);
+  const live = useLive(thread ? `/v1/threads/${thread}/live` : null, () => look.current());
+  // While the line is open the server says when there is something new, and looking by itself is only the second belt.
+  const view = useGet<Row>(thread ? `/v1/threads/${thread}/messages` : null, live.on ? (working ? 5000 : 30_000) : line ? 4000 : working ? 1500 : 8000);
+  look.current = view.reload;
   const shown = thread ? view.data : null;
   const [older, setOlder] = useState<Row[]>([]);
   const [more, setMore] = useState(true);
@@ -39,7 +45,7 @@ export default function Chat({ params }: { params: Promise<{ id: string }> }) {
   useEffect(() => void threads.reload(), [working]); // the list says "working" too
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: "smooth" });
-  }, [shown?.messages.length]);
+  }, [shown?.messages.length, live.writing.length]);
 
   const open = (t: string | null) => {
     setChosen(t);
@@ -89,7 +95,8 @@ export default function Chat({ params }: { params: Promise<{ id: string }> }) {
                 <From of={m.sources} />
               </div>
             ))}
-            {shown?.work.map((w: Row) => (
+            <BeingWritten of={live.writing} />
+            {shown?.work.filter((w: Row) => !live.writing.some((x) => x.s === w.id)).map((w: Row) => (
               <p key={w.id} className="muted">
                 {w.stopped === "all" ? <>All agents are stopped, so this waits. An admin can <Link href="/admin">start them again</Link>.</>
                   : w.stopped === "agent" ? <>{agent.data?.name ?? "This agent"} is paused, so this waits. Resume it under <Link href={`/agents/${id}`}>Settings</Link>.</>
@@ -100,26 +107,10 @@ export default function Chat({ params }: { params: Promise<{ id: string }> }) {
             ))}
             <div ref={end} />
           </div>
-          <div className="composer" data-draft="message">
-            <textarea
-              name="message"
-              value={text}
-              rows={2}
-              style={{ minHeight: 44 }}
-              placeholder="Message (Enter to send, Shift+Enter for a new line)"
-              onChange={(e) => {
-                setText(e.target.value);
-                attempt.current = crypto.randomUUID(); // another text is another message
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  if (!busy) void send();
-                }
-              }}
-            />
-            <Btn tone="primary" disabled={busy} onClick={send}>Send</Btn>
-          </div>
+          <Composer text={text} busy={busy} send={send} onText={(t) => {
+            setText(t);
+            attempt.current = crypto.randomUUID(); // another text is another message
+          }} />
         </div>
         <Card title="Conversations" right={<Btn onClick={() => open(null)}>New</Btn>}>
           {threads.data?.map((t) => (
@@ -130,20 +121,5 @@ export default function Chat({ params }: { params: Promise<{ id: string }> }) {
         </Card>
       </div>
     </main>
-  );
-}
-
-/** The agents that were given a part of this and are still at it. */
-const team = (w: Row) => (w.helpers?.length ? ` (${w.helpers.map((h: Row) => `${h.agent} ${h.status === "waiting" ? "waits" : "works"}`).join(", ")})` : "");
-
-/** The pages that an answer names. The program looked up that the agent read them; the AI is not asked. */
-function From({ of }: { of?: Row | null }) {
-  if (!of) return null;
-  return (
-    <div className="from">
-      {of.named.length > 0 && <p>From {of.named.map((s: Row, i: number) => <span key={i}>{i > 0 && ", "}{s.id ? <Link href={`/documents/${s.id}?page=${s.page}`}>{s.title}, page {s.page}</Link> : `${s.title}, page ${s.page}`}</span>)}</p>}
-      {of.unread.length > 0 && <p className="warning">It also names {of.unread.map((s: Row) => `${s.title}, page ${s.page}`).join(" and ")}, which it did not read. Do not rely on that part.</p>}
-      {!of.named.length && !of.unread.length && <p className="muted">It looked in the documents and names no page. Ask it where this is written.</p>}
-    </div>
   );
 }

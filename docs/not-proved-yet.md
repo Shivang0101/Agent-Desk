@@ -12,12 +12,16 @@ second list and say how it was shown.
 - **A crowd with a real AI.** The test's AI always answers after about two seconds. A free key would stop such a crowd within minutes.
 - **The company agents with a real AI.** What the eight may do, and what waits for a yes, is tested with scripted answers. How well Front Desk splits a request, Support writes, or
   the checker notices a bad answer was not measured with a real model. What they are sent stayed under 6,000 tokens in the crowd test, and a free key takes about 8,000 a minute.
+- **Live answers from real AI providers.** The way each kind of provider sends words is tested with answers in the shape of their documentation, not with real keys. If one refuses to
+  stream, the answer comes in one piece, which is tested too.
+- **How good a real AI's plans are.** The tests use scripted plans. Whether *Front Desk* chooses sensible steps, owners and days was not measured. Read the plan before you start it.
+- **A job over real days.** The tests move the clock forward. No job here has really waited over a weekend.
 - **GitHub for *Engineering*.** That each write asks is tested with a stand-in for GitHub's connector. A real one was not connected.
 - **Documents from real companies.** The reader was tested with small files made for it, and with broken and hostile ones. It cannot read scans.
 - **Documents found by their meaning.** Tested with made-up vectors, like the memories. Without a Gemini or OpenAI key, words are compared, so a question in other words than the
   document's can miss.
 - **Holidays.** Leave counts Monday to Friday. Public holidays, half days and shifts are not known.
-- **The pages of 0.10 and 0.11 in a real browser.** Every new page was pressed through by a script that has no screen. How they look on a phone was not seen.
+- **The pages of 0.10, 0.11 and 0.12 in a real browser.** Every new page was pressed through by a script that has no screen. How they look on a phone was not seen.
 - **Memories found by their meaning.** The search was tested with made-up vectors, not with Gemini's or OpenAI's. Without them, words are compared.
 - **Razorpay.** Tested against a stand-in written from their documentation, not with real test keys. That
   includes refunds and their webhooks.
@@ -66,7 +70,22 @@ second list and say how it was shown.
 
   The worker asks the AI 24 things at a time, and with 200 people that is what they wait for. Nobody saw a word of another person: not in an own task, a reason for leave or a chat. Each payment, leave and answer
   happened once, nothing was lost, and each of the 300 answers from a document named a page that was really read.
-- **What this crowd found.** The parts that Front Desk gives to others waited behind background work, the slowest for more than four minutes. They now count as conversation, and the slowest took 70 seconds.
+- **A crowd with rooms and jobs (0.12).** The same setup, and more work again: rooms of five in which everyone calls *Knowledge* twice, 20 jobs with three steps for agents (one of them a payment) and one for a person,
+  and every page listens for live answers.
+
+  | People | Rooms | Questions to the AI | Answer: half within | 19 of 20 within | In a room: half within | Most memory |
+  |---|---|---|---|---|---|---|
+  | 50 | 10 | 954 | 8 s | 25 s | 9 s | 540 MB |
+  | 200, worker and database killed in the middle | 40 | 3,080 | 58 s | 191 s | 51 s | 599 MB |
+
+  Each room had a secret word and each person another one. Nobody saw a word of a room they were not in, and no question to the AI for a room held a person's private word. All 20 jobs ended, each of their 80 steps was begun once, and
+  every payment was made once. 126 tries to open someone else's chat, room or job were refused. With 200 people the wait is for the AI: the worker asks 24 things at a time.
+- **What it found.** 200 open pages filled the 650 MB, and the api and the guard were stopped for it. Nothing was lost, but people waited. Both now load the library for connected apps only when it is used, which saves 46 MB. Work also
+  went to the queue one piece at a time, which kept a hundred pieces waiting for each other.
+- **A job and a crash.** Tests stop the worker before a step, in the middle of it and right after the answer, and run several workers at once. Each time the step was done once and the job went on.
+- **From 0.11 to 0.12, and back.** On a pretend server, with data, there and back and there again. A job that waited for a person was still waiting after the way back and forth, and ended after the last press. The site answered 16 seconds after
+  the switch began. In the seconds before the switch, one request got an error, because the old version met a new column; the second try worked. From 0.12 on this is caught. The tests of 0.11 pass on the new tables.
+- **What the crowd of 0.11 found.** The parts that Front Desk gives to others waited behind background work, the slowest for more than four minutes. They now count as conversation, and the slowest took 70 seconds.
 - **From 0.10 to 0.11, and back.** On a pretend server, with data, there and back and there again. Nothing was lost, documents and tickets included, and the site answered 17 seconds after
   the switch began. The tests of 0.10 pass on the new tables; only the recorded tour differs, by one new field.
 - **What the crowd of 0.10 found.** 200 people joining in one second filled the memory; so did a database that vanished while 200 people looked at their pages. An office

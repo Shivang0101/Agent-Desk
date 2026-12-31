@@ -17,13 +17,14 @@ import socket
 from typing import Any
 from uuid import UUID, uuid4, uuid5
 
-from app import documents, limits, memory
+from app import documents, limits, memory, rooms
 from app.db import Db, J, Row, Tx, notify
 from app.domain import ToolCall, ToolResult, ToolSpec
 from app.engine import context
 from app.engine.builtin import Builtins, spawn_helpers, spawn_team
 from app.engine.guard_client import GuardClient
 from app.engine.prompt import NO_REPLY, about_person, compaction_point, offered, size, summarize, system_prompt
+from app.live import Speaker, Writing
 from app.models.router import AllModelsFailed
 from app.models.types import ChatRequest, ChatResponse, Models
 from app.sessions import INPUTS, Call, Event, LostRace, State, append, close, fold, hand_back, load, set_status
@@ -57,6 +58,18 @@ def _tidy(resp: ChatResponse, state: State) -> ChatResponse:
     return resp
 
 
+def _turned_down(sess: Row, state: State) -> str | None:
+    """A step of a job whose last request a person refused, or did not answer, is not done, however the agent words it."""
+    if not sess["options"].get("job_step"):
+        return None
+    asked = [c for c in state.calls.values() if c.approval and c.model_seq > state.run_seq]
+    if not asked or asked[-1].approval["decision"] == "allow":  # type: ignore[index]
+        return None
+    note = asked[-1].approval.get("note")  # type: ignore[union-attr]
+    said = "was not answered in time" if asked[-1].approval["decision"] == "expired" else "was turned down"  # type: ignore[index]
+    return f"a request in it {said}" + (f": {note}" if note else "")
+
+
 class Run:
     """One session, held by one worker, from being woken until there is nothing more to do."""
 
@@ -69,14 +82,17 @@ class Run:
         tenant_id: UUID,
         session_id: UUID,
         lease: UUID,
+        live: Speaker | None = None,
     ) -> None:
         self.st, self.db, self.models, self.guard = st, db, models, guard
+        self.live, self.place = live or Speaker(), None  # where people watch this: a conversation, a room or a job
         self.tenant_id, self.session_id, self.lease = tenant_id, session_id, lease
         self.builtins = Builtins(st, db, models)
         self.sess: Row = {}
         self.agent: Row = {}
         self.limits: Row = {}  # this agent's own; app/limits.py
         self.tools: dict[str, ToolSpec] | None = None
+        self.asked: list[Event] = []  # what the answer that is about to go out is an answer to
         self.known: tuple[int, list[Row]] = (-1, [])  # the memories chosen for this run, and which run that was
 
     def _tx(self) -> Any:
@@ -90,6 +106,7 @@ class Run:
                 await append(
                     tx, self.tenant_id, self.session_id, list(events), lease=self.lease, expected_seq=expected
                 )
+            await self.live.look(self.place)
         else:
             await append(
                 tx, self.tenant_id, self.session_id, list(events), lease=self.lease, expected_seq=expected
@@ -107,10 +124,19 @@ class Run:
                 s=self.session_id,
                 l=self.lease,
             )
+        await self.live.look(self.place)
 
     async def _status(self, status: str) -> None:
         async with self._tx() as tx:
             await set_status(tx, self.session_id, status)
+        await self.live.look(self.place)
+
+    def _writing(self) -> Writing | None:
+        """Show the answer while it is written: only the agent that people talk to, and only where they do."""
+        if not (self.st.live_answers and self.sess["kind"] == "chat" and self.place):
+            return None
+        about = {"s": str(self.session_id), "agent": self.agent["name"], "for": str(self.sess["requested_by"])}
+        return Writing(self.live, self.place, about, NO_REPLY)
 
     async def go(self) -> str:
         """Returns why it stopped; used by logs and tests."""
@@ -128,8 +154,18 @@ class Run:
                     await close(tx, self.tenant_id, self.session_id, "the person this was for has left")
                     await set_status(tx, self.session_id, "cancelled")
                     return "gone"
+                if sess["options"].get("room") and sess["thread_id"] and not await rooms.is_in(tx, sess):
+                    await close(tx, self.tenant_id, self.session_id, "the person this was for left the room")
+                    await set_status(tx, self.session_id, "cancelled")
+                    return "gone"
                 stopped = await tx.value("SELECT status <> 'active' FROM tenants WHERE id = :t", t=self.tenant_id)
                 events = await load(tx, self.session_id)
+                if self.place is None:
+                    self.place = UUID(sess["options"]["job"]) if sess["options"].get("job") else sess["thread_id"]
+                    if self.place is None and sess["root_id"] != sess["id"]:
+                        self.place = await tx.value(
+                            "SELECT thread_id FROM sessions WHERE id = :r", r=sess["root_id"]
+                        )
                 own = await limits.of(tx, sess["agent_id"])
             assert agent
             self.sess, self.agent, self.limits, state = sess, agent, own, fold(events)
@@ -142,7 +178,10 @@ class Run:
                     return "waiting"
             elif state.needs_delivery:
                 assert state.model
-                await self._deliver(state.model.get("text", ""), state.model_seq)
+                self.asked = [e for e in events if e.seq >= state.run_seq and e.type in INPUTS]
+                await self._deliver(
+                    state.model.get("text", ""), state.model_seq, problem=_turned_down(sess, state)
+                )
                 return "done"
             elif not state.needs_model:
                 if sess["status"] in ("running", "waiting"):
@@ -171,6 +210,7 @@ class Run:
     async def _think(self, events: list[Event], state: State) -> bool:
         tools = await self._load_tools()
         run = self.sess["options"].get("limits") or {}
+        writing = self._writing()
         try:
             if size(state.messages) > self.st.compact_after_chars and (upto := compaction_point(events, state)):
                 if await self._summarise(events, upto):
@@ -193,6 +233,7 @@ class Run:
                     epoch=state.compacted_upto,
                     tools=[t.model_view() for t in tools.values()],
                     on_try=self._doing,
+                    on_text=writing,
                     fit=fit,
                     **{k: v for k, v in run.items() if k in ("max_tokens", "within_s")},
                 ),
@@ -207,6 +248,8 @@ class Run:
                 tx, self.tenant_id, self.agent["id"], self.session_id, "model", resp.served_by, resp.usage
             )
         resp = _tidy(resp, state)
+        if writing and resp.tool_calls:
+            await writing("")  # what it said on the way to a tool is not the answer
         try:
             await self._emit(
                 (
@@ -225,7 +268,9 @@ class Run:
                 expected=state.last_seq,
             )
         except LostRace:
-            pass  # a new message arrived while thinking: look again and answer with it in view
+            if writing:
+                await writing("")
+            # a new message arrived while thinking: look again and answer with it in view
         return True
 
     async def _summarise(self, events: list[Event], upto: int) -> bool:
@@ -418,11 +463,12 @@ class Run:
     # ------------------------------------------------------------------ finish
     async def _stop(self, state: State, text: str, reason: str, failed: bool = False) -> None:
         await self._emit(("stopped", {"reason": reason}))
-        await self._deliver(
-            text, -(state.last_seq + 1), "failed" if failed and self.sess["kind"] != "chat" else None
-        )
+        ended = "failed" if failed and self.sess["kind"] != "chat" else None
+        await self._deliver(text, -(state.last_seq + 1), ended, problem=reason)
 
-    async def _deliver(self, text: str, model_seq: int, status: str | None = None) -> None:
+    async def _deliver(
+        self, text: str, model_seq: int, status: str | None = None, problem: str | None = None
+    ) -> None:
         """Hand the answer to whoever is waiting for it. One transaction, so it arrives exactly once."""
         sess, agent, text = self.sess, self.agent, (text or "").strip()
         if not text and sess["kind"] != "subagent":  # silence is only right when the model chose it (NO_REPLY)
@@ -430,14 +476,15 @@ class Run:
         async with self._tx() as tx:
             to = "nobody"
             await self._emit(("delivered", {"model_seq": model_seq}), tx=tx)  # first: fails if we lost the lease
-            if waiting := await hand_back(tx, sess, agent["name"], text):
+            if waiting := await hand_back(tx, sess, agent["name"], text, problem):
                 to = waiting
             elif text != NO_REPLY:
-                to = await self._post(tx, text, model_seq)
+                to = await self._post(tx, text, model_seq, passes_on=problem is None)
             await set_status(tx, sess["id"], status or ("idle" if sess["kind"] == "chat" else "done"))
+        await self.live.say(self.place, {"t": "look", "said": str(sess["id"])})
         log.info("session answered", extra={"session_id": str(sess["id"]), "to": to})
 
-    async def _post(self, tx: Tx, text: str, model_seq: int) -> str:
+    async def _post(self, tx: Tx, text: str, model_seq: int, passes_on: bool) -> str:
         sess, agent = self.sess, self.agent
         if sess["kind"] != "chat":
             await notify(
@@ -454,6 +501,12 @@ class Run:
         named = await documents.sources(
             tx, sess["chain_id"], text
         )  # which pages it names, and whether it read them
+        if sess["options"].get("room"):
+            hop = max((e.payload.get("hop", 0) for e in self.asked), default=0)
+            await rooms.answer(
+                tx, self.st, sess, agent, text, model_seq, hop, J(named) if named else None, passes_on
+            )
+            return "room"
         await tx.run(
             "INSERT INTO messages (id, tenant_id, thread_id, author_kind, author_id, content, session_id, sources) "
             "VALUES (:id, :t, :th, 'agent', :a, :c, :s, :src)",

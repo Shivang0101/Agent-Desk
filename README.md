@@ -34,6 +34,8 @@ flowchart TB
   db -. "outbox: a job is saved together<br/>with what caused it" .-> queue[[Queue]]
   queue --> worker["<b>worker</b><br/>runs the agents"]
   worker --> db
+  worker -. "each word as it is written" .-> live[["Valkey"]]
+  live -.-> api
   worker -->|"may I? then: do it"| guard
   worker --> models(["AI models: Claude, GPT, Gemini, Grok,<br/>Groq, NVIDIA or a local one"])
   guard --> outside(["Razorpay, Slack,<br/>connected apps, the web"])
@@ -97,7 +99,7 @@ flowchart TB
     caddy --> console & signin & api & guard
     api --> db & cache
     guard --> db & cache
-    worker --> guard & db & queue
+    worker --> guard & db & queue & cache
   end
   classDef money fill:#2f5d50,color:#fff,stroke:#2f5d50
   class guard money
@@ -190,20 +192,28 @@ A visitor can see all of this without an account: **Look around a sample company
 - **Customers and tickets, tasks, leave.** People use them on pages and agents through tools, with the same rules. A task for yourself and the reason
   for your leave stay with you.
 
+### Work that takes days, and rooms for several people
+
+- **Jobs.** "Onboard Meera on Monday" becomes a plan: steps for agents and for people, each with an owner, some of them waiting for a day or for each other.
+  You read the plan and start it. It runs for days and survives a restart in the middle without doing a step again. You can change, skip, repeat or stop it.
+- **Rooms.** Several people and agents in one chat, about one subject. Call an agent with `@Knowledge`. Only the people in a room can read it, not even an admin
+  from outside. A room can also be made open: then everyone finds it and may walk in. An agent that answers there sees what was said in the room and what everyone here may know, and none of the private things of whoever asked.
+- **Answers appear while they are written**, in chats, rooms and jobs.
+
 ### A team of eight agents
 
 **Ready agents** adds them with one press. What needs a yes is kept by the guard, not by what the agent was told.
 
 | Agent | What it does | Who has to say yes |
 |---|---|---|
-| Front Desk | takes any request, asks the others, gives one answer | nobody; the agents it asks have their own rules |
+| Front Desk | takes any request, asks the others, gives one answer; plans jobs | you, for the plan of a job; the agents it asks have their own rules |
 | Knowledge | answers from your documents and names the page | nobody; it only reads |
 | Support | reads tickets and writes the answers | you, for every answer |
 | Sales | looks after leads and writes to them | you, for every message; the manager, for a discount |
 | Finance | bills, payments, refunds | an approver, for every payment and refund |
-| People | questions about leave and joining | the manager, for leave; it never judges an applicant |
+| People | questions about leave and joining; plans the first days of someone new | the manager, for leave; you, for a plan; it never judges an applicant |
 | Engineering | reads issues and code, proposes changes | you, for all that it writes in GitHub |
-| Operations | turns notes into tasks and reports | you, for each task that goes to a colleague |
+| Operations | turns notes into tasks, reports and jobs | you, for each task that goes to a colleague and for a plan |
 
 A refund goes through four hands: Support reads the ticket, Finance finds the payment, an approver says yes, and Support writes the answer. Agent Desk has no mailbox:
 it keeps the approved answer, and you send it from your own mail.
@@ -256,6 +266,7 @@ To understand the code, read in this order: `migrations/sql/0001_tables.sql`, `a
 `app/engine/engine.py`, `app/guard/service.py`, `app/guard/payments.py`. For the four things to try: `app/practice.py`,
 `app/guard/sources.py`, `app/guard/drills.py` and `migrations/sql/0005_practice.sql`. For the limits: `app/limits.py`.
 For documents and records: `app/documents.py`, `app/records.py`, `app/guard/desk.py` and `migrations/sql/0009_records.sql`.
+For jobs, rooms and live answers: `app/jobs.py`, `app/rooms.py`, `app/live.py` and `migrations/sql/0010_jobs_and_rooms.sql`.
 
 ## Read more
 

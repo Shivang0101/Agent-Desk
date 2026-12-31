@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from app import rooms
 from app.db import Row, Tx
 from app.domain import Msg, ToolSpec
 from app.engine.builtin import visible_agents
 from app.models.types import ChatRequest, ChatResponse, Models
 from app.safety.injection import UNTRUSTED_RULES
 from app.sessions import Event, State, fold
+from app.tools import private_here
 
 NO_REPLY = "NO_REPLY"
 
@@ -73,7 +75,7 @@ async def system_prompt(
         )
     if memories:  # chosen by app/memory.py; every agent of this person knows them, and no one else's does
         parts.append(about_person(person["display_name"], memories))
-    if sess["kind"] == "task":
+    if sess["kind"] == "task" and not sess["options"].get("job_step"):
         parts.append(
             "## This task\nYou are working in the background. When finished, write a short report of what you did and what still needs a decision."
         )
@@ -81,7 +83,14 @@ async def system_prompt(
         parts.append(
             "## This run\nA schedule started this run and nobody may be watching. Prefer actions that need no approval, and say clearly what is waiting."
         )
-    if sess["surface"] == "shared":
+    if sess["options"].get("room") and sess["thread_id"]:
+        parts.append(await rooms.about(tx, sess, agent))
+    elif sess["options"].get("job"):
+        parts.append(
+            f"## This job\nEverybody with a step in this job reads your result, and later steps build on it. Nothing private of {person['display_name']} "
+            "is available here: no memory, lists or accounts."
+        )
+    elif sess["surface"] == "shared":
         parts.append("## This conversation\nOthers can read it. Personal accounts are not available here.")
     return "\n\n".join(parts)
 
@@ -96,20 +105,7 @@ def offered(sess: Row, specs: list[ToolSpec], max_depth: int) -> list[ToolSpec]:
             hidden.add("ask_manager")
     if sess["depth"] >= max_depth:
         hidden.add("split_work")
-    if sess["surface"] == "shared":
-        hidden |= {
-            "remember",
-            "search_memory",
-            "search_chats",
-            "save_to_list",
-            "read_list",
-            "draft_message",
-            "list_payments",
-            "check_leave",
-            "request_leave",
-            "list_todos",
-            "update_todo",
-        }  # these belong to one person
+    hidden |= private_here(sess)
     if sess["options"].get("practice"):  # the guard refuses the rest anyway; this keeps them out of sight
         specs = [t for t in specs if t.runs_in == "guard"]
     return sorted(

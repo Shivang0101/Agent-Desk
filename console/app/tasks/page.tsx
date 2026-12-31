@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import Link from "@/components/link";
 import { Badge, Btn, Card, Err, Form, Page, Table } from "@/components/ui";
 import { api, useAction, useGet, type Row } from "@/lib/api";
 import { useKept } from "@/lib/draft";
@@ -9,6 +10,7 @@ const VIEWS: [string, string][] = [["whose=mine", "Mine"], ["whose=given", "Give
 export default function Tasks() {
   const [view, setView] = useState(VIEWS[0][0]);
   const rows = useGet<Row[]>(`/v1/todos?${view}`, 15_000);
+  const jobs = useGet<Row>("/v1/jobs", 30_000);
   const people = useGet<Row[]>("/v1/members");
   const me = useGet<Row>("/v1/me");
   const [adding, setAdding] = useKept("adding", false);
@@ -29,6 +31,16 @@ export default function Tasks() {
               { name: "due", label: "Until when", type: "date", optional: true },
               { name: "notes", label: "More about it", type: "textarea", optional: true, max: 4000 },
             ]} />
+        </Card>
+      )}
+      {jobs.data?.my_steps.length > 0 && (
+        <Card title="Your turn in a job">
+          {jobs.data!.my_steps.map((s: Row) => (
+            <Link key={`${s.job_id}${s.number}`} className="line" href={`/jobs/${s.job_id}`}>
+              <span><b>{s.title}</b><small className="muted" style={{ display: "block" }}>{s.job}, from {s.owner}</small></span>
+              <span>{s.due && `until ${s.due}`} {s.late && <Badge tone="bad">late</Badge>}</span>
+            </Link>
+          ))}
         </Card>
       )}
       <div className="row" style={{ marginBottom: 14 }}>{VIEWS.map(([v, l]) => <Btn key={v} tone={view === v ? "primary" : undefined} aria-pressed={view === v} onClick={() => setView(v)}>{l}</Btn>)}</div>

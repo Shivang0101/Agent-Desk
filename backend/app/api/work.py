@@ -9,6 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
+from starlette.background import BackgroundTask
 
 from app import sessions
 from app.api.deps import Tr, Who, agent_for, need, thread_for
@@ -56,7 +57,7 @@ async def list_threads(tx: Tr, who: Who, agent_id: UUID | None = None) -> list[R
     return await tx.all(
         "SELECT t.id, t.agent_id, a.name AS agent, t.title, t.channel, t.surface, t.updated_at, "
         "EXISTS (SELECT 1 FROM sessions s WHERE s.thread_id = t.id AND s.status IN ('running', 'waiting')) AS busy "
-        "FROM threads t JOIN agents a ON a.id = t.agent_id WHERE t.created_by = :m AND (CAST(:a AS uuid) IS NULL OR t.agent_id = :a) "
+        "FROM threads t JOIN agents a ON a.id = t.agent_id WHERE NOT t.room AND t.created_by = :m AND (CAST(:a AS uuid) IS NULL OR t.agent_id = :a) "
         "ORDER BY t.updated_at DESC LIMIT 100",
         m=who.member_id,
         a=agent_id,
@@ -126,7 +127,11 @@ async def post_message(thread_id: UUID, b: MessageIn, request: Request, tx: Tr, 
         msg, session_id = await sessions.say(tx, who, agent, b.text, t, name)
         return {**msg, "session_id": session_id, "author": name}
 
-    return await once(tx, who, request, work)
+    out = await once(tx, who, request, work)
+    out.background = BackgroundTask(
+        request.app.state.live.look, thread_id
+    )  # for the same chat, open somewhere else
+    return out
 
 
 @router.post("/tasks", status_code=201)
@@ -150,8 +155,10 @@ def _short(v: Any) -> Any:
 
 def _can_retry(s: Row, st: sessions.State) -> bool:
     """Background work that did not finish. In a conversation, people just write again."""
-    return s["kind"] in ("task", "scheduled") and (
-        s["status"] in ("failed", "cancelled") or (s["status"] == "done" and bool(st.stopped))
+    return (
+        s["kind"] in ("task", "scheduled")
+        and not s["options"].get("job_step")
+        and (s["status"] in ("failed", "cancelled") or (s["status"] == "done" and bool(st.stopped)))
     )
 
 

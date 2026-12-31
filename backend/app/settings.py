@@ -48,6 +48,10 @@ class Settings(BaseSettings):
 
     # ---- cache and queue
     cache_url: str = ""  # redis:// or rediss://; empty = limits are kept in each process
+    live_answers: bool = True  # show answers while they are written; pages work without it, only later
+    live_pages: int = (
+        300  # open pages that one api keeps up to date at the same moment; the rest look by themselves
+    )
     queue_url: str = ""
     queue_endpoint_url: str | None = None  # ElasticMQ on a laptop; unset on AWS
 
@@ -118,6 +122,7 @@ class Settings(BaseSettings):
         30_000  # the most an AI is given for one step; a model with less room gets less (engine/context.py)
     )
     compact_after_chars: int = 70_000  # a longer conversation is summarised, before old parts have to be left out
+    step_approval_ttl_s: int = 7 * 86400  # in a job that runs for days, a question may wait longer
     approval_ttl_s: int = 24 * 3600
     monitor_window_s: int = 900
     monitor_max_denials: int = 8
