@@ -25,6 +25,7 @@ x-common: &common
   CONSOLE_URL: https://${SITE:?}
   TRUSTED_PROXY_HOPS: "1" # Caddy
   MALLOC_ARENA_MAX: "2" # less memory lost between requests
+  MALLOC_MMAP_THRESHOLD_: "131072" # large pieces go back to the system at once, such as the 16 MB for checking a password
 
 x-db: &db
   DB_HOST: postgres
@@ -69,6 +70,7 @@ services:
       LOGIN_URL: https://${SITE:?}/login
       OIDC_CLIENT_ID: console
       OIDC_APPROVALS_CLIENT_ID: approvals
+      CHOOSE_PASSWORD: "true" # an invitation leads to the page where people choose a password
       WELCOME: "true" # visitors see what this is before they are asked to sign in
       REPO_URL: ${REPO_URL:-}
       NODE_OPTIONS: --max-old-space-size=128
@@ -79,7 +81,9 @@ services:
   sign-in: # passwords; app/signin.py. On AWS, Cognito does this
     <<: *backend
     command: ["uvicorn", "app.signin:main", "--factory", "--host", "0.0.0.0", "--port", "8080", "--no-access-log", "--no-server-header"]
-    environment: { <<: [*common, *sign-in] }
+    environment:
+      <<: [*common, *sign-in]
+      GUARD_INTERNAL_URL: http://guard:8000 # asked whether an invitation is open, when someone chooses their own password
     volumes: ["people:/state"]
     networks: [front]
 

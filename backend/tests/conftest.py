@@ -23,6 +23,7 @@ from app.guard import people
 from app.guard.app import create_app as guard_app
 from app.guard.connectors import LOCAL_SERVERS
 from app.guard.service import Guard
+from app.queue.leases import let_in
 from app.queue.outbox import relay
 from app.settings import Settings
 from app.web.auth import TokenVerifier
@@ -249,6 +250,8 @@ class World:
             got = await self.queue.receive(10, 0)
             for m in got:
                 await self.worker.handle(m)
+            if not sent and not got and await let_in(self.worker_db, self.worker.fair, most=20):
+                continue
             if not sent and not got:
                 if not len(self.queue):
                     return

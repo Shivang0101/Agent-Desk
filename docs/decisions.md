@@ -46,6 +46,15 @@ costs, and what happens on failure. *Cost:* new provider features are added by h
 ### A model without a known price is charged at the highest price
 Otherwise a new model looks free, and the daily limit never stops it.
 
+### Private from admins too
+An admin runs the workspace and still cannot open a colleague's conversation. People ask an assistant things that they would not ask with the boss
+looking on, and an assistant that knows them is only useful if they tell it things. *Instead:* admins read everything, as in many company tools. *Cost:* an
+admin who looks into a problem sees that something happened, not what was said, and has to ask the person.
+
+### Waiting for a turn in the database, not in the queue
+SQS can keep groups apart, but not say "two at a time for each person, more when nobody waits". So the queue only wakes workers, and Postgres decides who is
+next. *Cost:* one more query each time a piece of work starts and ends.
+
 ### Asking every second and a half, not streaming
 The console asks for news. *Instead:* a live stream, which needs long connections, a message bus between servers, and
 care at every deploy. *Cost:* answers appear in one piece, up to one and a half seconds late.

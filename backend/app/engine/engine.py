@@ -17,19 +17,20 @@ import socket
 from typing import Any
 from uuid import UUID, uuid4, uuid5
 
-from app import limits
+from app import limits, memory
 from app.db import Db, Row, Tx, notify
 from app.domain import ToolCall, ToolResult, ToolSpec
+from app.engine import context
 from app.engine.builtin import Builtins, spawn_helpers
 from app.engine.guard_client import GuardClient
-from app.engine.prompt import NO_REPLY, compaction_point, offered, size, summarize, system_prompt
+from app.engine.prompt import NO_REPLY, about_person, compaction_point, offered, size, summarize, system_prompt
 from app.models.router import AllModelsFailed
 from app.models.types import ChatRequest, ChatResponse, Models
-from app.sessions import Call, Event, LostRace, State, append, close, fold, hand_back, load, set_status
+from app.sessions import INPUTS, Call, Event, LostRace, State, append, close, fold, hand_back, load, set_status
 from app.settings import Settings
 from app.text import clean
 from app.tools import ALL, BY_NAME, validate_args
-from app.usage import day_budget, record_usage
+from app.usage import allowance, day_budget, record_usage
 from app.web.telemetry import span
 
 log = logging.getLogger(__name__)
@@ -76,6 +77,7 @@ class Run:
         self.agent: Row = {}
         self.limits: Row = {}  # this agent's own; app/limits.py
         self.tools: dict[str, ToolSpec] | None = None
+        self.known: tuple[int, list[Row]] = (-1, [])  # the memories chosen for this run, and which run that was
 
     def _tx(self) -> Any:
         return self.db.tenant(self.tenant_id)
@@ -171,22 +173,18 @@ class Run:
         run = self.sess["options"].get("limits") or {}
         try:
             if size(state.messages) > self.st.compact_after_chars and (upto := compaction_point(events, state)):
-                summary = await summarize(self.models, events, upto)
-                async with self._tx() as tx:
-                    await self._emit(("compaction", {"upto_seq": upto, "summary": summary.text}), tx=tx)
-                    await record_usage(
-                        tx,
-                        self.tenant_id,
-                        self.agent["id"],
-                        self.session_id,
-                        "model",
-                        summary.served_by,
-                        summary.usage,
-                    )
-                return True
+                if await self._summarise(events, upto):
+                    return True
+            known = await self._memories(events, state)
             async with self._tx() as tx:
                 await set_status(tx, self.session_id, "running")
-                system = await system_prompt(tx, self.sess, self.agent)
+                system = await system_prompt(tx, self.sess, self.agent, known)
+            memory_tokens = context.tokens(about_person("", known)) if known else 0
+
+            def fit(req: ChatRequest, room: int | None) -> tuple[ChatRequest, dict[str, Any]]:
+                most = min(room or self.st.context_tokens, self.st.context_tokens)
+                return context.fit(req, most, memory_tokens)
+
             resp = await self.models.complete(
                 "main",
                 ChatRequest(
@@ -195,6 +193,7 @@ class Run:
                     epoch=state.compacted_upto,
                     tools=[t.model_view() for t in tools.values()],
                     on_try=self._doing,
+                    fit=fit,
                     **{k: v for k, v in run.items() if k in ("max_tokens", "within_s")},
                 ),
                 self.agent["model_overrides"],
@@ -218,6 +217,8 @@ class Run:
                         "usage": resp.usage.model_dump(),
                         "served_by": resp.served_by,
                         "failovers": resp.failovers,
+                        # which memories, not what they say: a memory that is deleted has to be gone everywhere
+                        "given": {**(resp.given or {}), "memories": [str(m["id"]) for m in known]},
                         "raw": resp.raw,
                     },
                 ),
@@ -226,6 +227,28 @@ class Run:
         except LostRace:
             pass  # a new message arrived while thinking: look again and answer with it in view
         return True
+
+    async def _summarise(self, events: list[Event], upto: int) -> bool:
+        try:
+            summary = await summarize(self.models, events, upto)
+        except AllModelsFailed as e:  # not worth stopping for: old parts are left out instead
+            log.warning("no summary", extra={"error": str(e)[:300]})
+            return False
+        async with self._tx() as tx:
+            await self._emit(("compaction", {"upto_seq": upto, "summary": summary.text}), tx=tx)
+            await record_usage(
+                tx, self.tenant_id, self.agent["id"], self.session_id, "model", summary.served_by, summary.usage
+            )
+        return True
+
+    async def _memories(self, events: list[Event], state: State) -> list[Row]:
+        """Chosen once for each run, by what the person asked, so that all its steps start with the same words."""
+        if self.known[0] != state.run_seq:
+            asked = " ".join(
+                e.payload.get("text", "") for e in events if e.seq >= state.run_seq and e.type in INPUTS
+            )
+            self.known = (state.run_seq, await memory.for_prompt(self.db, self.models, self.sess, asked[:4000]))
+        return self.known[1]
 
     async def _over_budget(self, state: State) -> str | None:
         st, lim = self.st, self.sess["options"].get("limits") or {}
@@ -239,6 +262,12 @@ class Run:
             return f"this run reached its limit of ${cost:.2f}"
         async with self._tx() as tx:
             left = await day_budget(tx, self.tenant_id, st.daily_cost_limit_usd)
+            if (
+                left
+                and (mine := await allowance(tx, self.sess["requested_by"], st))
+                and mine["used"] >= mine["most"]
+            ):
+                return f"you used up your own AI allowance for today, ${mine['most']:.2f}. An admin can change it"
             if left and (own := self.limits["ai_usd_a_day"]):
                 if await limits.ai_spent_today(tx, self.tenant_id, self.agent["id"]) >= own:
                     return f"I used up my own AI budget for today, ${own:.2f}"

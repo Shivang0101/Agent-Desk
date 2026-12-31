@@ -96,12 +96,13 @@ class Settings(BaseSettings):
     # Smaller jobs. When none of these can answer, the models for the main job are used.
     model_fast: str = "anthropic:claude-haiku-5-5, openai:gpt-6-luna"
     model_review: str = "anthropic:claude-haiku-5-5, openai:gpt-6-luna"
-    embedding_model: str = ""  # e.g. openai:text-embedding-3-small; empty = keyword search
+    # Finds memories by meaning. The first one with a key is used; without any, words are compared. "none" switches it off.
+    embedding_model: str = "gemini:gemini-embedding-2, openai:text-embedding-3-small"
     model_timeout_s: int = 300
 
     # ---- limits
     rate_limit_member_per_minute: int = 300
-    rate_limit_workspace_per_minute: int = 1500
+    rate_limit_workspace_per_minute: int = 6000  # about 140 people who all wait for an answer at the same moment
     rate_limit_public_per_minute: int = 120
     rate_limit_watch_per_minute: int = 600  # looking at a game again and again, also from one address
     run_max_steps: int = 40
@@ -113,12 +114,20 @@ class Settings(BaseSettings):
     max_hops: int = 3
     max_chain_handoffs: int = 10
     tool_output_max_chars: int = 30_000
-    compact_after_chars: int = 240_000
+    context_tokens: int = (
+        30_000  # the most an AI is given for one step; a model with less room gets less (engine/context.py)
+    )
+    compact_after_chars: int = 70_000  # a longer conversation is summarised, before old parts have to be left out
     approval_ttl_s: int = 24 * 3600
     monitor_window_s: int = 900
     monitor_max_denials: int = 8
     monitor_max_flags: int = 5
-    worker_slots: int = 4
+    worker_slots: int = 24  # pieces of work at the same time; nearly all of that time they wait for an AI
+    # A fair turn (queue/leases.py): this many at once for one person while others wait, and never more than the second number,
+    # so that a colleague who comes next finds a free place. A conversation may use one place more than background work.
+    person_jobs: int = 2
+    person_jobs_most: int = 5
+    person_share: float = 0.2  # of the workspace's AI money for a day, unless an admin set an amount
     session_lease_s: int = 20  # how long the work of a worker that died waits, at most; renewed every third of it
 
     # ---- games in a practice workspace (app/practice.py). Off unless switched on.

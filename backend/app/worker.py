@@ -16,8 +16,8 @@ from uuid import UUID
 
 import httpx
 
-from app import schedules, slack_in
-from app.db import Db, enqueue, make_engine
+from app import memory, schedules, slack_in
+from app.db import Db, make_engine
 from app.engine.engine import Run
 from app.engine.guard_client import GuardClient
 from app.models.router import ModelRouter
@@ -37,6 +37,7 @@ MAX_ATTEMPTS = 5  # after this many failures the queue moves a message to the de
 class Worker:
     def __init__(self, st: Settings, db: Db, queue: Queue, models: Models, guard: GuardClient) -> None:
         self.st, self.db, self.queue, self.models, self.guard = st, db, queue, models, guard
+        self.fair = (st.person_jobs, st.person_jobs_most)
         self.handlers: dict[str, Callable[[UUID, dict[str, Any], int], Awaitable[None]]] = {
             "session.wake": self._session,
             "slack.message": self._slack_message,
@@ -75,12 +76,9 @@ class Worker:
 
     async def _session(self, tenant: UUID, p: dict[str, Any], attempt: int) -> None:
         sid = UUID(p["session_id"])
-        lease = await leases.acquire(self.db, tenant, sid, self.st.session_lease_s)
-        if lease == "full":  # the agent is at its limit: put this at the back of the line
-            async with self.db.tenant(tenant) as tx:
-                await enqueue(tx, tenant, "session.wake", {"session_id": p["session_id"]}, delay_s=5)
+        lease = await leases.acquire(self.db, tenant, sid, self.st.session_lease_s, self.fair)
         if not isinstance(lease, UUID):
-            return
+            return  # "full" keeps its place in the database, and is woken when there is room
         run = asyncio.create_task(Run(self.st, self.db, self.models, self.guard, tenant, sid, lease).go())
         beat = asyncio.create_task(self._heartbeat(tenant, sid, lease))
         try:
@@ -103,6 +101,7 @@ class Worker:
             run.cancel()
             with contextlib.suppress(Exception):
                 await leases.release(self.db, tenant, sid, lease)
+                await leases.let_in(self.db, self.fair, tenant)
 
     async def _heartbeat(self, tenant: UUID, sid: UUID, lease: UUID) -> None:
         """Keep the lease alive while the run goes on. Returns only when the lease is gone."""
@@ -186,6 +185,8 @@ class Worker:
             self.every(0.5, "relay", lambda: relay(self.db, self.queue), stop),
             self.every(1, "games", self.games, stop),
             self.every(5, "recover", lambda: leases.recover(self.db), stop),
+            self.every(2, "let in", lambda: leases.let_in(self.db, self.fair, most=20), stop),
+            self.every(60, "embed", lambda: memory.embed_new(self.db, self.models), stop),
             self.every(20, "schedules", lambda: schedules.fire_due(self.db), stop),
             self.every(60, "upkeep", self.guard.upkeep, stop),
             self.every(3600, "tidy", self.tidy, stop),

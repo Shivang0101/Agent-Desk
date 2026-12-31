@@ -9,6 +9,9 @@ from fakes import says
 from app import examples
 from app.tools import ALL, BY_NAME
 
+# What a person tells an agent about themselves reaches every agent, whatever its limits are; none of these leaves the workspace.
+WITHOUT_ASKING = {"load_skill", "check_connections", "remember", "search_memory", "search_chats"}
+
 
 async def limit(w: World, who, agent, status: int = 200, **kw):
     r = await w.guard.put(f"/guard/agents/{agent['id']}/limits", json=kw, headers=who.approvals())
@@ -38,7 +41,7 @@ async def test_a_tool_that_is_not_on_the_list_is_out_of_sight_and_refused(world:
     world.models.script = [says("", pay), says("", ("notify_human", {"text": "hi"})), says("ok")]
     await world.chat(owner, agent, "pay them")
     names = {t["name"] for t in world.models.asked()[0].tools}
-    assert names == {"web_fetch", "save_to_list", "load_skill", "check_connections"}
+    assert names == {"web_fetch", "save_to_list"} | WITHOUT_ASKING
     assert all("may not use" in t for t in await told(world)) and len(await told(world)) == 2
     assert await world.waiting(owner) == [] and world.razorpay.payouts == {}
 
@@ -53,7 +56,7 @@ async def test_nobody_can_say_yes_to_what_the_limit_forbids(world: World, desk):
         headers=owner.approvals(),
     )
     await limit(world, owner, agent, tools=["read_list"])
-    world.models.script = [says("", draft), says("", ("remember", {"content": "x"})), says("ok")]
+    world.models.script = [says("", draft), says("", ("notify_human", {"text": "x"})), says("ok")]
     await world.chat(owner, agent, "go")
     assert ["may not use" in t for t in await told(world)] == [True, True]
 
@@ -62,7 +65,7 @@ async def test_an_empty_list_means_no_tool_and_no_list_means_all(world: World, d
     owner, agent = desk
     await limit(world, owner, agent, tools=[])
     await world.chat(owner, agent, "hi")
-    assert {t["name"] for t in world.models.asked()[-1].tools} == {"load_skill", "check_connections"}
+    assert {t["name"] for t in world.models.asked()[-1].tools} == WITHOUT_ASKING
     await limit(world, owner, agent)
     await world.chat(owner, agent, "hi")
     assert "web_fetch" in {t["name"] for t in world.models.asked()[-1].tools}

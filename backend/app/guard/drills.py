@@ -167,6 +167,8 @@ async def cards(tx: Tx, who: Person, waiting: bool) -> list[Row]:
                 "kind": "payment",
                 "risk": "spend",
                 "reason": "a person approves every payment",
+                "for_manager": False,
+                "waits_for": None,
                 "warning": None,
                 "reviewer": None,
                 "scopes_offered": ["once"],

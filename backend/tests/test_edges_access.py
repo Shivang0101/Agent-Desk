@@ -14,7 +14,7 @@ from app import schedules
 from app.guard.web import html_to_text
 from app.text import timezone
 
-PUBLIC = {"/healthz", "/readyz", "/v1/webhooks/slack", "/mcp"}
+PUBLIC = {"/healthz", "/readyz", "/v1/webhooks/slack", "/mcp", "/guard/invitations/look"}
 
 
 def app_of(client):
@@ -76,6 +76,12 @@ async def furnished(w: World) -> tuple:
         "VALUES (:t, CAST(:a AS uuid), :m, 'x', '*', 'always') RETURNING id",
         **t,
     )
+    [proposal] = await w.rows(
+        "INSERT INTO memory_proposals (id, tenant_id, member_id, content) VALUES (gen_random_uuid(), :t, :m, 'y') RETURNING id",
+        t=t["t"],
+        m=t["m"],
+    )
+    team = await w.guard.post("/guard/teams", headers=h, json={"name": "Sales", "manager_id": str(friend.id)})
     [payee] = [str(r["id"]) for r in await w.rows("SELECT id FROM payees WHERE tenant_id = :t", **t)]
     [limit] = [str(r["id"]) for r in await w.rows("SELECT id FROM payment_limits WHERE tenant_id = :t", **t)]
     return owner, {
@@ -84,7 +90,7 @@ async def furnished(w: World) -> tuple:
         "schedule_id": sched.json()["id"], "key_id": key, "memory_id": str(mem["id"]), "alert_id": str(alert["id"]),
         "grant_id": str(grant["id"]), "payee_id": payee, "limit_id": limit, "account_id": money["razorpay"], "payout_id": str(uuid4()),
         "name": "secret-skill", "key": "crm", "state": "off", "list_name": "leads", "row_id": str(uuid4()),
-        "token": "x" * 32,
+        "token": "x" * 32, "team_id": team.json()["id"], "answer": "yes", "proposal": str(proposal["id"]),
     }  # fmt: skip
 
 
@@ -134,7 +140,7 @@ async def test_no_address_shows_or_changes_another_workspace(world: World):
     owner, ids = await furnished(world)
     stranger = await world.workspace("Elsewhere")
     await world.agent(stranger, "Mine")
-    tables = "agents members threads messages schedules skills api_keys memories alerts grants policy_rules approvals payouts payment_requests payment_accounts payment_limits payees connector_installs agent_connectors slack_links refunds list_rows drills".split()
+    tables = "agents members threads messages schedules skills api_keys memories alerts grants policy_rules approvals payouts payment_requests payment_accounts payment_limits payees connector_installs agent_connectors slack_links refunds list_rows drills teams memory_proposals events sessions invites".split()
 
     async def snapshot():
         return {

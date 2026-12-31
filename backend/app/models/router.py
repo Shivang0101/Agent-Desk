@@ -137,10 +137,19 @@ class ModelRouter:
         last: dict[str, ProviderError] = {}
         until = time.monotonic() + min(self.st.model_timeout_s, req.within_s or self.st.model_timeout_s)
         failed: str | None = None
+        cut: dict[int | None, bool] = {}  # by room: whether something has to be left out
+
+        def tight(pair: tuple[str, str]) -> bool:
+            room = self._conf(pair[0]).get("room")
+            if req.fit and room not in cut:
+                cut[room] = bool(req.fit(req, room)[1]["left_out"])
+            return cut.get(room, False)
+
         for attempt in range(1, ROUNDS + 1):
             busy: list[tuple[str, str]] = []
             waits: list[float] = []
-            for provider, model in sorted(chain, key=self._resting):  # keeps the order among the rested
+            # Keeps the order among the rested, except that a model that can take the whole conversation goes before one that cannot.
+            for provider, model in sorted(chain, key=lambda pair: (self._resting(pair), tight(pair))):
                 name = f"{provider}:{model}"
                 if (left := until - time.monotonic()) <= 0:
                     break
@@ -204,6 +213,9 @@ class ModelRouter:
         left: float | None = None,
     ) -> ChatResponse:
         name, conf, key = f"{provider}:{model}", self._conf(provider), self._key(provider)
+        given = None
+        if req.fit:  # what fits this model; see engine/context.py
+            req, given = req.fit(req, conf.get("room"))
         extra = load("models.yaml")["models"].get(name, {}).get("extra", {})
         most = left if left is not None else float(self.st.model_timeout_s)
         timeout = min(most, conf.get("timeout_s", most) * attempt)
@@ -222,7 +234,7 @@ class ModelRouter:
         resp.usage.cost_usd, resp.usage.price_known = price(provider, model, resp.usage)
         if not resp.usage.price_known:
             log.warning("no price for this model; charging the highest known price", extra={"model": name})
-        resp.served_by = name
+        resp.served_by, resp.given = name, given
         return resp
 
     def _no_key(self, names: str) -> str:
@@ -234,8 +246,13 @@ class ModelRouter:
             )
         return f"I have no key for any AI model yet. Put one in .env ({names}) and start me again."
 
-    async def embed(self, text: str) -> list[float] | None:
-        if not self.st.embedding_model:
+    async def embed(self, text: str) -> tuple[list[float], str] | None:
+        """(the vector, which model made it), from the first model in the list that has a key. Always the same one, not
+        the next when it fails: vectors of two models cannot be compared."""
+        if self.st.embedding_model.strip().lower() in ("", "none"):
             return None
-        provider, model = parse_chain(self.st.embedding_model)[0]
-        return await openai_compat.embed(self.http, self._conf(provider), self._key(provider), model, text)
+        for provider, model in parse_chain(self.st.embedding_model):
+            if self._usable(provider):
+                v = await openai_compat.embed(self.http, self._conf(provider), self._key(provider), model, text)
+                return v, f"{provider}:{model}"
+        return None

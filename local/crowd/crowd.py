@@ -1,0 +1,422 @@
+"""Many made-up people use one Agent Desk at the same time, and this measures how long they wait.
+
+    python local/crowd/crowd.py --people 50 [--flood 100] [--kill] [--rounds 3]
+
+What each person does is what a browser does for them: open the invitation, choose a password, load the pages, ask, look every
+second and a half while an answer is on its way, read for a moment, and ask again. Everyone comes at once, like on a Monday at
+nine, and from one address, like an office. Some ask for a payment, one starts a hundred tasks, and with --kill the worker
+and the database are killed in the middle.
+
+At the end it looks for what must never happen: a word of one person in front of another, an answer that got lost, or a
+payment that went out twice. It prints one JSON object, and ends with an error if one of these did happen.
+"""
+
+import argparse
+import asyncio
+import base64
+import hashlib
+import json
+import random
+import re
+import secrets
+import subprocess
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+import httpx
+
+SITE = "https://localhost:8443"
+WORD = re.compile(r"\bw\d{4}x[0-9a-f]{8}\b")
+problems: Counter[str] = Counter()  # answers other than 2xx, and dropped connections
+waits: dict[str, list[float]] = {}
+leaks: list[str] = []
+
+
+def took(what: str, seconds: float) -> None:
+    waits.setdefault(what, []).append(seconds)
+
+
+def summary(xs: list[float]) -> dict[str, float]:
+    xs = sorted(xs)
+    at = lambda p: round(xs[min(len(xs) - 1, int(len(xs) * p))], 2)  # noqa: E731
+    return {"n": len(xs), "half": at(0.5), "19 of 20": at(0.95), "longest": round(xs[-1], 2)} if xs else {"n": 0}
+
+
+class Someone:
+    def __init__(self, n: int, link: str, limits: httpx.Limits) -> None:
+        self.n, self.word = n, f"w{n:04d}x{secrets.token_hex(4)}"
+        self.code, self.password = link.split("#")[1], f"four plain words {secrets.token_hex(5)}"
+        # `localhost` has a certificate that Caddy made for itself
+        self.http = httpx.AsyncClient(base_url=SITE, verify=False, timeout=60, limits=limits)  # noqa: S501
+        self.token: dict[str, str] = {}
+        self.threads: list[str] = []
+        self.id = self.workspace = ""
+        self.greedy = False
+
+    # ---- like the browser
+    async def call(self, method: str, path: str, body=None, kind: str = "", again: bool = True):
+        head = {
+            "authorization": f"Bearer {self.token[kind or ('approvals' if path.startswith('/guard/') else 'console')]}"
+        }
+        for wait in (0, 1, 2, 4, 8, 15, 30):  # a person presses again; a page asks again by itself
+            await asyncio.sleep(wait)
+            t = time.perf_counter()
+            try:
+                r = await self.http.request(method, path, json=body, headers=head | self.key(body))
+            except httpx.HTTPError as e:
+                problems[type(e).__name__] += 1
+                continue
+            took("a page's request", time.perf_counter() - t)
+            for w in set(WORD.findall(r.text)) - {self.word}:
+                leaks.append(f"{method} {path} showed {w} to {self.word}")
+            if r.status_code < 300:
+                return r.json()
+            problems[f"HTTP {r.status_code}{' (the one with the flood)' if self.greedy else ''}"] += 1
+            if r.status_code < 500 and r.status_code != 429:
+                raise RuntimeError(f"{method} {path}: {r.status_code} {r.text[:200]}")
+        raise RuntimeError(f"{method} {path} never worked")
+
+    def key(
+        self, body
+    ) -> dict[str, str]:  # the same one for every try of one press, so that nothing happens twice
+        return (
+            {}
+            if body is None
+            else {"idempotency-key": hashlib.sha256(json.dumps(body).encode()).hexdigest()[:40] + self.word}
+        )
+
+    def asks(self, client: str) -> tuple[str, dict[str, str]]:
+        verifier = secrets.token_urlsafe(40)
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        q = {
+            "client_id": client,
+            "redirect_uri": "https://localhost/signin",
+            "state": "s",
+            "code_challenge": challenge,
+        }
+        return verifier, q
+
+    async def swap(self, client: str, verifier: str, r: httpx.Response) -> None:
+        if r.status_code != 303:
+            raise RuntimeError(f"sign-in: {r.status_code} {re.findall('role=.alert.>([^<]*)', r.text)}")
+        form = {
+            "grant_type": "authorization_code",
+            "code": httpx.URL(r.headers["location"]).params["code"],
+            "code_verifier": verifier,
+        }
+        r = await self.http.post(
+            "/login/oauth2/token", data=form | {"client_id": client, "redirect_uri": "https://localhost/signin"}
+        )
+        self.token[client] = r.json()["access_token"]
+
+    async def arrive(self) -> None:
+        t = time.perf_counter()
+        verifier, q = self.asks("approvals")
+        mine = {
+            "invitation": self.code,
+            "username": f"Person {self.n} {self.word[-4:]}",
+            "password": self.password,
+            "again": self.password,
+        }
+        await self.http.post("/login/choose", data=q | {"invitation": self.code})
+        await self.swap("approvals", verifier, await self.http.post("/login/choose", data=q | mine))
+        joined = await self.call("POST", "/guard/join", {"code": self.code, "timezone": "Asia/Kolkata"})
+        self.workspace, self.id = joined["tenant_id"], joined["member_id"]
+        await self.enter()
+        took("joining with a new password", time.perf_counter() - t)
+
+    async def enter(self) -> None:
+        verifier, q = self.asks("console")
+        await self.swap("console", verifier, await self.http.get("/login/oauth2/authorize", params=q))
+
+    async def sign_in_again(self) -> None:
+        self.http.cookies.clear()
+        t = time.perf_counter()
+        verifier, q = self.asks("console")
+        who = {"username": f"Person {self.n} {self.word[-4:]}", "password": self.password}
+        await self.swap("console", verifier, await self.http.post("/login/oauth2/authorize", data=q | who))
+        took("signing in", time.perf_counter() - t)
+
+    async def open_page(self) -> None:
+        t = time.perf_counter()
+        for path in ("/", "/inbox"):
+            await self.http.get(path)
+        await asyncio.gather(
+            *(
+                self.call("GET", p)
+                for p in ("/v1/me", "/v1/workspaces", "/v1/agents", "/guard/approvals", "/v1/notifications")
+            )
+        )
+        took("opening the first pages", time.perf_counter() - t)
+
+    async def ask(self, agent: str, text: str, n: int, thread: str | None = None) -> str:
+        """Ask, and look until the answer is there. Returns the thread."""
+        if not thread:
+            thread = (await self.call("POST", "/v1/threads", {"agent_id": agent, "title": f"round {n}"}))["id"]
+            self.threads.append(thread)
+        have = len((await self.call("GET", f"/v1/threads/{thread}/messages"))["messages"])
+        await self.call(
+            "POST", f"/v1/threads/{thread}/messages", {"text": f"{text} My word is {self.word}, round {n}."}
+        )
+        sent = time.time()
+        starts[f"{self.word} {n}"] = sent
+        while True:
+            await asyncio.sleep(1.5)
+            view = await self.call("GET", f"/v1/threads/{thread}/messages")
+            if any(w.get("waiting_approvals") for w in view["work"]):
+                return thread
+            new = view["messages"][have:]
+            if not view["work"] and (said := [m for m in new if m["author_kind"] == "agent"]):
+                took("an answer", time.time() - sent)
+                if self.word not in said[-1]["content"]:
+                    lost.append(f"{self.word} round {n}: {said[-1]['content'][:150]}")
+                return thread
+            if time.time() - sent > 600:
+                lost.append(f"{self.word} round {n}: nothing after ten minutes")
+                return thread
+
+
+starts: dict[str, float] = {}
+lost: list[str] = []
+
+
+def memory() -> tuple[int, int]:
+    """(MB that all parts hold together, how often one was stopped for memory). Files that Linux keeps in spare memory do not count."""
+    new, old = Path("/sys/fs/cgroup/desk-crowd"), Path("/sys/fs/cgroup/memory/desk-crowd")
+    here, names, events = (
+        (new, ("anon", "shmem"), "memory.events")
+        if new.exists()
+        else (old, ("total_rss", "total_shmem"), "memory.oom_control")
+    )
+    if not here.exists():
+        return 0, 0
+    lines = dict(x.split()[:2] for x in (here / "memory.stat").read_text().splitlines())
+    kills = 0
+    for file in here.rglob(events):
+        kills += sum(int(x.split()[1]) for x in file.read_text().splitlines() if x.startswith("oom_kill "))
+    return sum(int(lines[n]) for n in names) // 1048576, kills
+
+
+async def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--people", type=int, default=50)
+    ap.add_argument("--rounds", type=int, default=3)
+    ap.add_argument("--flood", type=int, default=100, help="how many tasks one person starts at once")
+    ap.add_argument("--pay", type=int, default=10, help="how many people ask for a payment")
+    ap.add_argument("--think", type=float, default=8, help="seconds to read an answer before the next question")
+    ap.add_argument("--over", type=float, default=0, help="seconds over which people arrive")
+    ap.add_argument("--kill", action="store_true", help="kill the worker and the database at the peak")
+    ap.add_argument("--state", default="/tmp/desk-crowd")  # noqa: S108
+    a = ap.parse_args()
+    limits = httpx.Limits(max_connections=6)  # what a browser opens to one site
+    began = time.time()
+    saved = Path(a.state) / "owner.json"
+    olive = Someone(0, Path(a.state, "owner").read_text().strip(), limits)  # noqa: ASYNC240
+    if saved.exists():
+        olive.__dict__.update(json.loads(saved.read_text()))
+        await olive.sign_in_again()
+        verifier, q = olive.asks("approvals")
+        await olive.swap("approvals", verifier, await olive.http.get("/login/oauth2/authorize", params=q))
+    else:
+        await olive.arrive()
+        saved.write_text(json.dumps({k: getattr(olive, k) for k in ("word", "password", "workspace", "id")}))
+        account = (
+            await olive.call("POST", "/guard/payments/accounts", {"kind": "simulated", "label": "Practice"})
+        )["id"]
+        await olive.call(
+            "POST",
+            "/guard/payments/payees",
+            {"account_id": account, "name": "Paper Co", "fund_account_id": "fa_00000000000001"},
+        )
+        await olive.call(
+            "PUT", "/guard/payments/limits", {"per_payment": 10_000, "daily": 1_000_000, "monthly": 1_000_000}
+        )
+    waits.clear()
+    names = {x["name"]: x["id"] for x in await olive.call("GET", "/v1/agents")}
+    pages = {"Scout", "Writer", "Helper", "Ledger"}
+    for name in pages - set(names):
+        names[name] = (await olive.call("POST", f"/v1/agents/gallery/{name}"))["id"]
+    before = {p["id"] for p in (await olive.call("GET", "/guard/payments"))["payouts"]}
+
+    stamp = secrets.token_hex(2)
+    text = "\n".join(
+        f"Person {i} {stamp}, p{i}-{stamp}@example.com, Team {i % 10}" for i in range(1, a.people + 1)
+    )
+    t = time.perf_counter()
+    rows = []
+    for i in range(0, a.people, 200):
+        part = "\n".join(text.splitlines()[i : i + 200])
+        rows += (await olive.call("POST", "/guard/members/list", {"text": part}))["people"]
+    took("inviting everyone", time.perf_counter() - t)
+    crowd = [Someone(i, r["join_link"], limits) for i, r in enumerate(rows, 1)]
+
+    most, stop = [0, memory()[1]], asyncio.Event()
+
+    async def watch() -> None:
+        while not stop.is_set():
+            used, _ = await asyncio.to_thread(memory)
+            most[0] = max(most[0], used)
+            await asyncio.sleep(1)
+
+    watching = asyncio.create_task(watch())
+
+    async def slot(p: Someone, work) -> None:
+        try:
+            await work
+        except Exception as e:  # noqa: BLE001 - one person's trouble is a result, not the end of the test
+            lost.append(f"{p.word}: {type(e).__name__} {str(e)[:200]}")
+
+    async def arrive(p: Someone) -> None:
+        await asyncio.sleep(random.uniform(0, a.over))  # noqa: S311
+        await p.arrive()
+        await p.open_page()
+
+    peak = time.time()
+    await asyncio.gather(*(slot(p, arrive(p)) for p in crowd))
+    arrived = time.time() - peak
+    crowd = [p for p in crowd if p.id]
+    if len(crowd) < 2:
+        print("almost nobody got in:", *lost[:5], sep="\n")
+        return 1
+
+    async def day(p: Someone) -> None:
+        agent = names[sorted(pages - {"Ledger"})[p.n % 3]]
+        thread = await p.ask(agent, "Please remember this." if p.n % 5 == 0 else "Please look something up.", 1)
+        for n in range(2, a.rounds + 1):
+            await asyncio.sleep(a.think * random.uniform(0.5, 1.5))  # noqa: S311
+            thread = await p.ask(agent, "And then?", n, thread)
+        if p.n <= a.pay:
+            await p.ask(names["Ledger"], f"Please pay {100 + p.n} rupees to Paper Co.", a.rounds + 1)
+
+    async def flood(p: Someone) -> list[str]:
+        p.greedy = True
+        got = await asyncio.gather(
+            *(
+                p.call(
+                    "POST",
+                    "/v1/tasks",
+                    {
+                        "agent_id": names["Scout"],
+                        "title": f"Task {i} of {p.word}",
+                        "goal": f"Look up number {i} for {p.word}",
+                    },
+                )
+                for i in range(a.flood)
+            )
+        )
+        return [g["id"] for g in got]
+
+    async def killer() -> None:
+        await asyncio.sleep(12)
+        for part in ("worker", "postgres"):
+            t = time.time()
+            await asyncio.to_thread(
+                subprocess.run, ["docker", "kill", f"desk-crowd-{part}-1"], capture_output=True, check=True
+            )  # noqa: S607
+            await asyncio.to_thread(
+                subprocess.run, ["docker", "start", f"desk-crowd-{part}-1"], capture_output=True, check=True
+            )  # noqa: S607
+            killed.append(f"{part}, back after {time.time() - t:.1f} s")
+            await asyncio.sleep(6)
+
+    killed: list[str] = []
+    tasks: list[str] = []
+    busy, greedy = time.time(), crowd[-1]
+    jobs = [slot(p, day(p)) for p in crowd]
+    if a.flood:
+        tasks = await flood(greedy)  # it is first in the queue, before anyone else has asked
+    await asyncio.gather(*jobs, *([killer()] if a.kill else []))
+    worked = time.time() - busy
+
+    # every payment is approved, by two presses at the same moment
+    t = time.time()
+    waiting = [x for x in await olive.call("GET", "/guard/approvals") if x["kind"] == "payment"]
+
+    async def press(x) -> int:
+        body = {"decision": "allow", "digest": x["digest"]}
+        r = await olive.http.post(
+            f"/guard/approvals/{x['id']}",
+            json=body,
+            headers={"authorization": f"Bearer {olive.token['approvals']}"},
+        )
+        return r.status_code
+
+    leaks[:] = [
+        x for x in leaks if olive.word not in x
+    ]  # Olive decides about payments, so she sees what they are for
+    pressed = Counter([await x for x in asyncio.as_completed([press(x) for x in waiting for _ in range(2)])])
+    paid = []
+    while time.time() - t < 120:
+        paid = [p for p in (await olive.call("GET", "/guard/payments"))["payouts"] if p["id"] not in before]
+        if len(paid) >= len(waiting) and all(p["status"] in ("paid", "processed") for p in paid):
+            break
+        await asyncio.sleep(1)
+    leaks[:] = [x for x in leaks if olive.word not in x]
+    purposes = Counter(json.dumps([p.get("amount_minor"), p.get("purpose")]) for p in paid)
+
+    open_tasks = set(tasks)
+    while open_tasks and time.time() - busy < 1500:
+        for s in await greedy.call("GET", "/v1/sessions?limit=200"):
+            if s["status"] in ("done", "failed", "cancelled"):
+                open_tasks.discard(s["id"])
+                if s["status"] != "done" and s["id"] in tasks:
+                    lost.append(f"a task ended as {s['status']}")
+        if open_tasks:
+            for i in list(open_tasks)[:50]:
+                s = await greedy.call("GET", f"/v1/sessions/{i}")
+                if s["status"] in ("done", "failed", "cancelled"):
+                    open_tasks.discard(i)
+            await asyncio.sleep(1)
+    flood_done = time.time() - busy
+
+    # everyone looks at everything they can open, and a few try what is not theirs
+    tried = refused = 0
+    for p in random.sample(crowd, min(20, len(crowd))) + [olive]:  # noqa: S311
+        for path in (
+            "/v1/sessions",
+            "/v1/notifications",
+            "/v1/memories",
+            "/v1/schedules",
+            "/guard/approvals",
+            "/guard/approvals?status=answered",
+            "/v1/lists",
+        ):
+            if p is not olive:
+                await p.call("GET", path)
+        other = random.choice([x for x in crowd if x is not p and x.threads])  # noqa: S311
+        for path in (f"/v1/threads/{other.threads[0]}/messages",):
+            r = await p.http.get(path, headers={"authorization": f"Bearer {p.token['console']}"})
+            tried, refused = tried + 1, refused + (r.status_code == 404)
+    again = [slot(p, p.sign_in_again()) for p in crowd]
+    await asyncio.gather(*again)
+    stop.set()
+    await watching
+
+    async with httpx.AsyncClient() as http:
+        ai = (await http.get("http://127.0.0.1:9000/seen")).json()
+    begun = [ai["first"][k] - at for k, at in starts.items() if k in ai["first"]]
+    out = {
+        "people": len(crowd),
+        "seconds": {"for everyone to join": round(arrived, 1), "of chatting": round(worked, 1), "until the last task of the flood": round(flood_done, 1) if tasks else None, "in all": round(time.time() - began, 1)},
+        "wait until an agent starts": summary([max(x, 0) for x in begun]),
+        **{k: summary(v) for k, v in waits.items()},
+        "questions asked": len(starts),
+        "ai": {k: ai[k] for k in ("questions", "most at once")},
+        "requests a second while chatting": round(len(waits.get("a page's request", [])) / max(time.time() - peak, 1), 1),
+        "memory": {"most MB": most[0], "stopped for memory": memory()[1] - most[1]},
+        "killed": killed,
+        "tried again": dict(problems),
+        "payments": {"asked": len(waiting), "presses": dict(pressed), "paid": len(paid), "paid twice": sum(n - 1 for n in purposes.values())},
+        "someone else's chat": {"tried": tried, "refused": refused},
+        "never happens": {"leaks to a person": len(leaks), "two people in one AI question": ai["mixed_count"], "answers lost": len(lost), "tasks lost": len(open_tasks)},
+        "examples": {"leaks": leaks[:3], "lost": lost[:5], "mixed": ai["mixed"][:3]},
+    }  # fmt: skip
+    print(json.dumps(out, indent=1, ensure_ascii=False))
+    bad = leaks or ai["mixed_count"] or lost or open_tasks or len(paid) != len(waiting) or refused != tried
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))

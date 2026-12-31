@@ -13,7 +13,8 @@ export default function Chat({ params }: { params: Promise<{ id: string }> }) {
   const [chosen, setChosen] = useState<string | null | undefined>(undefined); // undefined: not chosen, null: a new one
   const thread = chosen === undefined ? threads.data?.[0]?.id ?? null : chosen;
   const [working, setWorking] = useState(false);
-  const view = useGet<Row>(thread ? `/v1/threads/${thread}/messages` : null, working ? 1500 : 8000);
+  const [line, setLine] = useState(false); // others are first: looking less often leaves the server more for them
+  const view = useGet<Row>(thread ? `/v1/threads/${thread}/messages` : null, line ? 4000 : working ? 1500 : 8000);
   const shown = thread ? view.data : null;
   const [older, setOlder] = useState<Row[]>([]);
   const [more, setMore] = useState(true);
@@ -30,7 +31,10 @@ export default function Chat({ params }: { params: Promise<{ id: string }> }) {
     setText(takeDraft("message").message ?? "");
   }, []);
   useEffect(() => { setOlder([]); setMore(true); }, [thread]);
-  useEffect(() => setWorking(Boolean(shown?.work.length)), [shown]);
+  useEffect(() => {
+    setWorking(Boolean(shown?.work.length));
+    setLine(Boolean(shown?.work.length) && shown!.work.every((w: Row) => w.before_you > 3));
+  }, [shown]);
   useEffect(() => void threads.reload(), [working]); // the list says "working" too
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: "smooth" });
@@ -66,7 +70,7 @@ export default function Chat({ params }: { params: Promise<{ id: string }> }) {
       <header className="page-head">
         <div>
           <h1>{agent.data?.name ?? "..."}</h1>
-          <p className="muted">Only you can see these conversations. Your own connected accounts are used here.</p>
+          <p className="muted">Only you can see these conversations. Colleagues, managers and admins cannot open them here.</p>
         </div>
         <Link className="btn" href={`/agents/${id}`}>Settings</Link>
       </header>
@@ -87,7 +91,7 @@ export default function Chat({ params }: { params: Promise<{ id: string }> }) {
               <p key={w.id} className="muted">
                 {w.stopped === "all" ? <>All agents are stopped, so this waits. An admin can <Link href="/admin">start them again</Link>.</>
                   : w.stopped === "agent" ? <>{agent.data?.name ?? "This agent"} is paused, so this waits. Resume it under <Link href={`/agents/${id}`}>Settings</Link>.</>
-                  : w.waiting_approvals > 0 ? <Link href="/inbox">Waiting for an approval. Open the inbox</Link> : w.doing ? <>{w.doing}{w.doing_s > 5 && `, ${w.doing_s} s`}...</> : <>Working{w.last_tool && ` (${w.last_tool})`}...</>}{" "}
+                  : w.waiting_approvals > 0 ? <Link href="/inbox">Waiting for an approval. Open the inbox</Link> : w.doing ? <>{w.doing}{w.doing_s > 5 && `, ${w.doing_s} s`}...</> : w.before_you > 0 ? <>Many people are asking right now. {w.before_you === 1 ? "One is" : `${w.before_you} are`} before you, and your turn comes by itself.</> : <>Working{w.last_tool && ` (${w.last_tool})`}...</>}{" "}
                 <Link href={`/work/${w.id}`}>Details</Link>
               </p>
             ))}

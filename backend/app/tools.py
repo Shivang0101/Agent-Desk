@@ -80,15 +80,44 @@ ALL: list[ToolSpec] = [
     ToolSpec(
         name="remember",
         risk=Risk.WRITE,
-        description="Save a lasting fact or preference about the person you work for. Only they can see it.",
-        input_schema=obj(["content"], content=S),
+        description="Save a lasting fact or preference about the person you work for, in one short sentence. All agents that work "
+        "for them know it from then on; nobody else does. When something changed, name words of the old one in `instead_of`. "
+        "Never save passwords, keys or bank details.",
+        input_schema=obj(["content"], content=S, instead_of=_s("words from the memory that this replaces")),
     ),
     ToolSpec(
         name="search_memory",
         risk=Risk.READ,
         repeatable=True,
-        description="Search what you have saved about this person.",
+        description="Search what is saved about this person.",
         input_schema=obj(["query"], query=S),
+    ),
+    ToolSpec(
+        name="search_chats",
+        risk=Risk.READ,
+        runs_in="guard",  # it marks the work as having read private data, which only the guard may do
+        repeatable=True,
+        description="Search this person's own earlier conversations with you and the other agents, for what was said or decided before.",
+        input_schema=obj(["words"], words=_s("a few words that were probably used, not a question")),
+    ),
+    ToolSpec(
+        name="ask_manager",
+        risk=Risk.WRITE,
+        runs_in="guard",
+        repeatable=True,
+        always_asks=True,
+        source="company",  # exists only when there is someone to ask
+        description="Ask the manager of the person you work for to decide something that is not theirs to decide, such as leave, a "
+        "discount or an expense. The manager sees only what you write here, not the conversation. You wait for the answer.",
+        input_schema=obj(
+            ["request", "why"],
+            request={
+                "type": "string",
+                "description": "What to say yes or no to, in one sentence",
+                "maxLength": 300,
+            },
+            why={"type": "string", "description": "What the manager needs to know to decide", "maxLength": 1500},
+        ),
     ),
     ToolSpec(
         name="save_skill",

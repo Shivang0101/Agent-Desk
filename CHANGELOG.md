@@ -1,5 +1,33 @@
 # What changed
 
+## 0.10
+
+For a company with many people.
+
+**New**
+
+- **Invite a whole list.** Paste names from a spreadsheet, check them, and get a link for each person. They choose their own password with it, and can change it later.
+- **Teams with a manager and a stand-in.** Agents can ask your manager for you, and a rule can send any tool to the manager. While the manager is away, the
+  stand-in answers; without one, an admin.
+- **One memory for each person**, shared by all agents that work for you. Read it, correct it, add to it or switch it off on the page *You*. After an agent has
+  read text from outside, it has to ask before it remembers something.
+- **Agents can look in your own earlier conversations.**
+- **What the AI was given.** The record of a piece of work shows, for each answer, how much went in, what was left out to save room, and which memories.
+- **A fair turn.** One person's hundred tasks no longer keep everybody waiting. The chat says how many are before you.
+- **A share of the AI money for each person**, 20 percent of the day unless an admin changes it.
+- **A crowd test** with a pretend AI: `local/crowd`.
+
+**Changed**
+
+- **Colleagues are kept apart by the database, not only by the pages.** Two gaps are closed: admins could read the full text of requests that waited for other
+  people, and the instructions in everyone's schedules. Payments stay visible to approvers and admins.
+- A long conversation is shortened to what a provider takes, instead of being refused. When no AI is free to write a summary, work goes on without one.
+- A worker does 24 things at once instead of 8, and a new agent 10 instead of 3. Agents that still had 3 now have 10.
+- An agent is paused for odd behaviour when it happens with one person several times, not when many people each meet one odd page.
+- The sign-in page holds less memory, and an office of 200 can come in from one address.
+
+**To update:** merge to `main`; the server follows by itself. The database only gets additions, so `desk back` works.
+
 ## 0.9.1
 
 **Fixed**

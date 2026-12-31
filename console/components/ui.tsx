@@ -115,7 +115,7 @@ export function Form({ fields, submit, busy, onSave }: { fields: FieldDef[]; sub
             ) : f.type === "textarea" ? (
               <textarea key={draft[f.name]} {...common} rows={6} />
             ) : (
-              <input key={draft[f.name]} {...common} type={f.type ?? "text"} step={f.step} max={f.max} autoComplete="off" />
+              <input key={draft[f.name]} {...common} type={f.type ?? "text"} step={f.step} {...(f.type === "number" ? { max: f.max } : { maxLength: f.max })} autoComplete="off" />
             )}
             {f.hint && <small className="muted">{f.hint}</small>}
           </label>

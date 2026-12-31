@@ -1,9 +1,14 @@
-"""One worker per session, and no more sessions per agent than its limit.
+"""One worker per session, no more sessions per agent than its limit, and a fair turn for every person.
 
 A queue delivers "at least once", so two workers can be told about the same session. Before working on
 one, a worker takes a lease: a random token and an end time on the session's row. Every write the
 worker makes checks that token. A worker that froze and came back after its lease ran out finds the
 token changed and cannot write, so it cannot damage what its replacement is doing.
+
+Fairness: the queue hands out work in the order it came. If that were all, one person who starts a hundred tasks would
+make everybody else wait for a hundred tasks. So a session whose person is busy enough is not run and not put back into
+the queue either: it keeps its place in the database (`queued_at`), and `let_in` wakes the next one when there is room,
+first for the person who has the least going on.
 """
 
 from __future__ import annotations
@@ -16,13 +21,18 @@ from app.sessions import close, hand_back, set_status, wake
 
 
 async def acquire(
-    db: Db, tenant_id: UUID, session_id: UUID, seconds: int
+    db: Db, tenant_id: UUID, session_id: UUID, seconds: int, fair: tuple[int, int] = (2, 5)
 ) -> UUID | Literal["busy", "full", "gone"]:
     async with db.tenant(tenant_id) as tx:
-        agent = await tx.value("SELECT agent_id FROM sessions WHERE id = :s", s=session_id)
-        if agent is None:
+        whose = await tx.one("SELECT agent_id, requested_by FROM sessions WHERE id = :s", s=session_id)
+        if whose is None:
             return "gone"
-        # Counting and taking happen under one lock per agent; otherwise two workers could both see room for one more.
+        agent = whose["agent_id"]
+        # Counting and taking happen under one lock per person and per agent, always in this order; otherwise two workers
+        # could both see room for one more.
+        await tx.run(
+            "SELECT pg_advisory_xact_lock(hashtext('person'), hashtext(:p))", p=str(whose["requested_by"])
+        )
         await tx.run("SELECT pg_advisory_xact_lock(hashtext('agent'), hashtext(:a))", a=str(agent))
         s = await tx.one("SELECT lease_until > now() AS held FROM sessions WHERE id = :s FOR UPDATE", s=session_id)
         assert s
@@ -31,21 +41,56 @@ async def acquire(
                 "UPDATE sessions SET dirty = true WHERE id = :s", s=session_id
             )  # its worker will look again before leaving
             return "busy"
-        room = await tx.value(
-            "SELECT (SELECT count(*) FROM sessions WHERE agent_id = :a AND lease_until > now()) < "
-            "(SELECT max_concurrency FROM agents WHERE id = :a)",
-            a=agent,
-        )
-        if not room:
+        if not await tx.value(
+            f"SELECT {ROOM} FROM sessions s WHERE s.id = :s", s=session_id, few=fair[0], most=fair[1]
+        ):
+            await tx.run(
+                # the two times being equal means: not in the queue any more, wake it as soon as there is room
+                "UPDATE sessions SET queued_at = coalesce(queued_at, woken_at, now()), woken_at = coalesce(queued_at, woken_at, now()) "
+                "WHERE id = :s",
+                s=session_id,
+            )
             return "full"
         token = uuid4()
         await tx.run(
-            "UPDATE sessions SET lease_token = :tok, lease_until = now() + make_interval(secs => :n), dirty = false WHERE id = :s",
+            "UPDATE sessions SET lease_token = :tok, lease_until = now() + make_interval(secs => :n), dirty = false, "
+            "queued_at = NULL WHERE id = :s",
             tok=token,
             n=seconds,
             s=session_id,
         )
         return token
+
+
+# Whether session `s` may start now. The agent has room, and so has the person: up to :few while a colleague waits, up to
+# :most otherwise. A conversation gets one place more, so that someone can still talk while their own tasks run.
+ROOM = (
+    "((SELECT count(*) FROM sessions x WHERE x.agent_id = s.agent_id AND x.lease_token IS NOT NULL AND x.lease_until > now()) < "
+    "(SELECT a.max_concurrency FROM agents a WHERE a.id = s.agent_id) AND "
+    "(SELECT count(*) FROM sessions x WHERE x.requested_by = s.requested_by AND x.lease_token IS NOT NULL AND x.lease_until > now()) "
+    "- (s.kind = 'chat')::int < CASE WHEN EXISTS (SELECT 1 FROM sessions o WHERE o.tenant_id = s.tenant_id AND o.status = 'running' "
+    "AND o.lease_token IS NULL AND o.requested_by <> s.requested_by AND (o.queued_at IS NOT NULL OR o.woken_at > now() - interval '10 minutes')) "
+    "THEN CAST(:few AS int) ELSE CAST(:most AS int) END)"
+)
+
+
+async def let_in(db: Db, fair: tuple[int, int] = (2, 5), tenant_id: UUID | None = None, most: int = 1) -> int:
+    """Wake the next sessions that waited for room: first those of the person with the least running, conversations before
+    background work, and then in the order they came. Called when work ends, and every few seconds in case a worker died."""
+    async with db.tenant(tenant_id) if tenant_id else db.system() as tx:
+        rows = await tx.all(
+            "UPDATE sessions SET woken_at = now() WHERE id IN (SELECT s.id FROM sessions s WHERE s.queued_at IS NOT NULL "
+            "AND s.lease_token IS NULL AND (s.woken_at <= s.queued_at OR s.woken_at < now() - interval '30 seconds') "
+            f"AND s.status NOT IN ('cancelled', 'failed') AND {ROOM} "
+            "ORDER BY (SELECT count(*) FROM sessions x WHERE x.requested_by = s.requested_by AND x.lease_token IS NOT NULL), "
+            "s.kind <> 'chat', s.queued_at LIMIT :n FOR UPDATE OF s SKIP LOCKED) RETURNING id, tenant_id",
+            n=most,
+            few=fair[0],
+            most=fair[1],
+        )
+        for r in rows:
+            await enqueue(tx, r["tenant_id"], "session.wake", {"session_id": str(r["id"])})
+    return len(rows)
 
 
 async def extend(db: Db, tenant_id: UUID, session_id: UUID, token: UUID, seconds: int) -> bool:
@@ -83,7 +128,7 @@ async def recover(db: Db) -> int:
             "UPDATE sessions SET lease_token = NULL, lease_until = NULL, dirty = false, woken_at = now() WHERE id IN "
             "(SELECT id FROM sessions WHERE (lease_token IS NOT NULL AND lease_until < now()) "
             "OR (lease_token IS NULL AND status IN ('running', 'waiting') AND updated_at > now() - interval '7 days' "
-            "AND coalesce(woken_at, updated_at) < now() - interval '10 minutes') "
+            "AND queued_at IS NULL AND coalesce(woken_at, updated_at) < now() - interval '10 minutes') "
             "LIMIT 100 FOR UPDATE SKIP LOCKED) RETURNING id, tenant_id"
         )
         for r in rows:

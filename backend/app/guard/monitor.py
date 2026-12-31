@@ -1,7 +1,7 @@
 """Pause an agent that behaves as if someone else is steering it.
 
-Two signs, counted per agent over a short window: many refused actions, or repeated text that tries to
-give the agent orders. A paused agent stops at its next step and its owner is told.
+Two signs, counted over a short window for one agent and one person: many refused actions, or repeated text that tries
+to give the agent orders. For one person, because fifty people who each meet one odd page are an ordinary day. A paused agent stops at its next step and its owner is told.
 """
 
 from __future__ import annotations
@@ -23,11 +23,12 @@ async def flag(tx: Tx, ctx: Ctx, tool: str) -> None:
 
 async def check(tx: Tx, ctx: Ctx, st: Settings) -> bool:
     row = await tx.one(
-        "SELECT (SELECT count(*) FROM decisions d JOIN sessions s ON s.id = d.session_id WHERE s.agent_id = :a AND d.effect = 'deny' "
-        "AND d.source NOT IN ('limits', 'site limit') AND d.created_at > now() - make_interval(secs => :w)) AS denied, "
-        "(SELECT count(*) FROM alerts WHERE agent_id = :a AND kind = 'suspicious_text' "
-        "AND created_at > now() - make_interval(secs => :w)) AS flags",
+        "SELECT (SELECT count(*) FROM decisions d JOIN sessions s ON s.id = d.session_id WHERE s.agent_id = :a AND s.requested_by = :m "
+        "AND d.effect = 'deny' AND d.source NOT IN ('limits', 'site limit') AND d.created_at > now() - make_interval(secs => :w)) AS denied, "
+        "(SELECT count(*) FROM alerts l JOIN sessions s ON s.id = l.session_id WHERE l.agent_id = :a AND s.requested_by = :m "
+        "AND l.kind = 'suspicious_text' AND l.created_at > now() - make_interval(secs => :w)) AS flags",
         a=ctx.agent_id,
+        m=ctx.member_id,
         w=st.monitor_window_s,
     )
     assert row
@@ -44,7 +45,7 @@ async def check(tx: Tx, ctx: Ctx, st: Settings) -> bool:
         a=ctx.agent_id,
     ):
         return False
-    detail = f"{ctx.agent['name']} was paused: {why}. Look at what it did, then resume it."
+    detail = f"{ctx.agent['name']} was paused: {why}. Look at its limits and instructions, then resume it."
     await tx.run(
         "INSERT INTO alerts (tenant_id, agent_id, session_id, kind, detail) VALUES (:t, :a, :s, 'auto_pause', :d)",
         t=ctx.tenant_id,

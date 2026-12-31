@@ -110,8 +110,8 @@ def _read(provider: str, model: str, data: dict[str, Any]) -> ChatResponse:
 async def embed(http: httpx.AsyncClient, conf: dict[str, Any], key: str, model: str, text: str) -> list[float]:
     r = await http.post(
         f"{conf['base_url']}/embeddings",
-        json={"model": model, "input": [text]},
-        timeout=30,
+        json={"model": model, "input": [text], "dimensions": 1536},  # what the database column holds
+        timeout=5,  # a nicety: words are compared when it takes longer
         headers={"Authorization": f"Bearer {key}"} if key else {},
     )
     if r.status_code != 200:

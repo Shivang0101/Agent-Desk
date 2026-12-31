@@ -1,6 +1,6 @@
 # Agent Desk
 
-AI agents that do office work for a small company, where nothing risky happens without a person.
+AI agents that do office work for a company, where nothing risky happens without a person.
 
 You give an agent instructions and connect it to your apps. It works in the background: researches,
 writes, prepares vendor payments, asks customers to pay. When it wants to do something that reaches the
@@ -174,6 +174,18 @@ These are kept by the guard, not by the agent's instructions. To add an agent of
 Agents can also search the web, once you give the guard a free Tavily key: `TAVILY_API_KEY` in `.env`.
 
 A visitor can see all of this without an account: **Look around a sample company** on the front page.
+
+## Many people, one Agent Desk
+
+- **Joining.** An admin pastes a list, and everyone gets a link and chooses their own password.
+- **Private.** Your conversations, memory and lists are yours. A manager, an admin or the owner cannot open them; Postgres enforces it.
+- **One memory.** Tell one agent how you like things, and all of them know. You can read, correct and delete it, or switch it off.
+- **Managers.** What is not yours to decide goes to your manager, or to the stand-in while they are away. They see the question only.
+- **A fair turn.** Someone who starts a hundred tasks does not make everyone else wait, and nobody can use up everyone's AI money.
+
+A test with made-up people and a pretend AI runs all of this at once, and kills parts of it in the middle: `local/crowd`.
+[What is not proved yet](docs/not-proved-yet.md) has its numbers.
+
 
 ## Four things to try
 

@@ -1,5 +1,5 @@
 "use client";
-import { use } from "react";
+import { Fragment, use } from "react";
 import { Text } from "@/components/text";
 import { Badge, Btn, Card, Err, Page } from "@/components/ui";
 import { api, clock, usd, useAction, useGet, when, type Row } from "@/lib/api";
@@ -30,7 +30,7 @@ export default function WorkDetail({ params }: { params: Promise<{ id: string }>
       <Time events={w.events} />
       <Card title="What happened">
         {w.left_out > 0 && <p className="muted">The first {w.left_out} events are not shown.</p>}
-        {w.events.map((e: Row, i: number) => <Event key={e.seq} e={e} took={i ? +new Date(e.at) - +new Date(w.events[i - 1].at) : 0} />)}
+        {w.events.map((e: Row, i: number) => <Event key={e.seq} e={e} memories={w.memories ?? {}} took={i ? +new Date(e.at) - +new Date(w.events[i - 1].at) : 0} />)}
         {w.doing && <p className="muted" role="status">{w.doing}, since {clock(w.doing_since)}...</p>}
       </Card>
     </Page>
@@ -68,7 +68,21 @@ function Time({ events }: { events: Row[] }) {
 
 const ASKED: Record<string, string> = { allow: "Allowed", ask: "Asked a person", deny: "Refused" };
 
-function Event({ e, took }: { e: Row; took: number }) {
+/** What the AI was given for one answer, and what was left out to save room. */
+function Given({ g, memories }: { g: Row; memories: Record<string, string> }) {
+  const n = (x: number) => x.toLocaleString();
+  const parts: [string, number][] = [["Its instructions", g.instructions], ["What it knows about you", g.memory], ["Its tools", g.tools], ["A summary of what came before", g.summary], ["The conversation", g.messages]];
+  const known = (g.memories ?? []) as string[];
+  return (
+    <details>
+      <summary><small className="muted">What the AI was given: about {n(parts.reduce((a, [, x]) => a + x, 0))} tokens of {n(g.room)}{g.left_out ? `, ${g.left_out} earlier messages left out` : ""}{g.shortened ? `, ${g.shortened} long texts shortened` : ""}</small></summary>
+      <dl className="facts wide">{parts.filter(([, x]) => x > 0).map(([name, x]) => <Fragment key={name}><dt>{name}</dt><dd>{n(x)}</dd></Fragment>)}</dl>
+      {known.length > 0 && <ul>{known.map((i) => <li key={i}>{memories[i] ?? <span className="muted">something you made it forget since</span>}</li>)}</ul>}
+    </details>
+  );
+}
+
+function Event({ e, took, memories }: { e: Row; took: number; memories: Record<string, string> }) {
   const box = (text: React.ReactNode, tone = "") => (
     <div className={`ev ${tone}`}>
       <small className="muted">{clock(e.at)}{took >= 100 && e.type !== "user_message" && `, after ${length(took)}`}</small>
@@ -82,6 +96,7 @@ function Event({ e, took }: { e: Row; took: number }) {
     case "model_response": return box(<>
       {e.text && <Text>{e.text}</Text>}<small className="muted">({e.served_by}, {usd(e.usage?.cost_usd ?? 0)})</small>
       {e.failovers?.length > 0 && <small className="muted" style={{ display: "block" }}>Asked before it: {e.failovers.map((f: string) => f.slice(0, 160)).join("; ")}</small>}
+      {e.given && <Given g={e.given} memories={memories} />}
     </>);
     case "tool_call": return box(<><b>{e.name}</b> <code>{JSON.stringify(e.args).slice(0, 400)}</code></>);
     case "decision": return box(`${ASKED[e.effect]}: ${e.reason}`, e.effect);

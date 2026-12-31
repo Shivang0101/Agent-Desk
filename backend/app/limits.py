@@ -17,7 +17,8 @@ from uuid import UUID
 from app.db import Row, Tx
 
 NONE: dict[str, Any] = {"tools": None, "sites": None, "ai_usd_a_day": None, "steps": None}
-ALWAYS = ("load_skill", "check_connections")  # reading our own notes; harmless, and agents work badly without
+# Reading our own notes, knowing the person, and asking their manager: harmless, and agents work badly without.
+ALWAYS = ("load_skill", "check_connections", "remember", "search_memory", "search_chats", "ask_manager")
 
 
 async def of(tx: Tx, agent_id: UUID) -> Row:

@@ -99,3 +99,31 @@ def test_version_0_7_keeps_its_work_and_can_be_gone_back_to(old):
         "SELECT tenant_id, id, 'chat', owner_member_id, id, id FROM agents WHERE name = 'Ledger'"
     )
     assert old.execute("SELECT count(*) FROM pg_proc WHERE proname = 'open_practice'").fetchone() == (1,)
+
+
+def test_version_0_9_keeps_its_people_memories_and_costs(old):
+    [before] = sorted(p.stem for p in (Path(__file__).parents[1] / "migrations/versions").glob("0007*.py"))
+    to(before)
+    old.execute(
+        "INSERT INTO sessions (tenant_id, agent_id, kind, requested_by, root_id, chain_id) "
+        "SELECT tenant_id, id, 'chat', owner_member_id, id, id FROM agents WHERE name = 'Ledger'"
+    )
+    old.execute(
+        "INSERT INTO usage_events (tenant_id, agent_id, session_id, kind, model, cost_usd) "
+        "SELECT tenant_id, agent_id, id, 'model', 'm', 0.5 FROM sessions"
+    )
+    old.execute(
+        "INSERT INTO memories (tenant_id, agent_id, member_id, content) SELECT tenant_id, id, owner_member_id, 'from ' || name FROM agents"
+    )
+    old.execute("UPDATE agents SET max_concurrency = 1 WHERE name = 'Scout'")
+    to("head")
+    assert old.execute("SELECT count(*) FROM usage_events u JOIN members m ON m.id = u.member_id").fetchone() == (
+        1,
+    )
+    assert old.execute(
+        "SELECT count(*), bool_and(memory_on) FROM memories JOIN members m ON m.id = member_id"
+    ).fetchone() == (5, True)
+    chosen = dict(old.execute("SELECT name, max_concurrency FROM agents").fetchall())
+    assert chosen["Scout"] == 1 and chosen["Ledger"] == 10  # what somebody chose stays
+    old.execute("DELETE FROM agents WHERE name = 'Scout'")  # an agent goes, what it learned about the person stays
+    assert old.execute("SELECT count(*) FROM memories").fetchone() == (5,)

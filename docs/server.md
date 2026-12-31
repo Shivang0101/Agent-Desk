@@ -1,6 +1,6 @@
 # Putting it online on one small server
 
-For a public link and a few people, at little or no cost. These steps were followed on Azure for Students in December 2026.
+For a public link and a small team, at little or no cost. These steps were followed on Azure for Students in December 2026.
 [AWS](deploy.md) is the version for real use.
 
 Any Ubuntu 24.04 server works, with an Intel, AMD or Arm processor, at least 1 GB of memory and 20 GB of disk. The steps
@@ -60,7 +60,7 @@ desk person olive                  # makes the sign-in name olive, and shows its
 desk workspace "My company" Olive  # shows a link; open it and sign in as olive with that password
 ```
 
-Until `desk person` has run, nobody can sign in, also not with the link.
+You can also leave out `desk person`: the link then lets you choose a name and a password yourself.
 
 `exit` leaves the server. Open your address in a private window to see what a visitor sees.
 
@@ -78,6 +78,16 @@ scp -r -i "$HOME\my-desk_key.pem" azureuser@my-desk.centralindia.cloudapp.azure.
 ```
 
 - **Stop paying:** delete the server's resource group in the Azure portal. That also deletes the backups on it.
+
+## Inviting people
+
+**Admin**, **Invite many people**: paste a list with one person on each line, with name, mail, team and role. Only the name is needed. You get a link for each
+person and send it yourself, because the site sends no mail. The link lets them choose their own password and works once, for 7 days.
+
+Under **Teams**, choose who is the manager and who stands in. Under **A fair share for everyone**, set how much AI one person may use in a day.
+
+**How many people?** The server is rarely what stops you. A free AI key is: Groq's and Gemini's free plans together answered about 175 questions
+a day here by calculation. For a real team, enter a paid key. What this size of server carries by itself is in [not-proved-yet.md](not-proved-yet.md).
 
 ## Three switches
 
@@ -124,7 +134,7 @@ time, and up to 30 more visitors wait in a line that shows their place.
 | *Not answering* | `desk logs api`, or the part that it names |
 | The run on GitHub fails at *look* | is the server on, and port 22 open? A new server needs a new `SERVER` secret |
 | "a change which this version does not know" | a file in `migrations/sql` that already ran was deleted. Put it back; undo things with a new file |
-| A lost password | `desk person NAME` makes a new one. Removing someone and adding them again makes a new person, who needs a new invitation |
+| A lost password | `desk person NAME`, with the name they sign in with, makes a new one. An admin cannot do it on the site: it would open that person's conversations. Removing someone and adding them again makes a new person, who needs a new invitation |
 | Lost or damaged data | `desk restore FILE`. Files that end in `.locked` work too |
 | The run *watch* on GitHub is red | open it: the last line names what is wrong |
 | "Permission denied" or "unprotected private key" with `ssh` | copy the key file to `$HOME` as in step 3, and use that copy |

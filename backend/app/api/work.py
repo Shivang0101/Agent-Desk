@@ -98,6 +98,7 @@ async def read_thread(thread_id: UUID, tx: Tr, who: Who, before: datetime | None
         # which AI is being asked, unless something happened since then
         "CASE WHEN s.status = 'running' AND s.doing_since >= (SELECT max(e.created_at) FROM events e WHERE e.session_id = s.id) "
         "THEN s.doing END AS doing, extract(epoch FROM now() - s.doing_since)::int AS doing_s, "
+        "CASE WHEN s.status = 'running' AND s.lease_token IS NULL THEN waiting_before(s.id) END AS before_you, "
         + STOPPED
         + " AS stopped FROM sessions s JOIN agents a ON a.id = s.agent_id WHERE s.thread_id = :th AND s.requested_by = :m "
         "AND s.status IN ('running', 'waiting') ORDER BY s.created_at",
@@ -198,6 +199,11 @@ async def get_session(session_id: UUID, tx: Tr, who: Who) -> dict[str, Any]:
     assert spent
     events = await sessions.load(tx, session_id)
     st = sessions.fold(events)
+    # The log holds only which memories an agent was given. What they say is looked up now, so a deleted one is gone here too.
+    known = {
+        str(m["id"]): m["content"]
+        for m in await tx.all("SELECT id, content FROM memories WHERE member_id = :m", m=who.member_id)
+    }
     shown = [
         {
             "seq": e.seq,
@@ -228,6 +234,9 @@ async def get_session(session_id: UUID, tx: Tr, who: Who) -> dict[str, Any]:
         "stopped": s["stopped"],
         "left_out": max(0, len(events) - SHOWN),
         "events": shown,
+        "memories": {
+            i: known.get(i) for e in shown if e.get("given") for i in e["given"].get("memories", []) if i in known
+        },
     }
 
 

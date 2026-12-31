@@ -13,6 +13,20 @@
 The guard is the part to protect most, so it is kept small, and only the load balancer (for `/guard/*`) and the worker
 may connect to it.
 
+## Between colleagues
+
+Each person's conversations, work, memories, lists, schedules and requests are theirs. Managers, admins and owners cannot open them, and
+Postgres enforces it for the api, so a forgotten check in the code shows nothing. What others do see:
+
+- **Admins:** who is here, how much AI each person used, that something was done (*History*) but not what it said.
+- **Approvers and admins:** payment requests, because that is the company's money. The card shows the payment, not the conversation.
+- **Managers:** a question that was put to them, and nothing around it.
+- **Whoever runs the server** can read its database and its backups. No setting changes that. Say so to the people who use it.
+
+No admin can put another login on someone's name or give them a new password, because that would open their conversations. Someone who
+forgets a password gets a new one from the person who runs the server. `backend/tests/test_company.py` opens every address as a manager, a
+stand-in, an admin and an owner, and asks the database directly, and looks for a colleague's words.
+
 ## Approving a payment
 
 All of these must hold, and the guard checks them again when it pays:
@@ -77,8 +91,10 @@ again and looks for anything that does not belong there.
   Caddy, the console and the sign-in page are on a network without them.
 - **Settings:** `APP_ENV=server` refuses to start with a default password, without HTTPS, with the crash button, or when apps may be
   at private addresses. `setup.sh` makes every password; none is in the repository.
-- **Sign-in:** nobody can sign up. Passwords are made by the program (98 random bits) and kept as scrypt hashes. One address may try
-  twice, then once every five seconds. A new password ends the sign-ins made with the old one. A token lasts up to an hour more.
+- **Sign-in:** nobody can sign up. Someone with an invitation chooses a password of at least 12 letters; easy ones are refused. `desk person`
+  makes one of 98 random bits. Only scrypt hashes are kept. One name can be tried 8 times from one address and then 3 times a minute, and from
+  all addresses together 30 times and then 10 a minute, so someone who keeps guessing at a name can make that person wait. One address gets 240 a
+  minute, so that an office can come in at nine. A new password ends the sign-ins made with the old one. A token lasts up to an hour more.
 - **Weaker than AWS:** the key that locks saved app keys is in a file on the server, not in KMS. Whoever becomes administrator there has
   everything. There is no second factor. Use it for a demo with practice money and test keys, not for a real company's bank account.
 - **Copies of backups** elsewhere are locked with `MASTER_KEY`, and the address for them can only add files. Someone who takes over the server
@@ -104,5 +120,7 @@ again and looks for anything that does not belong there.
 - Games use the same AI keys as real work. The dollars are counted apart, but a provider's own limit per minute is shared, so a
   busy game can make real agents wait or change provider. Give a public game a key of its own by running it as its own installation.
 - Spotting money tools of connected apps by their names cannot catch everything. Choose which tools an agent may use.
-- Lists and memories are private to a person, but an agent working for that person can read them and use them in its work.
+- Lists, memories and earlier conversations are private to a person, but an agent working for that person can read them and use them in its work.
+  After it searched earlier conversations, it counts as having read private data.
+- Agents, skills and an agent's instructions belong to the workspace. Do not write a secret into them.
 - Nobody outside has reviewed this yet.

@@ -11,7 +11,15 @@ from app.sessions import Event, State, fold
 NO_REPLY = "NO_REPLY"
 
 
-async def system_prompt(tx: Tx, sess: Row, agent: Row) -> str:
+def about_person(name: str, memories: list[Row]) -> str:
+    return (
+        f"## What you remember about {name}\n" + "\n".join(f"- {m['content']}" for m in memories)
+        if memories
+        else ""
+    )
+
+
+async def system_prompt(tx: Tx, sess: Row, agent: Row, memories: list[Row] | None = None) -> str:
     """Kept free of anything that changes from call to call (such as the time), so providers can reuse
     the unchanged start of the conversation. Times are written on the messages instead."""
     workspace = await tx.value("SELECT name FROM tenants WHERE id = :t", t=sess["tenant_id"])
@@ -47,16 +55,8 @@ async def system_prompt(tx: Tx, sess: Row, agent: Row) -> str:
             "## Skills (call load_skill before following one)\n"
             + "\n".join(f"- {s['name']}: {s['description']}" for s in skills)
         )
-    memories = await tx.all(
-        "SELECT content FROM memories WHERE agent_id = :a AND member_id = :m ORDER BY created_at DESC, id LIMIT 25",
-        a=agent["id"],
-        m=sess["requested_by"],
-    )
-    if memories and sess["surface"] == "private":  # one person's facts do not belong in a shared channel
-        parts.append(
-            f"## What you remember about {person['display_name']}\n"
-            + "\n".join(f"- {m['content']}" for m in reversed(memories))
-        )
+    if memories:  # chosen by app/memory.py; every agent of this person knows them, and no one else's does
+        parts.append(about_person(person["display_name"], memories))
     if sess["kind"] == "task":
         parts.append(
             "## This task\nYou are working in the background. When finished, write a short report of what you did and what still needs a decision."
@@ -73,13 +73,14 @@ async def system_prompt(tx: Tx, sess: Row, agent: Row) -> str:
 def offered(sess: Row, specs: list[ToolSpec], max_depth: int) -> list[ToolSpec]:
     hidden: set[str] = set()
     if sess["kind"] == "subagent":
-        hidden |= {"ask_agent", "start_task", "notify_human", "save_skill", "remember"}
+        hidden |= {"ask_agent", "start_task", "notify_human", "save_skill", "remember", "ask_manager"}
     if sess["depth"] >= max_depth:
         hidden.add("split_work")
     if sess["surface"] == "shared":
         hidden |= {
             "remember",
             "search_memory",
+            "search_chats",
             "save_to_list",
             "read_list",
             "draft_message",

@@ -86,13 +86,34 @@ class Door(Protocol):
     def forget(self, response: Response) -> None: ...
 
 
+class Newcomers(Protocol):
+    """A door where people with an invitation choose a password of their own, and change it later."""
+
+    async def invited(self, request: Request, code: str) -> tuple[dict[str, str] | None, str]:
+        """{name, workspace} of an open invitation, or None and what to tell them."""
+
+    async def choose(
+        self, request: Request, code: str, username: str, password: str
+    ) -> tuple[Person | None, str]: ...
+    async def change(self, request: Request, old: str, new: str) -> tuple[Person | None, str]: ...
+    def choose_page(self, hidden: str, problem: str, who: dict[str, str] | None, username: str) -> str: ...
+    def change_page(self, person: Person | None, problem: str, done: bool) -> str: ...
+
+
 APPROVALS = (
     "Money, approvals and people's access have a sign-in of their own. It asks again when your last one is more than "
     "15 minutes old, so that nobody can use a computer you left open."
 )
 
 
-def create_app(signer: Signer, clients: set[str], console_url: str, door: Door, approvals: str = "") -> FastAPI:
+def create_app(
+    signer: Signer,
+    clients: set[str],
+    console_url: str,
+    door: Door,
+    approvals: str = "",
+    newcomers: Newcomers | None = None,
+) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     console = console_url.rstrip("/")
     app.add_middleware(CORSMiddleware, allow_origins=[console], allow_methods=["*"], allow_headers=["*"])
@@ -102,10 +123,16 @@ def create_app(signer: Signer, clients: set[str], console_url: str, door: Door, 
         if client_id not in clients or redirect_uri != f"{console}/signin":  # a code may go nowhere else
             raise HTTPException(400, "unknown client or address")
 
+    def hide(q: dict[str, str]) -> str:
+        return "".join(f'<input type="hidden" name="{k}" value="{html.escape(v)}">' for k, v in q.items())
+
     def form(q: dict[str, str], problem: str = "", status: int = 200) -> Response:
-        hidden = "".join(f'<input type="hidden" name="{k}" value="{html.escape(v)}">' for k, v in q.items())
+        why = APPROVALS if approvals and q["client_id"] == approvals else ""
+        return shown(door.page(hide(q), problem, why), status)
+
+    def shown(page: str, status: int = 200) -> Response:
         return HTMLResponse(
-            door.page(hidden, problem, APPROVALS if approvals and q["client_id"] == approvals else ""),
+            page,
             status,
             {
                 "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' "
@@ -172,6 +199,67 @@ def create_app(signer: Signer, clients: set[str], console_url: str, door: Door, 
         response = back(person, q)
         door.remember(response, person)
         return response
+
+    if newcomers:
+
+        @app.post("/choose")
+        async def choose(
+            client_id: Annotated[str, Form()],
+            redirect_uri: Annotated[str, Form()],
+            state: Annotated[str, Form()],
+            code_challenge: Annotated[str, Form()],
+            invitation: Annotated[str, Form()],  # in the body: an address ends up in logs
+            request: Request,
+            username: Annotated[str, Form()] = "",
+            password: Annotated[str, Form()] = "",
+            again: Annotated[str, Form()] = "",
+        ) -> Response:
+            """From the invitation link: first the empty form, then the same with a name and a password."""
+            check(client_id, redirect_uri)
+            q = {
+                "client_id": client_id,
+                "redirect_uri": redirect_uri,
+                "state": state,
+                "code_challenge": code_challenge,
+            }
+            hidden = hide(q | {"invitation": invitation})
+            who, problem = await newcomers.invited(request, invitation)
+            if who is None or not (username or password):
+                page = newcomers.choose_page(hidden, problem, who, username or (who or {}).get("name", ""))
+                return shown(page, 400 if problem else 200)
+            person = None
+            if password != again:
+                problem = "The two passwords are not the same."
+            else:
+                person, problem = await newcomers.choose(request, invitation, username, password)
+            if person is None:
+                return shown(newcomers.choose_page(hidden, problem, who, username), 400)
+            response = back(person, q)
+            door.remember(response, person)
+            return response
+
+        @app.get("/password")
+        async def password_page(request: Request) -> Response:
+            return shown(newcomers.change_page(door.known(request), "", False))
+
+        @app.post("/password")
+        async def change_password(
+            request: Request,
+            old: Annotated[str, Form()] = "",
+            password: Annotated[str, Form()] = "",
+            again: Annotated[str, Form()] = "",
+        ) -> Response:
+            person = door.known(request)  # the cookie is SameSite=lax, so another site cannot send this for them
+            if person is None:
+                return shown(newcomers.change_page(None, "", False), 401)
+            if password != again:
+                return shown(newcomers.change_page(person, "The two new passwords are not the same.", False), 400)
+            new, problem = await newcomers.change(request, old, password)
+            if new is None:
+                return shown(newcomers.change_page(person, problem, False), 400)
+            response = shown(newcomers.change_page(new, "", True))
+            door.remember(response, new)
+            return response
 
     @app.post("/oauth2/token")
     async def token(

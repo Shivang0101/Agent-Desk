@@ -21,7 +21,7 @@ class AgentIn(BaseModel):
     instructions: str = Field("", max_length=20_000)
     visibility: Literal["private", "workspace"] = "private"
     auto_review: bool = True
-    max_concurrency: int = Field(3, ge=1, le=50)
+    max_concurrency: int = Field(10, ge=1, le=50)
     model_overrides: dict[Literal["main"], str] = Field(default_factory=dict)
 
     @field_validator("model_overrides")

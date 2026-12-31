@@ -25,6 +25,8 @@ class ChatRequest(BaseModel):
     within_s: float | None = None  # give up after this long, for someone who will not wait
     # Told before each model that is asked: which one, and which one just failed. For the person who waits.
     on_try: Callable[[str, str | None], Awaitable[None]] | None = Field(None, exclude=True)
+    # Makes the request fit a model that takes less, and says what was left out. Asked once for each model that is tried.
+    fit: Callable[[ChatRequest, int | None], tuple[ChatRequest, dict[str, Any]]] | None = Field(None, exclude=True)
 
 
 class Usage(BaseModel):
@@ -42,6 +44,7 @@ class ChatResponse(BaseModel):
     usage: Usage = Field(default_factory=Usage)
     served_by: str = ""
     failovers: list[str] = Field(default_factory=list)
+    given: dict[str, Any] | None = None  # what the model was given, in tokens
     raw: dict[str, Any] | None = None
 
 
@@ -116,7 +119,7 @@ class Models(Protocol):
         self, task: TaskClass, req: ChatRequest, overrides: dict[str, str] | None = None
     ) -> ChatResponse: ...
 
-    async def embed(self, text: str) -> list[float] | None: ...
+    async def embed(self, text: str) -> tuple[list[float], str] | None: ...
 
 
 def parse_json(text: str) -> dict[str, Any]:

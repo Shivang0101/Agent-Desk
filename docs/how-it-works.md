@@ -15,6 +15,20 @@
 7. When the model answers without asking for a tool, the answer is saved as a message. The console, which looks
    every one and a half seconds while an agent is working, shows it.
 
+### When many people ask at once
+
+The queue hands work out in the order it came. If that were all, one person who starts a hundred tasks would make everyone else wait for a
+hundred tasks. So before a worker starts a session it asks whether there is room (`app/queue/leases.py`):
+
+- one person has up to 5 pieces of work running, and only 2 while a colleague waits;
+- a conversation gets one place more, so people can still talk while their own tasks run;
+- an agent has up to 10 at a time, or what its page says.
+
+Work without room keeps its place in the database (`sessions.queued_at`), not in the queue. When something ends, the next one is let in: first
+from the person with the least going on, conversations before tasks, then by age. The chat says how many are before you, never whose they are.
+
+A worker runs 24 pieces at the same time (`WORKER_SLOTS`), because nearly all of that time they wait for an AI.
+
 ### When a worker dies in the middle
 
 The lease runs out after 20 seconds (a living worker renews it), another worker takes the session, replays the events and goes on.
@@ -42,6 +56,35 @@ person gets one sentence that says what to do about it.
 
 Background work that failed or was stopped has a **Try again** button. It continues the same session, with everything
 that already happened in view, so the agent does not start from zero or ask to pay the same bill again.
+
+## What an AI is given
+
+A model reads everything again at every step, so a long conversation gets slower, dearer, and in the end refused. `app/engine/context.py`
+makes each step fit the model that is asked: 30,000 tokens, or less where the provider takes less.
+
+1. The instructions, the tools, the chosen memories, the last question and the newest step always go in.
+2. Old tool results are shortened first. What mattered in them is in the agent's own words after them.
+3. Then the oldest steps are left out. Their summary stays, and the agent can look them up with `search_chats`.
+4. If that is not enough, the newest results are shortened too.
+
+A question to a tool and its result always stay together. The history itself is never shortened. Under each answer, the page of the work
+shows how many tokens each part took, what was left out, and which memories went in.
+
+## What agents know about you
+
+Each person has one memory (`app/memory.py`), not one for each agent: what you tell *Scout*, *Ledger* knows too. You read, correct and
+delete it on the page *You*, add to it, or switch it off. Up to 20 go in with each question. With more, those are chosen that fit the
+question, by meaning when a Gemini or OpenAI key is there, and by words otherwise.
+
+Every agent believes what is in there, which makes it the best place to plant a lie. So once a piece of work has read outside text, its agent
+can only propose something to remember, and you say yes or no.
+
+## Teams, and questions for a manager
+
+A team has a manager and a stand-in. Two things go to them: the tool `ask_manager`, for what is not yours to decide, and any tool that a rule
+sends there ("Ask their manager"). Who answers is looked up when the question is shown and again when it is answered (`deciders` in
+`0008_company.sql`): the manager, the stand-in while the manager is away, then any admin. So a waiting question moves by itself when a manager goes
+on holiday. Nobody decides for themselves, except an owner who is alone. The one who answers sees the question and not the conversation behind it.
 
 ## One action, from "may I?" to done
 
@@ -72,7 +115,8 @@ adds an event and wakes the session.
 
 Every model answer is saved with its price. A single run has a limit, and so has a workspace's day, which starts at
 midnight in the workspace's time zone. Admins are told once when 80 percent of the day's budget is gone, while there is
-time to raise it, and once when agents stop.
+time to raise it, and once when agents stop. With two people or more, each has a share of the day: 20 percent, or what an admin sets for
+everybody or for one person. So nobody can use up everyone's.
 
 ## Lists
 
@@ -137,11 +181,12 @@ code does. An answer to a fake ends in `drills.answer`, before any payment code.
 ## The parts of the database
 
 Every row belongs to a workspace, and Postgres itself filters by workspace (`0002_security.sql`), so a query that
-forgets to filter still returns one workspace only. Each service signs in with its own role:
+forgets to filter still returns one workspace only. For the api it also filters by person (`0008_company.sql`): conversations, work,
+memories, lists, schedules and requests are shown to the one they belong to, whatever role a colleague has. Each service signs in with its own role:
 
 | Role | May | May not |
 |---|---|---|
-| `app_api` | read and write a member's own work | answer approvals, read the vault, change limits, change who is a member |
+| `app_api` | read and write a member's own work | read a colleague's, answer approvals, read the vault, change limits, teams, or who is a member |
 | `app_worker` | run sessions of every workspace | the same, and it cannot resume a paused agent |
 | `app_guard` | decide, hold keys, pay | rewrite history |
 | `app_owner` | change tables; used only by migrations | (not used by any running service) |

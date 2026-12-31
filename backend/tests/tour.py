@@ -52,8 +52,27 @@ async def play(w: World) -> Member:
             headers=head,
         )
     )
-    await w.add_member(olive, "member", name="Max")
-    await w.add_member(olive, "viewer", name="Meera")
+    max_ = await w.add_member(olive, "member", name="Max")
+    meera = await w.add_member(olive, "viewer", name="Meera")
+    for name, manager, stand_in, people in (
+        ("Shop", max_, olive, (max_, olive)),
+        ("Books", meera, None, (meera,)),
+    ):
+        team = await ok(
+            await w.guard.post(
+                "/guard/teams",
+                json={
+                    "name": name,
+                    "manager_id": str(manager.id),
+                    "stand_in_id": str(stand_in.id) if stand_in else None,
+                },
+                headers=guard,
+            )
+        )
+        for m in people:
+            await ok(await w.guard.patch(f"/guard/members/{m.id}", json={"team_id": team["id"]}, headers=guard))
+    for fact in ("Write to me in short sentences, with the price first.", "The shop is closed on Mondays."):
+        await ok(await w.api.post("/v1/memories", json={"content": fact}, headers=head))
     agents = {
         n: await ready(n)
         for n in ("Scout", "Ledger", "Writer", "Helper", "Collector", "Recruiter", "Watcher", "Scribe", "Guide")
@@ -319,7 +338,7 @@ async def write_down(w: World, who: Member) -> dict[str, Any]:
         return answers[path]
 
     for path in (
-        "/v1/me /v1/workspaces /v1/members /v1/notifications /v1/schedules /v1/skills /v1/memories /v1/api-keys /v1/usage /v1/alerts "
+        "/v1/me /v1/workspaces /v1/members /v1/notifications /v1/schedules /v1/skills /v1/memories /v1/memories/proposed /v1/teams /v1/api-keys /v1/usage /v1/alerts "
         "/v1/audit /v1/agents/gallery /guard/me /guard/approvals /guard/approvals?status=answered /guard/rules /guard/grants /guard/limits "
         "/guard/connectors /guard/slack /guard/payments /guard/drills /v1/sessions?status=failed"
     ).split():

@@ -2,12 +2,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Btn, Err } from "@/components/ui";
 import { api, useAction, workspace } from "@/lib/api";
-import { signIn, token } from "@/lib/auth";
+import { choosePassword, signIn, token } from "@/lib/auth";
 import { useConfig } from "@/lib/config";
 
 /** An invitation. The code is after the # in the link, which browsers never send to a server. */
 export default function Join() {
-  const { appName } = useConfig();
+  const { appName, choosePassword: own } = useConfig();
+  const [who, setWho] = useState<{ name: string; workspace: string } | null>(null);
   const [code, setCode] = useState<string | null>(null);
   const { busy, error, run } = useAction();
   const once = useRef(false);
@@ -30,12 +31,23 @@ export default function Join() {
     const c = fromLink || sessionStorage.getItem("join");
     setCode(c);
     if (c && !fromLink) void join(c); // just back from signing in
+    else if (c)
+      void fetch("/guard/invitations/look", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: c }) })
+        .then(async (r) => r.ok && setWho(await r.json())).catch(() => {});
   });
   return (
     <main className="narrow">
-      <h1>Join {appName}</h1>
-      <p className="muted">{code ? "Sign in, and this invitation becomes yours. It works once." : "Open the invitation link you were sent."}</p>
-      {code && <Btn tone="primary" disabled={busy} onClick={() => join(code)}>Accept the invitation</Btn>}
+      <h1>{who ? `Welcome, ${who.name}` : `Join ${appName}`}</h1>
+      {who && <p>You are invited to <b>{who.workspace}</b>.</p>}
+      <p className="muted">
+        {!code ? "Open the invitation link you were sent." : own ? "Choose a password of your own, and you are in. The invitation works once." : "Sign in, and this invitation becomes yours. It works once."}
+      </p>
+      {code && (
+        <div className="row" style={{ marginTop: 14 }}>
+          {own && <Btn tone="primary" disabled={busy} onClick={() => run(() => choosePassword(code))}>Choose a password</Btn>}
+          <Btn tone={own ? undefined : "primary"} disabled={busy} onClick={() => join(code)}>{own ? "I have a password here already" : "Accept the invitation"}</Btn>
+        </div>
+      )}
       <Err error={error} />
     </main>
   );

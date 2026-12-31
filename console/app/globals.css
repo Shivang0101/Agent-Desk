@@ -127,3 +127,6 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .spent .ok, .dot.ok { background: var(--ok); } .spent .info, .dot.info { background: var(--info); } .spent .warn, .dot.warn { background: var(--warn); } .spent .bad, .dot.bad { background: var(--bad); }
 .notice p { margin: 0 0 8px; } .notice p:only-child { margin: 0; }
+.facts.wide { grid-template-columns: max-content minmax(0, 1fr); }
+details > summary { cursor: pointer; } details ul { margin: 6px 0; padding-left: 20px; }
+td select, td input[type="number"] { max-width: 190px; }

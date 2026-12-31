@@ -6,7 +6,7 @@ import re
 from typing import Any
 from uuid import UUID, uuid5
 
-from app import lists
+from app import lists, memory
 from app.db import Db, Row, Tx, notify
 from app.domain import ToolResult
 from app.models.types import Models
@@ -19,30 +19,20 @@ class Builtins:
         self.st, self.db, self.models = st, db, models
 
     async def run(self, sess: Row, agent: Row, call_id: str, name: str, args: dict[str, Any]) -> ToolResult:
-        vector = (
-            await self._embed(args.get("content") or args.get("query"))
-            if name in ("remember", "search_memory")
-            else None
-        )
+        vec = None
+        if name in ("remember", "search_memory"):
+            vec = await memory.embed(self.models, args.get("content") or args.get("query") or "")
         async with self.db.tenant(sess["tenant_id"]) as tx:
             match name:
                 case "load_skill":
                     return await self._load_skill(tx, args)
                 case "remember":
-                    # The id comes from the call, so repeating it after a crash saves nothing twice.
-                    await tx.run(
-                        "INSERT INTO memories (id, tenant_id, agent_id, member_id, content, embedding) VALUES (:id, :t, :a, :m, :c, "
-                        "CAST(:e AS vector)) ON CONFLICT (id) DO NOTHING",
-                        id=uuid5(sess["id"], call_id),
-                        t=sess["tenant_id"],
-                        a=agent["id"],
-                        m=sess["requested_by"],
-                        c=args["content"][:2000],
-                        e=vector,
+                    new_id, old = uuid5(sess["id"], call_id), str(args.get("instead_of") or "")
+                    return ToolResult(
+                        content=await memory.remember(tx, sess, agent, new_id, args["content"], old, vec)
                     )
-                    return ToolResult(content="Saved.")
                 case "search_memory":
-                    return await self._search(tx, sess, agent, args["query"], vector)
+                    return ToolResult(content=await memory.search(tx, sess["requested_by"], args["query"], vec))
                 case "save_to_list" | "read_list":
                     try:
                         if name == "read_list" and args.get("keys") is not None:
@@ -111,13 +101,6 @@ class Builtins:
         )
         return n >= self.st.max_chain_handoffs
 
-    async def _embed(self, text: str | None) -> str | None:
-        try:
-            v = await self.models.embed(text) if text else None
-        except Exception:  # noqa: BLE001 - search falls back to keywords
-            return None
-        return "[" + ",".join(f"{x:.6f}" for x in v) + "]" if v else None
-
     async def _load_skill(self, tx: Tx, args: dict[str, Any]) -> ToolResult:
         row = await tx.one("SELECT name, body, version FROM skills WHERE name = :n", n=args["name"])
         return (
@@ -125,22 +108,6 @@ class Builtins:
             if row
             else ToolResult(content=f"There is no skill called '{args['name']}'.", is_error=True)
         )
-
-    async def _search(self, tx: Tx, sess: Row, agent: Row, query: str, vector: str | None) -> ToolResult:
-        mine = "SELECT content FROM memories WHERE agent_id = :a AND member_id = :m"
-        ids = {"a": agent["id"], "m": sess["requested_by"]}
-        if vector:
-            rows = await tx.all(
-                f"{mine} AND embedding IS NOT NULL ORDER BY embedding <=> CAST(:v AS vector) LIMIT 8",
-                **ids,
-                v=vector,
-            )
-        else:
-            words = [f"%{w}%" for w in re.findall(r"\w{3,}", query.lower())[:8]] or [f"%{query.lower()}%"]
-            rows = await tx.all(
-                f"{mine} AND lower(content) LIKE ANY(:w) ORDER BY created_at DESC LIMIT 8", **ids, w=words
-            )
-        return ToolResult(content="\n".join(f"- {r['content']}" for r in rows) or "Nothing saved about that.")
 
     async def _save_skill(self, tx: Tx, sess: Row, args: dict[str, Any]) -> ToolResult:
         name = re.sub(r"[^a-z0-9]+", "-", args["name"].lower()).strip("-")[:60]
