@@ -14,17 +14,17 @@ from uuid import UUID, uuid5
 import httpx
 from pydantic import BaseModel, Field
 
-from app import limits
+from app import limits, memory
 from app.db import Db, J, Row, Tx, audit, notify
 from app.domain import Effect, Person, Risk, ToolSpec
-from app.guard import chats, drills, monitor, past, search, slack, sources, web
+from app.guard import chats, desk, drills, monitor, past, search, slack, sources, web
 from app.guard.connectors import Connectors, ConnectorTool
 from app.guard.context import Ctx, load_ctx, recent, taint
 from app.guard.money import PaymentProblem, fmt
 from app.guard.oauth import OAuth
 from app.guard.payments import Payments
 from app.guard.policy import Decision, create_grant, evaluate, find_grant, floor, scopes_offered, stricter
-from app.guard.reviewer import review
+from app.guard.reviewer import advise, review
 from app.guard.vault import Vault
 from app.models.types import Models
 from app.safety.injection import looks_like_injection, wrap_untrusted
@@ -107,6 +107,7 @@ class Guard:
             out.append(BY_NAME["web_search"])
         if not alone:
             out.append(BY_NAME["ask_manager"])
+        out += [t for t in ALL if t.runs_in == "guard" and t.source == "records"]  # the limits say who gets them
         return out + [t.spec for t in (await self.connectors.tools(ctx)).values()]
 
     async def _find(self, ctx: Ctx, tool: str) -> tuple[ToolSpec | None, ConnectorTool | None]:
@@ -220,6 +221,19 @@ class Guard:
             if d.effect == Effect.DENY:
                 return d, facts
             return Decision(Effect.ASK, "manager", "this is for a manager to decide", True), facts
+        if spec.source == "records":
+            async with self.db.tenant(ctx.tenant_id) as tx:
+                q = await desk.question(tx, ctx, spec.name, call.args)
+            if q:
+                d = evaluate(rules, spec.name, spec.risk, ctx.agent_id, ctx.member_id)
+                facts |= {"summary": q.summary, "warning": q.warning, "once": True}
+                if d.effect == Effect.DENY:
+                    return d, facts
+                if spec.always_asks:
+                    facts |= await self._second_look(ctx, call, request, flagged, q.evidence)
+                return Decision(Effect.ASK, "record", q.reason, q.by_manager or d.by_manager), facts
+            if spec.always_asks:  # something is wrong with it: it runs, does nothing, and says what
+                return Decision(Effect.ALLOW, "record", "there is nothing to ask yet"), facts
         if spec.always_asks:
             d = evaluate(rules, spec.name, spec.risk, ctx.agent_id, ctx.member_id)
             facts["summary"] = (
@@ -230,6 +244,9 @@ class Guard:
             if d.by_manager:
                 facts["summary"] = f"{ctx.agent['name']} wrote a message to {str(call.args.get('to'))[:100]}"
                 return d, facts
+            async with self.db.tenant(ctx.tenant_id) as tx:
+                facts["warning"], record = await desk.about_message(tx, call.args)
+            facts |= await self._second_look(ctx, call, request, flagged, record)
             return Decision(Effect.ASK, "draft", "you read every draft. Agents cannot send it; you do"), facts
         if spec.risk == Risk.SPEND:
             if spec.name not in ("pay_vendor", "refund_payment"):
@@ -251,6 +268,7 @@ class Guard:
                         facts["sources"] = await sources.of_refund(
                             tx, ctx, r, Decimal(amount) / 100, fmt(amount, currency), str(call.args["reason"])
                         )
+                        record = await desk.payment(tx, r["id"])
                         summary = (
                             f"Refund {fmt(amount, currency)} of {fmt(r['amount_minor'], currency)} to {r['customer_name']}: "
                             f"{call.args['reason']}"
@@ -265,11 +283,16 @@ class Guard:
             except PaymentProblem as e:
                 return Decision(Effect.DENY, "limits", str(e)), facts
             facts |= {"summary": summary, "warning": warning, "amount": amount, "currency": currency}
+            if spec.name == "refund_payment":
+                facts |= await self._second_look(ctx, call, request, flagged, record)
             return Decision(
                 Effect.ASK, "payment", "a person approves every payment"
             ), facts  # no rule or grant can skip this
 
         d = evaluate(rules, spec.name, spec.risk, ctx.agent_id, ctx.member_id)
+        if d.effect != Effect.DENY and spec.risk != Risk.READ and limits.asks_first(ctx.limits, spec.name):
+            facts |= {"once": True} | await self._second_look(ctx, call, request, flagged, "")
+            return Decision(Effect.ASK, "agent limit", f"{ctx.agent['name']} asks every time before it does this", d.by_manager), facts
         lock = floor(rules, spec.name, spec.risk, ctx.agent_id, ctx.member_id)
         if d.effect != Effect.DENY and (lock is None or lock.effect == Effect.ALLOW):
             async with self.db.tenant(ctx.tenant_id) as tx:
@@ -308,6 +331,21 @@ class Guard:
             second = Decision(verdict, "review", why)
             d = second if by_default else stricter(d, second)
         return d, facts
+
+    async def _second_look(self, ctx: Ctx, call: CallIn, request: str, flagged: bool, record: str) -> dict[str, Any]:
+        """What the checker says, for the card. It changes nothing about who decides."""
+        if not ctx.agent["auto_review"] or ctx.tenant["practice"]:
+            return {}
+        said, model, usage = await advise(
+            self.models,
+            agent=ctx.agent["name"],
+            request=request,
+            tool=call.tool,
+            args=call.args,
+            record=record,
+            flagged=flagged,
+        )
+        return {"reviewer": said} | ({"usage": usage, "model": model} if model else {})
 
     @staticmethod
     def _outside_limits(ctx: Ctx, tool: str, args: dict[str, Any]) -> str | None:
@@ -362,7 +400,7 @@ class Guard:
             am=facts.get("amount"),
             cu=facts.get("currency"),
             so=J(facts["sources"]) if facts.get("sources") else None,
-            sc=["once"] if spec.always_asks or manager else scopes_offered(spec.risk, ctx.session),
+            sc=["once"] if spec.always_asks or manager or facts.get("once") else scopes_offered(spec.risk, ctx.session),
             fm=manager,
             no=d.reason[:500],
             e=datetime.now(UTC) + timedelta(seconds=self.st.approval_ttl_s),
@@ -431,7 +469,7 @@ class Guard:
             content, is_error = await self._run(ctx, call, tool, dec["approval_id"])
             result = {"content": content, "is_error": is_error, "outcome": "error" if is_error else "ok"}
         async with self.db.tenant(call.tenant_id) as tx:
-            if tool is not None or call.tool in ("read_inbox", "list_payments", "search_chats"):
+            if tool is not None or call.tool in ("read_inbox", "list_payments", "search_chats", *desk.TAINTS):
                 await taint(tx, call.session_id)
             if looks_like_injection(result["content"]) and "<untrusted" in result["content"]:
                 await monitor.flag(tx, ctx, call.tool)
@@ -480,6 +518,10 @@ class Guard:
                 case "search_chats":
                     async with self.db.tenant(ctx.tenant_id) as tx:
                         return await chats.search(tx, ctx, str(args["words"])), False
+                case name if name in BY_NAME and BY_NAME[name].source == "records":
+                    vec = await memory.embed(self.models, str(args["question"])) if name == "search_documents" else None
+                    async with self.db.tenant(ctx.tenant_id) as tx:
+                        return await desk.run(tx, ctx, call.call_id, name, args, approval_id, vec)
                 case "ask_manager":  # it was allowed, or we would not be here
                     async with self.db.tenant(ctx.tenant_id) as tx:
                         a = await tx.one(

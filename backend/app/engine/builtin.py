@@ -142,12 +142,7 @@ class Builtins:
                 content="Not sent: too many requests to other agents in the last hour. Answer with what you have.",
                 is_error=True,
             )
-        others = await tx.all(
-            "SELECT a.id, a.name FROM agents a WHERE a.status = 'active' AND a.id <> :me AND (a.visibility = 'workspace' OR a.owner_member_id = :m "
-            "OR EXISTS (SELECT 1 FROM agent_access x WHERE x.agent_id = a.id AND x.member_id = :m)) ORDER BY a.name",
-            me=agent["id"],
-            m=sess["requested_by"],
-        )
+        others = await visible_agents(tx, agent["id"], sess["requested_by"])
         wanted = args["agent"].strip().lstrip("@").lower()
         target = next((a for a in others if a["name"].lower() == wanted), None)
         if not target:
@@ -177,6 +172,64 @@ class Builtins:
         )
         await wake(tx, sess["tenant_id"], task["id"])
         return ToolResult(content=f"Sent to {target['name']}. The answer will arrive as a new message.")
+
+
+async def visible_agents(tx: Tx, agent_id: UUID, member_id: UUID) -> list[Row]:
+    """The other agents that work for this person can be asked, and no others."""
+    return await tx.all(
+        "SELECT a.id, a.name, a.about, left(a.instructions, 160) AS start FROM agents a WHERE a.status = 'active' AND a.id <> :me "
+        "AND (a.visibility = 'workspace' OR a.owner_member_id = :m "
+        "OR EXISTS (SELECT 1 FROM agent_access x WHERE x.agent_id = a.id AND x.member_id = :m)) ORDER BY a.name",
+        me=agent_id,
+        m=member_id,
+    )
+
+
+async def spawn_team(
+    tx: Tx, st: Settings, sess: Row, agent: Row, call_id: str, parts: list[Any], used: int, limits: dict[str, Any]
+) -> list[UUID] | str:
+    """Like helpers, but each part goes to another agent with its own instructions, tools and limits. They work for the same
+    person, so nobody reaches more by asking around."""
+    if not parts:
+        return "Give at least one part."
+    if used + len(parts) > st.max_subagents:
+        return f"Only {max(st.max_subagents - used, 0)} more parts can be given away for this request."
+    if sess["hop"] >= st.max_hops:
+        return "Not sent: this request has been passed along too many times already. Answer with what you have."
+    lately = await tx.value(
+        "SELECT count(*) FROM sessions WHERE chain_id = :c AND kind = 'subagent' AND created_at > now() - interval '1 hour'", c=sess["chain_id"]
+    )
+    if lately + len(parts) > st.max_chain_handoffs * 2:
+        return "Not sent: too many requests to other agents in the last hour. Answer with what you have."
+    others = await visible_agents(tx, agent["id"], sess["requested_by"])
+    chosen = []
+    for p in parts:
+        name = str(p.get("agent", "")).strip().lstrip("@").lower()
+        target = next((a for a in others if a["name"].lower() == name), None)
+        if not target:
+            return f"There is no agent called '{p.get('agent')}'. You can ask: {', '.join(a['name'] for a in others) or 'nobody'}."
+        chosen.append((target, str(p.get("message", ""))))
+    children = []
+    for target, text in chosen:
+        child = await create(
+            tx,
+            sess["tenant_id"],
+            target["id"],
+            "subagent",
+            sess["requested_by"],
+            surface=sess["surface"],
+            parent=sess,
+            chain_id=sess["chain_id"],
+            hop=sess["hop"] + 1,
+            title=text[:120],
+            unattended=sess["unattended"],
+            options={"parent_call_id": call_id, "limits": limits, "asked_by": agent["name"]},
+        )
+        asked = {"text": text, "from_agent": agent["name"], "kind": "request"}
+        await append(tx, sess["tenant_id"], child["id"], [("agent_message", asked)])
+        await wake(tx, sess["tenant_id"], child["id"])
+        children.append(child["id"])
+    return children
 
 
 async def spawn_helpers(

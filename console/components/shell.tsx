@@ -85,6 +85,13 @@ function Menu({ path, tour }: { path: string; tour: boolean }) {
       {item("/", "Agents")}
       {item("/inbox", "Inbox", me.data?.member.unread)}
       {item("/work", "Work")}
+      <small className="nav-group">Company</small>
+      {item("/documents", "Documents")}
+      {item("/customers", "Customers")}
+      {item("/tickets", "Tickets")}
+      {item("/tasks", "Tasks")}
+      {item("/leave", "Leave")}
+      <small className="nav-group">Set up</small>
       {item("/lists", "Lists")}
       {item("/schedules", "Schedules")}
       {item("/skills", "Skills")}

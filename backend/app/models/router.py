@@ -246,13 +246,17 @@ class ModelRouter:
             )
         return f"I have no key for any AI model yet. Put one in .env ({names}) and start me again."
 
-    async def embed(self, text: str) -> tuple[list[float], str] | None:
-        """(the vector, which model made it), from the first model in the list that has a key. Always the same one, not
+    async def embed_many(self, texts: list[str]) -> tuple[list[list[float]], str] | None:
+        """(the vectors, which model made them), from the first model in the list that has a key. Always the same one, not
         the next when it fails: vectors of two models cannot be compared."""
         if self.st.embedding_model.strip().lower() in ("", "none"):
             return None
         for provider, model in parse_chain(self.st.embedding_model):
             if self._usable(provider):
-                v = await openai_compat.embed(self.http, self._conf(provider), self._key(provider), model, text)
+                v = await openai_compat.embed(self.http, self._conf(provider), self._key(provider), model, texts)
                 return v, f"{provider}:{model}"
         return None
+
+    async def embed(self, text: str) -> tuple[list[float], str] | None:
+        got = await self.embed_many([text])
+        return (got[0][0], got[1]) if got else None

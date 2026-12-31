@@ -385,9 +385,15 @@ async def busy(w: World, olive, ravi) -> dict[str, str]:
         "/v1/tasks", json={"agent_id": agent["id"], "title": "ZEBRA", "goal": "ZEBRA"}, headers=head
     )
     [a] = [x for x in await w.waiting(ravi) if "ZEBRA" in str(x)]
+    first, last = (str(datetime.now(UTC).date() + timedelta(n)) for n in (30, 33))
+    leave = await w.api.post(
+        "/v1/leave", json={"kind": "other", "first_day": first, "last_day": last, "reason": "ZEBRA"}, headers=head
+    )
+    todo = await w.api.post("/v1/todos", json={"title": "ZEBRA", "assignee_id": str(ravi.id)}, headers=head)
     return {
         "thread_id": thread, "session_id": task.json()["id"], "memory_id": memory_id, "schedule_id": r.json()["id"],
         "approval_id": a["id"], "digest": a["digest"], "agent_id": agent["id"], "list_name": "ZEBRA",
+        "leave_id": leave.json()["id"], "todo_id": todo.json()["id"],
     }  # fmt: skip
 
 
@@ -411,6 +417,9 @@ async def test_managers_admins_and_owners_cannot_read_a_colleagues_work(world: W
                 for query in ("", f"?agent_id={ids['agent_id']}", "?status=answered", "?status=waiting"):
                     r = await client.get(url + query, headers=headers)
                     checked += 1
+                    if path == "/guard/leave" and who in (sam,):  # he decides about it today, and the reason is for that
+                        assert "ZEBRA" in r.text
+                        continue
                     assert "ZEBRA" not in r.text.replace(url, ""), f"{path} shows it to {who.role}"
                     if any(k in path for k in ("{thread_id}", "{session_id}")):
                         assert r.status_code in (404, 422), f"{path}: {r.status_code}"
@@ -423,6 +432,9 @@ async def test_managers_admins_and_owners_cannot_read_a_colleagues_work(world: W
             ("DELETE", f"/v1/memories/{ids['memory_id']}", None),
             ("DELETE", f"/v1/schedules/{ids['schedule_id']}", None),
             ("POST", f"/v1/schedules/{ids['schedule_id']}/run", {}),
+            ("PATCH", f"/v1/todos/{ids['todo_id']}", {"title": "changed"}),
+            ("DELETE", f"/v1/todos/{ids['todo_id']}", None),
+            ("POST", f"/v1/leave/{ids['leave_id']}/cancel", None),
         ):
             r = await world.api.request(method, path, json=body, headers=who.everyday())
             assert r.status_code in (404, 405), (path, r.status_code)
@@ -441,7 +453,7 @@ async def test_managers_admins_and_owners_cannot_read_a_colleagues_work(world: W
     )
 
 
-PRIVATE = "threads messages sessions events approvals memories memory_proposals list_rows notifications schedules idempotency_keys".split()
+PRIVATE = "threads messages sessions events approvals memories memory_proposals list_rows notifications schedules idempotency_keys leave_requests todos".split()
 
 
 async def test_the_database_itself_keeps_colleagues_apart(world: World):

@@ -72,7 +72,7 @@ type FieldDef = {
   name: string;
   label: string;
   hint?: string;
-  type?: "text" | "number" | "password" | "textarea" | "checkbox";
+  type?: "text" | "number" | "password" | "textarea" | "checkbox" | "date";
   options?: [string, string][];
   value?: string | number | boolean;
   optional?: boolean;
@@ -113,7 +113,7 @@ export function Form({ fields, submit, busy, onSave }: { fields: FieldDef[]; sub
             {f.options ? (
               <select key={`${draft[f.name]} ${f.options.map(([v]) => v)}`} {...common}>{f.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
             ) : f.type === "textarea" ? (
-              <textarea key={draft[f.name]} {...common} rows={6} />
+              <textarea key={draft[f.name]} {...common} maxLength={f.max} rows={6} />
             ) : (
               <input key={draft[f.name]} {...common} type={f.type ?? "text"} step={f.step} {...(f.type === "number" ? { max: f.max } : { maxLength: f.max })} autoComplete="off" />
             )}

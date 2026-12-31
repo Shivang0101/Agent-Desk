@@ -1,7 +1,7 @@
-"""The ready agents: the first three of config/examples.yaml and the rest in config/gallery.yaml.
+"""The ready agents: the company's team in config/gallery.yaml and the first three of config/examples.yaml.
 
-The first three come with a new workspace, or with a button on the Agents page. All of them can be added one at a
-time on the page "Ready agents". What is there already is left alone, so pressing a button again never overwrites
+The first three come with a new workspace, or with a button on the Agents page. The company's team is added with one press
+on the page "Ready agents", and each agent there also one at a time. What is there already is left alone, so pressing a button again never overwrites
 something you changed.
 """
 
@@ -16,17 +16,19 @@ from app.db import Tx
 
 
 def gallery() -> list[dict[str, Any]]:
-    return load("examples.yaml")["agents"] + load("gallery.yaml")["agents"]
+    team = load("gallery.yaml")["agents"]
+    return [a for a in team if a.get("company")] + load("examples.yaml")["agents"] + [a for a in team if not a.get("company")]
 
 
 async def _agent(tx: Tx, tenant: UUID, member: UUID, a: dict[str, Any]) -> UUID | None:
     aid = await tx.value(
-        "INSERT INTO agents (tenant_id, owner_member_id, name, instructions, visibility) VALUES (:t, :m, :n, :i, 'workspace') "
+        "INSERT INTO agents (tenant_id, owner_member_id, name, instructions, about, visibility) VALUES (:t, :m, :n, :i, :d, 'workspace') "
         "ON CONFLICT DO NOTHING RETURNING id",
         t=tenant,
         m=member,
         n=a["name"],
         i=a["instructions"],
+        d=a.get("does", ""),
     )
     if not aid:
         return None
@@ -38,14 +40,15 @@ async def _agent(tx: Tx, tenant: UUID, member: UUID, a: dict[str, Any]) -> UUID 
     )
     if lim := a.get("limits"):
         await tx.run(
-            "INSERT INTO agent_limits (agent_id, tenant_id, tools, sites, ai_usd_a_day, steps, set_by) "
-            "VALUES (:a, :t, :tools, :sites, CAST(:usd AS numeric), :steps, :m)",
+            "INSERT INTO agent_limits (agent_id, tenant_id, tools, sites, ai_usd_a_day, steps, asks, set_by) "
+            "VALUES (:a, :t, :tools, :sites, CAST(:usd AS numeric), :steps, :asks, :m)",
             a=aid,
             t=tenant,
             tools=lim.get("tools"),
             sites=lim.get("sites"),
             usd=lim.get("ai_usd_a_day"),
             steps=lim.get("steps"),
+            asks=lim.get("asks"),
             m=member,
         )
     if s := a.get("schedule"):  # switched off: it starts when you say so
@@ -93,7 +96,12 @@ async def add(tx: Tx, tenant: UUID, member: UUID) -> list[str]:
 async def add_one(tx: Tx, tenant: UUID, member: UUID, a: dict[str, Any]) -> UUID | None:
     """One of the gallery, with the skills it follows. None when an agent of that name is there already."""
     if aid := await _agent(tx, tenant, member, a):
-        for s in load("examples.yaml")["skills"]:
+        for s in load("examples.yaml")["skills"] + load("gallery.yaml")["skills"]:
             if s["name"] in a.get("skills", ()):
                 await _skill(tx, tenant, s)
     return aid
+
+
+async def add_company(tx: Tx, tenant: UUID, member: UUID) -> list[str]:
+    """The team of eight, without those that are there already."""
+    return [a["name"] for a in gallery() if a.get("company") and await add_one(tx, tenant, member, a)]

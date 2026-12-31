@@ -99,8 +99,9 @@ LOOKING_AT_ONCE = 100
 
 
 class RequestMiddleware:
-    def __init__(self, app: Any, max_body_bytes: int = 1_000_000) -> None:
-        self.app, self.max, self.looking = app, max_body_bytes, 0
+    def __init__(self, app: Any, max_body_bytes: int = 1_000_000, larger: dict[str, int] | None = None) -> None:
+        """`larger`: addresses that take files, with their own size."""
+        self.app, self.max, self.larger, self.looking = app, max_body_bytes, larger or {}, 0
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope["type"] != "http":
@@ -120,12 +121,13 @@ class RequestMiddleware:
             )
         ]
         started, status, sent, received = time.perf_counter(), 500, False, 0
+        most = self.larger.get(scope["path"], self.max) if scope["method"] == "POST" else self.max
 
         async def limited_receive() -> Any:
             nonlocal received
             message = await receive()
             received += len(message.get("body", b""))
-            if received > self.max:
+            if received > most:
                 raise _TooLarge
             return message
 
@@ -159,7 +161,7 @@ class RequestMiddleware:
             if looks and self.looking > LOOKING_AT_ONCE:
                 await refuse(503, "Service Unavailable", BUSY)
             elif (
-                headers.get("content-length", "0").isdigit() and int(headers.get("content-length", "0")) > self.max
+                headers.get("content-length", "0").isdigit() and int(headers.get("content-length", "0")) > most
             ):
                 await too_large()
             else:
@@ -183,8 +185,8 @@ class RequestMiddleware:
                 var.reset(token)
 
 
-def setup(app: FastAPI) -> None:
-    app.add_middleware(RequestMiddleware)
+def setup(app: FastAPI, larger: dict[str, int] | None = None) -> None:
+    app.add_middleware(RequestMiddleware, larger=larger)
 
     @app.exception_handler(HTTPException)
     async def _http(request: Request, exc: HTTPException) -> JSONResponse:

@@ -2,7 +2,7 @@
 
 import re
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -10,7 +10,7 @@ from conftest import World
 from fakes import says
 from fastapi.routing import APIRoute
 
-from app import schedules
+from app import documents, schedules
 from app.guard.web import html_to_text
 from app.text import timezone
 
@@ -82,6 +82,18 @@ async def furnished(w: World) -> tuple:
         m=t["m"],
     )
     team = await w.guard.post("/guard/teams", headers=h, json={"name": "Sales", "manager_id": str(friend.id)})
+    c = await w.api.post("/v1/customers", headers=ev, json={"name": "Asha", "email": "asha@example.com"})
+    ticket = {"customer_id": c.json()["id"], "subject": "secret plans", "text": "b1b2b3"}
+    await w.api.post("/v1/tickets", headers=ev, json=ticket)
+    reply = await w.rows(
+        "INSERT INTO ticket_messages (tenant_id, ticket_id, kind, text) SELECT tenant_id, id, 'reply', 'x' FROM tickets WHERE tenant_id = :t RETURNING id",
+        t=t["t"],
+    )
+    todo = await w.api.post("/v1/todos", headers=ev, json={"title": "secret plans"})
+    first = str(date.today() + timedelta(weeks=3))
+    leave = await w.api.post("/v1/leave", headers=ev, json={"first_day": first, "last_day": str(date.today() + timedelta(weeks=3, days=4))})
+    doc = await w.api.post("/v1/documents", headers=ev, params={"title": "secret plans", "file_name": "a.md"}, content=b"# b1b2b3\n\nsecret plans")
+    assert await documents.read_new(w.worker_db)
     [payee] = [str(r["id"]) for r in await w.rows("SELECT id FROM payees WHERE tenant_id = :t", **t)]
     [limit] = [str(r["id"]) for r in await w.rows("SELECT id FROM payment_limits WHERE tenant_id = :t", **t)]
     return owner, {
@@ -91,6 +103,8 @@ async def furnished(w: World) -> tuple:
         "grant_id": str(grant["id"]), "payee_id": payee, "limit_id": limit, "account_id": money["razorpay"], "payout_id": str(uuid4()),
         "name": "secret-skill", "key": "crm", "state": "off", "list_name": "leads", "row_id": str(uuid4()),
         "token": "x" * 32, "team_id": team.json()["id"], "answer": "yes", "proposal": str(proposal["id"]),
+        "customer_id": c.json()["id"], "number": 1, "message_id": str(reply[0]["id"]), "todo_id": todo.json()["id"],
+        "leave_id": leave.json()["id"], "document_id": doc.json()["id"], "assignee_id": str(friend.id), "owner_id": str(friend.id),
     }  # fmt: skip
 
 
@@ -114,6 +128,8 @@ def example(schema: dict, defs: dict, ids: dict, name: str = ""):
             return True
         case "null":
             return None
+    if schema.get("format") == "date":
+        return "2027-03-01"
     if schema.get("format") == "uuid":
         return ids.get(name) or str(uuid4())
     known = {
@@ -140,7 +156,7 @@ async def test_no_address_shows_or_changes_another_workspace(world: World):
     owner, ids = await furnished(world)
     stranger = await world.workspace("Elsewhere")
     await world.agent(stranger, "Mine")
-    tables = "agents members threads messages schedules skills api_keys memories alerts grants policy_rules approvals payouts payment_requests payment_accounts payment_limits payees connector_installs agent_connectors slack_links refunds list_rows drills teams memory_proposals events sessions invites".split()
+    tables = "agents members threads messages schedules skills api_keys memories alerts grants policy_rules approvals payouts payment_requests payment_accounts payment_limits payees connector_installs agent_connectors slack_links refunds list_rows drills teams memory_proposals documents document_files document_pieces customers tickets ticket_messages discounts todos leave_requests events sessions invites".split()
 
     async def snapshot():
         return {

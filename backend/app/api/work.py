@@ -83,7 +83,7 @@ async def read_thread(thread_id: UUID, tx: Tr, who: Who, before: datetime | None
     """The newest 200 messages, or the 200 before a given time."""
     t = await thread_for(tx, who, thread_id)
     rows = await tx.all(
-        "SELECT m.id, m.author_kind, m.author_id, coalesce(a.name, p.display_name) AS author, m.content, m.session_id, m.created_at "
+        "SELECT m.id, m.author_kind, m.author_id, coalesce(a.name, p.display_name) AS author, m.content, m.session_id, m.sources, m.created_at "
         "FROM messages m LEFT JOIN agents a ON m.author_kind = 'agent' AND a.id = m.author_id "
         "LEFT JOIN members p ON m.author_kind = 'member' AND p.id = m.author_id WHERE m.thread_id = :th "
         "AND (CAST(:b AS timestamptz) IS NULL OR m.created_at < :b) ORDER BY m.created_at DESC LIMIT 200",
@@ -92,8 +92,12 @@ async def read_thread(thread_id: UUID, tx: Tr, who: Who, before: datetime | None
     )
     # What the page needs to show "working..." or "waiting for approval", with the last thing that happened.
     work = await tx.all(
-        "SELECT s.id, s.kind, s.status, s.title, (SELECT count(*) FROM approvals v WHERE v.session_id = s.id AND v.status = 'waiting' AND NOT call_closed(v.session_id, v.call_id)) "
-        "AS waiting_approvals, (SELECT e.payload->>'name' FROM events e WHERE e.session_id = s.id AND e.type = 'tool_call' "
+        "SELECT s.id, s.kind, s.status, s.title, (SELECT count(*) FROM approvals v JOIN sessions x ON x.id = v.session_id WHERE x.root_id = s.root_id "
+        "AND v.status = 'waiting' AND NOT call_closed(v.session_id, v.call_id)) AS waiting_approvals, "
+        # the agents that were given a part and are still at it
+        "(SELECT coalesce(jsonb_agg(jsonb_build_object('agent', ha.name, 'status', h.status) ORDER BY h.created_at), '[]') FROM sessions h "
+        "JOIN agents ha ON ha.id = h.agent_id WHERE h.root_id = s.root_id AND h.id <> s.id AND h.options ? 'asked_by' "
+        "AND h.status IN ('running', 'waiting')) AS helpers, (SELECT e.payload->>'name' FROM events e WHERE e.session_id = s.id AND e.type = 'tool_call' "
         "ORDER BY e.seq DESC LIMIT 1) AS last_tool, "
         # which AI is being asked, unless something happened since then
         "CASE WHEN s.status = 'running' AND s.doing_since >= (SELECT max(e.created_at) FROM events e WHERE e.session_id = s.id) "

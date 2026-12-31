@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from app.db import Row, Tx
 from app.domain import Msg, ToolSpec
+from app.engine.builtin import visible_agents
 from app.models.types import ChatRequest, ChatResponse, Models
 from app.safety.injection import UNTRUSTED_RULES
 from app.sessions import Event, State, fold
@@ -19,13 +20,20 @@ def about_person(name: str, memories: list[Row]) -> str:
     )
 
 
-async def system_prompt(tx: Tx, sess: Row, agent: Row, memories: list[Row] | None = None) -> str:
+async def system_prompt(tx: Tx, sess: Row, agent: Row, memories: list[Row] | None = None, *, team: bool = False) -> str:
     """Kept free of anything that changes from call to call (such as the time), so providers can reuse
     the unchanged start of the conversation. Times are written on the messages instead."""
     workspace = await tx.value("SELECT name FROM tenants WHERE id = :t", t=sess["tenant_id"])
     person = await tx.one("SELECT display_name, timezone FROM members WHERE id = :m", m=sess["requested_by"])
     assert person
-    if sess["kind"] == "subagent":
+    by = sess["options"].get("asked_by")
+    if by:
+        opening = (
+            f"You are {agent['name']}, an AI agent at {workspace}, working for {person['display_name']} (time zone {person['timezone']}). "
+            f"The agent {by} asks you for a part of a job for the same person. Do it with your tools and answer {by} with a short, factual "
+            "result: what you found or did, names, numbers, marks of documents, and what still waits for whom."
+        )
+    elif sess["kind"] == "subagent":
         opening = (
             f"You are a helper working for {agent['name']}, an AI agent at {workspace}. Do exactly the task you are given and finish with a "
             "short, factual result for the agent who gave it to you. You are not talking to a person."
@@ -55,6 +63,12 @@ async def system_prompt(tx: Tx, sess: Row, agent: Row, memories: list[Row] | Non
             "## Skills (call load_skill before following one)\n"
             + "\n".join(f"- {s['name']}: {s['description']}" for s in skills)
         )
+    if team:
+        others = await visible_agents(tx, agent["id"], sess["requested_by"])
+        parts.append(
+            "## Agents you can give work to, with ask_team\n"
+            + "\n".join(f"- {a['name']}: {a['about'] or ' '.join(a['start'].split())}" for a in others)
+        )
     if memories:  # chosen by app/memory.py; every agent of this person knows them, and no one else's does
         parts.append(about_person(person["display_name"], memories))
     if sess["kind"] == "task":
@@ -73,7 +87,9 @@ async def system_prompt(tx: Tx, sess: Row, agent: Row, memories: list[Row] | Non
 def offered(sess: Row, specs: list[ToolSpec], max_depth: int) -> list[ToolSpec]:
     hidden: set[str] = set()
     if sess["kind"] == "subagent":
-        hidden |= {"ask_agent", "start_task", "notify_human", "save_skill", "remember", "ask_manager"}
+        hidden |= {"ask_agent", "start_task", "notify_human", "save_skill", "remember"}
+        if not sess["options"].get("asked_by"):  # another agent has its own job, which can include asking the manager
+            hidden.add("ask_manager")
     if sess["depth"] >= max_depth:
         hidden.add("split_work")
     if sess["surface"] == "shared":
@@ -85,6 +101,10 @@ def offered(sess: Row, specs: list[ToolSpec], max_depth: int) -> list[ToolSpec]:
             "read_list",
             "draft_message",
             "list_payments",
+            "check_leave",
+            "request_leave",
+            "list_todos",
+            "update_todo",
         }  # these belong to one person
     if sess["options"].get("practice"):  # the guard refuses the rest anyway; this keeps them out of sight
         specs = [t for t in specs if t.runs_in == "guard"]

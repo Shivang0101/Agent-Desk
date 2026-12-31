@@ -8,7 +8,9 @@ const STOPS: [string, string, string][] = [
   ["/inbox", "Inbox", "A payment waits for a yes. See where each detail of it came from."],
   ["/limits", "Limits", "What every agent may do at most, and who keeps it there."],
   ["/work", "Work", "Open \"Monday news\": one AI did not answer, so the next one did."],
-  ["/agents/gallery", "Ready agents", "Twelve jobs, each with its own small set of permissions."],
+  ["/agents/gallery", "Ready agents", "Thirteen jobs, each with its own small set of permissions."],
+  ["/tickets", "Tickets", "A customer's question, and the answer that an agent wrote and a person approved."],
+  ["/documents", "Documents", "What agents answer from. Open the chat with Knowledge to see an answer name its page."],
   ["/payments", "Payments", "Limits, payees, and the fake request that was caught."],
   ["/admin", "Admin", "The stop button, the AI budget, and a history nobody can edit."],
 ];

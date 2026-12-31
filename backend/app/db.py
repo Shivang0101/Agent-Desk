@@ -105,6 +105,7 @@ def make_engine(st: Settings) -> AsyncEngine:
         pool_recycle=900,
         pool_timeout=8,  # seconds to wait for a free connection. Longer, and hundreds of people pile up in memory
         connect_args=args,
+        hide_parameters=True,  # an error in the log says which statement failed, and not what somebody wrote
     )
     password = (
         RdsToken(st)

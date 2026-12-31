@@ -23,7 +23,9 @@ async function load(): Promise<Record<string, unknown>> {
   const day = 86_400_000;
   const by = Math.floor((Date.now() - Date.parse(tour.recorded_at)) / day) * day;
   const time = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/;
-  return JSON.parse(JSON.stringify(tour.answers), (_, v) => (typeof v === "string" && time.test(v) ? new Date(Date.parse(v) + by).toISOString() : v));
+  const date = /^\d{4}-\d\d-\d\d$/; // the last day of a task or of a leave
+  const later = (v: string) => new Date(Date.parse(v) + by).toISOString();
+  return JSON.parse(JSON.stringify(tour.answers), (_, v) => (typeof v !== "string" ? v : time.test(v) ? later(v) : date.test(v) ? later(v).slice(0, 10) : v));
 }
 
 /** What the server answered to this, back then. `undefined`: it was not asked. */

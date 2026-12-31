@@ -16,7 +16,7 @@ from uuid import UUID
 
 import httpx
 
-from app import memory, schedules, slack_in
+from app import documents, memory, schedules, slack_in
 from app.db import Db, make_engine
 from app.engine.engine import Run
 from app.engine.guard_client import GuardClient
@@ -156,7 +156,7 @@ class Worker:
         while not stop.is_set():
             again = False
             try:
-                again = bool(await job()) and name == "relay"
+                again = bool(await job()) and name in ("relay", "read documents")
             except Exception:  # noqa: BLE001
                 log.exception("background job failed", extra={"job": name})
             if not again:
@@ -187,6 +187,8 @@ class Worker:
             self.every(5, "recover", lambda: leases.recover(self.db), stop),
             self.every(2, "let in", lambda: leases.let_in(self.db, self.fair, most=20), stop),
             self.every(60, "embed", lambda: memory.embed_new(self.db, self.models), stop),
+            self.every(2, "read documents", lambda: documents.read_new(self.db), stop),
+            self.every(20, "embed documents", lambda: documents.embed_new(self.db, self.models), stop),
             self.every(20, "schedules", lambda: schedules.fire_due(self.db), stop),
             self.every(60, "upkeep", self.guard.upkeep, stop),
             self.every(3600, "tidy", self.tidy, stop),

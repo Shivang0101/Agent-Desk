@@ -121,6 +121,8 @@ class Models(Protocol):
 
     async def embed(self, text: str) -> tuple[list[float], str] | None: ...
 
+    async def embed_many(self, texts: list[str]) -> tuple[list[list[float]], str] | None: ...
+
 
 def parse_json(text: str) -> dict[str, Any]:
     """The first JSON object in a reply; models like to wrap it in prose or a code fence."""

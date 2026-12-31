@@ -15,15 +15,16 @@ from typing import Any
 from uuid import UUID
 
 from app.db import Row, Tx
+from app.tools import BY_INVITATION
 
-NONE: dict[str, Any] = {"tools": None, "sites": None, "ai_usd_a_day": None, "steps": None}
+NONE: dict[str, Any] = {"tools": None, "sites": None, "ai_usd_a_day": None, "steps": None, "asks": None}
 # Reading our own notes, knowing the person, and asking their manager: harmless, and agents work badly without.
 ALWAYS = ("load_skill", "check_connections", "remember", "search_memory", "search_chats", "ask_manager")
 
 
 async def of(tx: Tx, agent_id: UUID) -> Row:
     return await tx.one(
-        "SELECT tools, sites, ai_usd_a_day, steps FROM agent_limits WHERE agent_id = :a", a=agent_id
+        "SELECT tools, sites, ai_usd_a_day, steps, asks FROM agent_limits WHERE agent_id = :a", a=agent_id
     ) or dict(NONE)
 
 
@@ -31,7 +32,16 @@ def may_use(limits: Row, tool: str) -> bool:
     allowed = limits["tools"]
     if tool == "web_search":  # one permission for the web: who may read pages may look for them
         tool = "web_fetch"
-    return allowed is None or tool in ALWAYS or any(fnmatch.fnmatchcase(tool, p) for p in allowed)
+    if allowed is None:
+        return tool not in BY_INVITATION
+    if tool in BY_INVITATION:  # "*" was written before these existed, and does not open them either
+        return tool in allowed
+    return tool in ALWAYS or any(fnmatch.fnmatchcase(tool, p) for p in allowed)
+
+
+def asks_first(limits: Row, tool: str) -> bool:
+    """A person says yes every time: no rule, earlier yes or second opinion does it for them."""
+    return any(fnmatch.fnmatchcase(tool, p) for p in limits["asks"] or ())
 
 
 def may_open(limits: Row, host: str) -> bool:

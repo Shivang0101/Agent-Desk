@@ -17,11 +17,11 @@ import socket
 from typing import Any
 from uuid import UUID, uuid4, uuid5
 
-from app import limits, memory
-from app.db import Db, Row, Tx, notify
+from app import documents, limits, memory
+from app.db import Db, J, Row, Tx, notify
 from app.domain import ToolCall, ToolResult, ToolSpec
 from app.engine import context
-from app.engine.builtin import Builtins, spawn_helpers
+from app.engine.builtin import Builtins, spawn_helpers, spawn_team
 from app.engine.guard_client import GuardClient
 from app.engine.prompt import NO_REPLY, about_person, compaction_point, offered, size, summarize, system_prompt
 from app.models.router import AllModelsFailed
@@ -178,7 +178,7 @@ class Run:
             known = await self._memories(events, state)
             async with self._tx() as tx:
                 await set_status(tx, self.session_id, "running")
-                system = await system_prompt(tx, self.sess, self.agent, known)
+                system = await system_prompt(tx, self.sess, self.agent, known, team="ask_team" in tools)
             memory_tokens = context.tokens(about_person("", known)) if known else 0
 
             def fit(req: ChatRequest, room: int | None) -> tuple[ChatRequest, dict[str, Any]]:
@@ -387,14 +387,16 @@ class Run:
 
     async def _split_work(self, state: State, c: Call) -> bool:
         if c.children is None:
-            tasks = c.call.args["tasks"]
+            team = c.call.name == "ask_team"
+            tasks = c.call.args["parts" if team else "tasks"]
+            spawn = spawn_team if team else spawn_helpers
             used = sum(len(x.children or []) for x in state.calls.values() if x.model_seq > state.run_seq)
             share = {
                 "steps": max(5, (self.st.run_max_steps - state.steps) // max(len(tasks), 1)),
                 "cost_usd": round(max(0.05, (self.st.run_max_cost_usd - state.cost_usd) / max(len(tasks), 1)), 4),
             }
             async with self._tx() as tx:
-                made = await spawn_helpers(tx, self.st, self.sess, self.agent, c.call.id, tasks, used, share)
+                made = await spawn(tx, self.st, self.sess, self.agent, c.call.id, tasks, used, share)
                 if not isinstance(made, str):  # the helpers and the note about them are saved together
                     await self._emit(
                         ("helpers_started", {"call_id": c.call.id, "children": [str(x) for x in made]}), tx=tx
@@ -404,12 +406,13 @@ class Run:
             return True
         if len(c.child_results) < len(c.children):
             return False
-        await self._result(
-            c.call,
-            ToolResult(
-                content="\n\n".join(f"### Result {i}\n{c.child_results[k]}" for i, k in enumerate(c.children, 1))
-            ),
+        whose = (
+            [f"Answer from {p.get('agent')}" for p in c.call.args["parts"]]
+            if c.call.name == "ask_team"
+            else [f"Result {i}" for i, _ in enumerate(c.children, 1)]
         )
+        text = "\n\n".join(f"### {w}\n{c.child_results[k]}" for w, k in zip(whose, c.children, strict=True))
+        await self._result(c.call, ToolResult(content=text))
         return True
 
     # ------------------------------------------------------------------ finish
@@ -448,8 +451,11 @@ class Run:
             )
         if not sess["thread_id"]:
             return "inbox"
+        named = await documents.sources(tx, sess["chain_id"], text)  # which pages it names, and whether it read them
         await tx.run(
-            "INSERT INTO messages (id, tenant_id, thread_id, author_kind, author_id, content, session_id) VALUES (:id, :t, :th, 'agent', :a, :c, :s)",
+            "INSERT INTO messages (id, tenant_id, thread_id, author_kind, author_id, content, session_id, sources) "
+            "VALUES (:id, :t, :th, 'agent', :a, :c, :s, :src)",
+            src=J(named) if named else None,
             id=uuid5(sess["id"], str(model_seq)),
             t=self.tenant_id,
             th=sess["thread_id"],

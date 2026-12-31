@@ -14,8 +14,8 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from starlette.routing import Route
 
-from app import slack_in
-from app.api import agents, mcp_server, practice, work, workspace
+from app import documents, records, slack_in
+from app.api import agents, company, mcp_server, practice, work, workspace
 from app.db import Db, J, make_engine
 from app.settings import Settings, get_settings
 from app.web import auth
@@ -47,8 +47,9 @@ def create_app(
     app.state.st, app.state.db = st, db
     app.state.verifier = verifier or auth.TokenVerifier(st.oidc_issuer, st.oidc_client_id, st.oidc_jwks_url)
     app.state.limiter = Limiter(redis if redis is not None else connect_cache(st.cache_url))
-    setup(app)
-    for r in (agents.router, work.router, workspace.router, practice.router):
+    setup(app, larger={"/v1/documents": documents.LARGEST})
+    app.add_exception_handler(records.RecordProblem, company.refused)
+    for r in (agents.router, work.router, workspace.router, practice.router, company.router):
         app.include_router(r)
 
     @app.post("/v1/webhooks/slack")

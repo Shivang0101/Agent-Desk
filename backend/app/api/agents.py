@@ -23,6 +23,7 @@ class AgentIn(BaseModel):
     auto_review: bool = True
     max_concurrency: int = Field(10, ge=1, le=50)
     model_overrides: dict[Literal["main"], str] = Field(default_factory=dict)
+    about: str | None = Field(None, max_length=300)  # one line, also for agents that hand work to it
 
     @field_validator("model_overrides")
     @classmethod
@@ -59,8 +60,8 @@ async def _save_version(tx: Tr, who: Who, a: Row, b: AgentIn) -> None:
 async def create_agent(b: AgentIn, tx: Tr, who: Who) -> Row:
     need(who, "member")
     a = await tx.one(
-        "INSERT INTO agents (tenant_id, owner_member_id, name, instructions, visibility, auto_review, max_concurrency, model_overrides) "
-        "VALUES (:t, :m, :n, :i, :v, :r, :c, :o) ON CONFLICT DO NOTHING RETURNING *",
+        "INSERT INTO agents (tenant_id, owner_member_id, name, instructions, visibility, auto_review, max_concurrency, model_overrides, about) "
+        "VALUES (:t, :m, :n, :i, :v, :r, :c, :o, :d) ON CONFLICT DO NOTHING RETURNING *",
         t=who.tenant_id,
         m=who.member_id,
         n=b.name,
@@ -69,6 +70,7 @@ async def create_agent(b: AgentIn, tx: Tr, who: Who) -> Row:
         r=b.auto_review,
         c=b.max_concurrency,
         o=J(b.model_overrides),
+        d=(b.about or "").strip(),
     )
     if not a:
         raise HTTPException(409, "there is already an agent with that name")
@@ -94,10 +96,10 @@ async def gallery(tx: Tr, who: Who) -> list[dict[str, Any]]:
     now = {
         r.pop("agent_id"): r
         for r in await tx.all(
-            "SELECT agent_id, tools, sites, ai_usd_a_day::float AS ai_usd_a_day, steps FROM agent_limits"
+            "SELECT agent_id, tools, sites, ai_usd_a_day::float AS ai_usd_a_day, steps, asks FROM agent_limits"
         )
     }
-    shown = ("name", "team", "does", "ask", "instructions", "limits")
+    shown = ("name", "team", "company", "does", "ask", "instructions", "limits")
     return [
         {k: a.get(k) for k in shown}
         | {
@@ -109,6 +111,15 @@ async def gallery(tx: Tr, who: Who) -> list[dict[str, Any]]:
         }
         for a in examples.gallery()
     ]
+
+
+@router.post("/company-team", status_code=201)
+async def add_company_team(tx: Tr, who: Who) -> dict[str, list[str]]:
+    """The eight agents of a company, without those that are here already."""
+    need(who, "admin")
+    new = await examples.add_company(tx, who.tenant_id, who.member_id)
+    await audit(tx, who.tenant_id, who.member_id, "examples.added", None, new=new)
+    return {"new": new}
 
 
 @router.post("/gallery/{name}", status_code=201)
@@ -149,13 +160,14 @@ async def update_agent(agent_id: UUID, b: AgentIn, tx: Tr, who: Who) -> Row:
         raise HTTPException(409, "there is already an agent with that name")
     a = await tx.one(
         "UPDATE agents SET name = :n, instructions = :i, visibility = :v, auto_review = :r, max_concurrency = :c, model_overrides = :o, "
-        "version = version + 1, updated_at = now() WHERE id = :a RETURNING *",
+        "about = coalesce(:d, about), version = version + 1, updated_at = now() WHERE id = :a RETURNING *",
         n=b.name,
         i=b.instructions,
         v=b.visibility,
         r=b.auto_review,
         c=b.max_concurrency,
         o=J(b.model_overrides),
+        d=b.about.strip() if b.about is not None else None,
         a=agent_id,
     )
     assert a

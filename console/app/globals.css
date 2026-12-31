@@ -11,7 +11,7 @@
 body { margin: 0; background: var(--bg); color: var(--ink); font-size: 14px; line-height: 1.5; }
 a { color: inherit; }
 .shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
-.side { border-right: 1px solid var(--line); padding: 18px 12px; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; height: 100vh; }
+.side { border-right: 1px solid var(--line); padding: 18px 12px; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
 .brand { font-weight: 700; font-size: 16px; padding: 4px 10px 14px; letter-spacing: .2px; }
 .brand small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
 .nav-link { display: flex; justify-content: space-between; padding: 7px 10px; border-radius: 8px; text-decoration: none; color: var(--ink); }
@@ -19,6 +19,7 @@ a { color: inherit; }
 .nav-link[aria-current] { font-weight: 600; }
 .count { background: var(--accent); color: var(--accent-ink); border-radius: 999px; padding: 0 7px; font-size: 12px; align-self: center; }
 .side .spacer { flex: 1; }
+.nav-group { color: var(--muted); font-size: 11px; font-weight: 600; padding: 10px 10px 2px; white-space: nowrap; }
 .page { padding: 26px 32px; max-width: 1180px; }
 .page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 18px; }
 h1 { font-size: 22px; margin: 0; }
@@ -130,3 +131,8 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 .facts.wide { grid-template-columns: max-content minmax(0, 1fr); }
 details > summary { cursor: pointer; } details ul { margin: 6px 0; padding-left: 20px; }
 td select, td input[type="number"] { max-width: 190px; }
+.card h3 { font-size: 14px; margin: 14px 0 4px; } .card.wanted { outline: 2px solid var(--accent); }
+.msg.aside { border-style: dashed; }
+.from { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 6px; font-size: 12px; } .from p { margin: 0; }
+.quote { border-left: 3px solid var(--line); padding-left: 10px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 860px) { .nav-group { display: none; } }

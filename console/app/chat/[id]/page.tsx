@@ -85,13 +85,15 @@ export default function Chat({ params }: { params: Promise<{ id: string }> }) {
               <div key={m.id} className={`msg ${m.author_kind === "member" ? "me" : ""}`}>
                 <div className="who">{m.author}{m.author_kind === "agent" && m.session_id && <> · <Link href={`/work/${m.session_id}`}>how it got there</Link></>}</div>
                 {m.author_kind === "member" ? m.content : <Text>{m.content}</Text>}
+                <From of={m.sources} />
               </div>
             ))}
             {shown?.work.map((w: Row) => (
               <p key={w.id} className="muted">
                 {w.stopped === "all" ? <>All agents are stopped, so this waits. An admin can <Link href="/admin">start them again</Link>.</>
                   : w.stopped === "agent" ? <>{agent.data?.name ?? "This agent"} is paused, so this waits. Resume it under <Link href={`/agents/${id}`}>Settings</Link>.</>
-                  : w.waiting_approvals > 0 ? <Link href="/inbox">Waiting for an approval. Open the inbox</Link> : w.doing ? <>{w.doing}{w.doing_s > 5 && `, ${w.doing_s} s`}...</> : w.before_you > 0 ? <>Many people are asking right now. {w.before_you === 1 ? "One is" : `${w.before_you} are`} before you, and your turn comes by itself.</> : <>Working{w.last_tool && ` (${w.last_tool})`}...</>}{" "}
+                  : w.helpers?.length && !w.waiting_approvals ? <>Working{team(w)}...</>
+                  : w.waiting_approvals > 0 ? <><Link href="/inbox">Waiting for an approval. Open the inbox</Link>{team(w)}</> : w.doing ? <>{w.doing}{w.doing_s > 5 && `, ${w.doing_s} s`}...</> : w.before_you > 0 ? <>Many people are asking right now. {w.before_you === 1 ? "One is" : `${w.before_you} are`} before you, and your turn comes by itself.</> : <>Working{w.last_tool && ` (${w.last_tool})`}...</>}{" "}
                 <Link href={`/work/${w.id}`}>Details</Link>
               </p>
             ))}
@@ -127,5 +129,20 @@ export default function Chat({ params }: { params: Promise<{ id: string }> }) {
         </Card>
       </div>
     </main>
+  );
+}
+
+/** The agents that were given a part of this and are still at it. */
+const team = (w: Row) => (w.helpers?.length ? ` (${w.helpers.map((h: Row) => `${h.agent} ${h.status === "waiting" ? "waits" : "works"}`).join(", ")})` : "");
+
+/** The pages that an answer names. The program looked up that the agent read them; the AI is not asked. */
+function From({ of }: { of?: Row | null }) {
+  if (!of) return null;
+  return (
+    <div className="from">
+      {of.named.length > 0 && <p>From {of.named.map((s: Row, i: number) => <span key={i}>{i > 0 && ", "}{s.id ? <Link href={`/documents/${s.id}?page=${s.page}`}>{s.title}, page {s.page}</Link> : `${s.title}, page ${s.page}`}</span>)}</p>}
+      {of.unread.length > 0 && <p className="warning">It also names {of.unread.map((s: Row) => `${s.title}, page ${s.page}`).join(" and ")}, which it did not read. Do not rely on that part.</p>}
+      {!of.named.length && !of.unread.length && <p className="muted">It looked in the documents and names no page. Ask it where this is written.</p>}
+    </div>
   );
 }

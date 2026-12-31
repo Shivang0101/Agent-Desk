@@ -61,6 +61,9 @@ class ScriptedModels:
     async def embed(self, text: str) -> None:
         return None
 
+    async def embed_many(self, texts: list[str]) -> None:
+        return None
+
     def asked(self, task: str = "main") -> list[ChatRequest]:
         return [r for t, r in self.seen if t == task]
 

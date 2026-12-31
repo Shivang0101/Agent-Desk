@@ -42,12 +42,13 @@ export default function Agent({ params }: { params: Promise<{ id: string }> }) {
             busy={busy}
             onSave={({ main, ...v }) => run(async () => {
               setSaved(false);
-              await api("PUT", `/v1/agents/${id}`, { ...v, model_overrides: main ? { main } : {} });
+              await api("PUT", `/v1/agents/${id}`, { about: "", ...v, model_overrides: main ? { main } : {} });
               await agent.reload();
               setSaved(true);
             })}
             fields={[
               { name: "name", label: "Name", value: a.name },
+              { name: "about", label: "In one line", value: a.about, optional: true, max: 300, hint: "What it is good for. Agents that hand out work, such as Front Desk, choose by this." },
               { name: "instructions", label: "Instructions", type: "textarea", value: a.instructions, optional: true },
               { name: "visibility", label: "Who can use it", value: a.visibility, options: [["private", "Only me and people I choose"], ["workspace", "Everyone in the workspace"]] },
               { name: "main", label: "Models", value: a.model_overrides.main ?? "", optional: true, hint: "Leave empty for the usual ones. Example: anthropic:claude-sonnet-5-6, openai:gpt-6.2-sol. The next is used when one fails." },
