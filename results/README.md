@@ -7,7 +7,8 @@ here is ever overwritten. Please do not edit them by hand.
 - **What was tested on:** a copy with the setup of the small server (650 MB for all parts together, two processors), made-up people and a pretend AI that answers after about two
   seconds. Not the live site.
 - **`0.11-numbers.json`** holds only the main numbers. The complete record of that day was not kept.
-- **`while-building`** holds four tries from the middle of the work on 0.10, before its last improvements. The page *About* leaves them out.
+- **`while-building`** holds tries from the middle of the work: four on 0.10, and the first forty minutes with 0.13, which failed and led to two repairs. Each says what was wrong. The
+  page *About* leaves them out of its table and tells what they found.
 - **From 0.13 on** a file also has a recording: every second, or every five in a long run, how many people were in, how many answers there were, who waited and the memory.
 - **`rounds.json`** is written by hand: what each version brought, what the crowd found, and how updating went.
 

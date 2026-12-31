@@ -18,5 +18,12 @@
   "brought": "Jobs that run for days, shared rooms, and answers that appear while they are written",
   "found": "200 open pages filled the memory, and two parts were stopped for it. Nothing was lost, and they need 46 MB less now.",
   "update": "From 0.11, back and there again, with data: nothing lost. It answered again after 16 seconds, and one request had to be made twice."
+ },
+ {
+  "version": "0.13",
+  "tests": 767,
+  "brought": "Checks that a changed agent has to pass, this page, and a crowd test that goes on for as long as one likes",
+  "found": "The first 40 minutes failed. When the queue was killed, 28 answers came more than ten minutes late. And adding up the day's AI cost got slower with every answer, until the memory was full and one part was stopped four times. Both are repaired, and the same test passed after that.",
+  "update": "From 0.12, back and there again, with data: nothing lost. It answered again after 14 seconds, and a changed version that was held back was still held back."
  }
 ]

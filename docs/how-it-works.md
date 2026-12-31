@@ -46,6 +46,8 @@ The lease runs out after 20 seconds (a living worker renews it), another worker 
   repeating is harmless. Otherwise the agent is told that the outcome is not known.
 - The message that wakes a worker can get lost as well. Sessions that should be moving but have not been looked at for ten
   minutes are woken again.
+- The small server's queue keeps everything in memory. A worker asks every three seconds whether it is still the same queue. If not, it was restarted and is empty, and
+  everything that was woken in the last quarter of an hour is woken again. The database always knows what is left to do; the queue only says it sooner.
 - If the same session keeps crashing workers, it is given up after a few tries. The person gets a message, whoever was waiting
   for the result gets told, and the history stays.
 - If the first worker was only slow and comes back, its lease token no longer matches, so its writes are refused.

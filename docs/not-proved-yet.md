@@ -49,6 +49,21 @@ second list and say how it was shown.
 
 ## Shown since version 0.3
 
+- **200 people for 40 minutes (0.13).** Again 650 MB, two processors and the pretend AI. Everyone asks, reads for a minute or two and asks again, in chats and 40 rooms. Every two and a half
+  minutes one part of the server is killed and started again: the worker, the database, the api, the guard, the cache, the queue, the sign-in, the website and the front door. 16 kills in all.
+
+  | Minutes | Answers | In a chat: half within | 19 of 20 within | Longest | In a room: half within | Most memory |
+  |---|---|---|---|---|---|---|
+  | 40 | 6,672 | 5 s | 30 s | 126 s | 5 s | 623 MB |
+
+  With everyone at once, as in the tests before: 50 people, half within 6 s, 547 MB. 200 people with two kills, half within 39 s, 598 MB; with 0.12 that was 58 s.
+
+  Nothing was lost, nobody saw a word of another person, and 30 payments that were approved by two presses at once went out once. Meanwhile the owner changed *Knowledge* 69 times. All 35 bad
+  changes were held back by its six checks, all 34 good ones came into use, and none of the 200 people ever got an answer from a bad one. A change took 24 seconds in the middle, and three
+  minutes at the most. A check that asked for a payment paid nothing.
+- **What the first 40 minutes found.** They failed. The queue keeps everything in memory, so when it was killed, 28 answers came more than ten minutes late. And the cost of the day was added up in a way
+  that got slower with each answer, until the database was busy with little else, the memory was full, and the api was stopped four times. Both are repaired, and the numbers above are from after that.
+  The failed run is kept in `results/while-building`.
 - **A crowd, with the setup of the small server.** `local/crowd` in December 2026: all parts within 650 MB, two processors, a pretend AI that
   takes two seconds, and two such questions for each answer. Everyone arrives in the same second and asks at the same time, and one person starts 30 to 100 tasks first.
 
@@ -86,6 +101,8 @@ second list and say how it was shown.
 - **What it found.** 200 open pages filled the 650 MB, and the api and the guard were stopped for it. Nothing was lost, but people waited. Both now load the library for connected apps only when it is used, which saves 46 MB. Work also
   went to the queue one piece at a time, which kept a hundred pieces waiting for each other.
 - **A job and a crash.** Tests stop the worker before a step, in the middle of it and right after the answer, and run several workers at once. Each time the step was done once and the job went on.
+- **From 0.12 to 0.13, and back.** On a pretend server, with data, there and back and there again. A version of an agent that was held back was still held back afterwards, and a good one then passed. The site
+  answered 14 seconds after the switch began, and no request failed. The tests of 0.12 pass on the new tables.
 - **From 0.11 to 0.12, and back.** On a pretend server, with data, there and back and there again. A job that waited for a person was still waiting after the way back and forth, and ended after the last press. The site answered 16 seconds after
   the switch began. In the seconds before the switch, one request got an error, because the old version met a new column; the second try worked. From 0.12 on this is caught. The tests of 0.11 pass on the new tables.
 - **What the crowd of 0.11 found.** The parts that Front Desk gives to others waited behind background work, the slowest for more than four minutes. They now count as conversation, and the slowest took 70 seconds.

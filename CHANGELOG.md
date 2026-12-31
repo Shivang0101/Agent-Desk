@@ -17,6 +17,9 @@ A wrong answer happens once, and everybody can see how all of this was tested.
 **Changed**
 
 - The crowd test can go on for as long as you like, and then kills every part of the server in turn.
+- When the queue is restarted, the work that was in it goes on within seconds. Before, those answers came ten minutes late.
+- The cost of the day is added up before every step of an agent. That got slower with every answer, until a busy server had little else to do. It takes 9 milliseconds now with 46,000
+  steps in a day, where it took 370 with 17,000.
 - Letting waiting work in could let in more than there was room for, when two workers looked at the same moment. It cannot now.
 
 **To update:** merge to `main`; the server follows by itself. The database only gets additions, so `desk back` works. Going back means that changes count at once again; the

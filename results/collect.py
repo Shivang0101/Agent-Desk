@@ -12,14 +12,15 @@ HERE = Path(__file__).parent
 PAGE = HERE.parent / "console/lib/results.json"
 
 
-def one(r: dict) -> dict:
+def one(kept: dict) -> dict:
     """A run of the crowd test, in the numbers that the page shows."""
+    r = kept["result"]
     never, paid = r["never happens"], r["payments"]
     closed = r.get("someone else's chat, room or job") or r["someone else's chat"]
     checks = r.get("checks", {}).get("changes", {})
     return {
         "people": r["people"],
-        "minutes": round(r["seconds"]["in all"] / 60),
+        "minutes": round(kept.get("asked for", {}).get("minutes") or r["seconds"]["in all"] / 60),
         "killed": [k.split(",")[0] for k in r["killed"]],
         "half": round(r["an answer"]["half"]),
         "19 of 20": round(r["an answer"]["19 of 20"]),
@@ -43,15 +44,11 @@ def collect() -> dict:
         x["runs"] = []
         for f in HERE.glob(f"{x['version']}-*.json"):
             kept = json.loads(f.read_text("utf-8"))
-            x["runs"] += kept.get("runs") or [one(kept["result"]) | {"slow": "slow" in f.name}]
+            x["runs"] += kept.get("runs") or [one(kept) | {"slow": "slow" in f.name}]
             if "recording" in kept and (
                 recording is None or len(kept["recording"]["rows"]) > len(recording["rows"])
             ):
-                recording = kept["recording"] | {
-                    "version": x["version"],
-                    "when": kept["when"],
-                    "run": one(kept["result"]),
-                }
+                recording = kept["recording"] | {"version": x["version"], "when": kept["when"], "run": one(kept)}
         x["runs"].sort(key=lambda r: (r.get("slow", False), r["people"], r.get("minutes", 0)))
     return {"rounds": rounds, "recording": recording}
 
