@@ -10,7 +10,14 @@ second list and say how it was shown.
 - **A crowd on the real server.** The crowd test below ran on a machine here, with the server's own setup and limits. The real server has had
   single visitors only, and its processor is another one.
 - **A crowd with a real AI.** The test's AI always answers after about two seconds. A free key would stop such a crowd within minutes.
-- **The pages of 0.10 in a real browser.** Every new page was pressed through by a script that has no screen. How they look on a phone was not seen.
+- **The company agents with a real AI.** What the eight may do, and what waits for a yes, is tested with scripted answers. How well Front Desk splits a request, Support writes, or
+  the checker notices a bad answer was not measured with a real model. What they are sent stayed under 6,000 tokens in the crowd test, and a free key takes about 8,000 a minute.
+- **GitHub for *Engineering*.** That each write asks is tested with a stand-in for GitHub's connector. A real one was not connected.
+- **Documents from real companies.** The reader was tested with small files made for it, and with broken and hostile ones. It cannot read scans.
+- **Documents found by their meaning.** Tested with made-up vectors, like the memories. Without a Gemini or OpenAI key, words are compared, so a question in other words than the
+  document's can miss.
+- **Holidays.** Leave counts Monday to Friday. Public holidays, half days and shifts are not known.
+- **The pages of 0.10 and 0.11 in a real browser.** Every new page was pressed through by a script that has no screen. How they look on a phone was not seen.
 - **Memories found by their meaning.** The search was tested with made-up vectors, not with Gemini's or OpenAI's. Without them, words are compared.
 - **Razorpay.** Tested against a stand-in written from their documentation, not with real test keys. That
   includes refunds and their webhooks.
@@ -49,7 +56,20 @@ second list and say how it was shown.
   The last two rows are for a B2ats v2 that used up its saved processor time: then it gets a fifth of its two processors. In every run nobody
   saw a word of another person, no question to the AI held the words of two people, no answer or task was lost, and each of 10 payments that
   were approved by two presses at once went out once.
-- **What the crowd found.** 200 people joining in one second filled the memory; so did a database that vanished while 200 people looked at their pages. An office
+- **A crowd that uses documents, tickets and leave (0.11).** The same setup with more work in it: a quarter asks *Front Desk*, which asks two more agents; the others ask *Knowledge*, *Support* or
+  *Scout*. Some ask for leave or an answer to a customer, and every yes is pressed twice at once.
+
+  | People | Questions to the AI | Answer: half within | 19 of 20 within | Most memory |
+  |---|---|---|---|---|
+  | 50 | 734 | 8 s | 20 s | 585 MB |
+  | 200, worker and database killed in the middle | 2,180 | 38 s | 127 s | 596 MB |
+
+  The worker asks the AI 24 things at a time, and with 200 people that is what they wait for. Nobody saw a word of another person: not in an own task, a reason for leave or a chat. Each payment, leave and answer
+  happened once, nothing was lost, and each of the 300 answers from a document named a page that was really read.
+- **What this crowd found.** The parts that Front Desk gives to others waited behind background work, the slowest for more than four minutes. They now count as conversation, and the slowest took 70 seconds.
+- **From 0.10 to 0.11, and back.** On a pretend server, with data, there and back and there again. Nothing was lost, documents and tickets included, and the site answered 17 seconds after
+  the switch began. The tests of 0.10 pass on the new tables; only the recorded tour differs, by one new field.
+- **What the crowd of 0.10 found.** 200 people joining in one second filled the memory; so did a database that vanished while 200 people looked at their pages. An office
   behind one address was stopped at the door. 50 people waited 21 seconds for an answer that now takes 6. All of it is fixed in 0.10.
 - **From 0.9.1 to 0.10, and back.** On a pretend server, with data, there and back and there again, with work and a payment at each stop. Nothing was
   lost, and the site answered again after 6 seconds in one try and 14 in another. The tests of 0.9.1 pass on the new tables.
