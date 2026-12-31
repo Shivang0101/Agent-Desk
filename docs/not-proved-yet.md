@@ -52,7 +52,7 @@ second list and say how it was shown.
 - **What the crowd found.** 200 people joining in one second filled the memory; so did a database that vanished while 200 people looked at their pages. An office
   behind one address was stopped at the door. 50 people waited 21 seconds for an answer that now takes 6. All of it is fixed in 0.10.
 - **From 0.9.1 to 0.10, and back.** On a pretend server, with data, there and back and there again, with work and a payment at each stop. Nothing was
-  lost, and the site answered again after 6 seconds. The tests of 0.9.1 pass on the new tables.
+  lost, and the site answered again after 6 seconds in one try and 14 in another. The tests of 0.9.1 pass on the new tables.
 - **Web search with a real key.** On the public server, *Scout* searched through Tavily three times. It found the newest versions of Python and
   Node.js with the right links, and once read the wrong date from the page.
 - **From 0.8 to 0.9, and back.** On a pretend server, with data. Everything was there each time.
