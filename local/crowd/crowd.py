@@ -712,7 +712,7 @@ async def main() -> int:
 
     # every payment is approved, by two presses at the same moment, once the jobs have come to theirs
     for p in with_job:
-        while p.job and time.time() - busy < 900:
+        while p.job and time.time() - busy - worked < 900:
             j = await p.call("GET", f"/v1/jobs/{p.job}")
             if j["plan"][1]["state"] == "failed" or await waits_for_yes(j):
                 break
@@ -786,7 +786,7 @@ async def main() -> int:
             lost.append(f"a step for {p.word} says {[s['result'][:60] for s in j['plan'][:3]]}")
 
     open_tasks = set(tasks)
-    while open_tasks and time.time() - busy < 1500:
+    while open_tasks and time.time() - busy - worked < 1500:
         for s in await greedy.call("GET", "/v1/sessions?limit=200"):
             if s["status"] in ("done", "failed", "cancelled"):
                 open_tasks.discard(s["id"])
