@@ -44,16 +44,46 @@ async def answer(request: Request) -> dict:
     finally:
         seen["now"] -= 1
     if body.get("response_format"):
-        return says('{"verdict": "allow", "reason": "an ordinary bill"}')
+        verdict = "fine" if "You check work of an AI agent" in text else "allow"
+        return says(json.dumps({"verdict": verdict, "reason": "nothing unusual"}))
+    me = (re.match(r"You are ([^,]+),", str(messages[0]["content"])) or ["", ""])[1]
     if messages[-1]["role"] == "user" and body.get("tools"):  # first a tool, then the answer, like most real work
         if m := re.search(r"pay (\d+) rupees", asked):
             return says("", "pay_vendor", {"payee": "Paper Co", "amount": int(m[1]), "purpose": f"Bill of {word}"})
         if "my manager" in asked:
             return says("", "ask_manager", {"request": f"A day off for {word}", "why": "There is a wedding"})
+        if me == "Front Desk":  # two parts, for two other agents
+            parts = [
+                ("Knowledge", "How many days of leave can move into the next year?"),
+                ("People", "How many days are left?"),
+            ]
+            tell = f" It is for {word}, round {m[1] if (m := re.search(r'round ([0-9]+)', asked)) else 0}."
+            return says("", "ask_team", {"parts": [{"agent": a, "message": q + tell} for a, q in parts]})
+        if me == "Knowledge":
+            return says("", "search_documents", {"question": "carry leave over into the next year"})
+        if me == "People":
+            if d := re.search(r"leave on (\d{4}-\d\d-\d\d)", asked):
+                return says(
+                    "",
+                    "request_leave",
+                    {"kind": "other", "first_day": d[1], "reason": f"Something private of {word}"},
+                )
+            return says("", "check_leave", {})
+        if me == "Support":
+            if n := re.search(
+                r"answer ticket (\d+)", asked
+            ):  # everybody can read a ticket, so no word goes into it
+                return says(
+                    "",
+                    "reply_to_ticket",
+                    {"number": int(n[1]), "text": "Hello, please send us one photo of the parcel."},
+                )
+            return says("", "list_tickets", {})
         if "remember" in asked:
             return says("", "remember", {"content": f"The word is {word}"})
         return says("", "read_list", {"list": "leads"})
-    return says(f"Done for {word}. " + "Here is what I found, in a few plain sentences. " * 6)
+    page = " It is written in [Leave policy, page 1]." if me in ("Front Desk", "Knowledge") else ""
+    return says(f"Done for {word}.{page} " + "Here is what I found, in a few plain sentences. " * 6)
 
 
 def says(text: str, tool: str = "", args: dict | None = None) -> dict:

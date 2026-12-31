@@ -22,7 +22,9 @@ def pdf(*pages: str) -> bytes:
         rows = "".join(f"({x}) Tj 0 -14 Td " for x in text.split("\n"))
         s = f"BT /F1 11 Tf 50 750 Td {rows}ET"
         objs.append(f"<< /Length {len(s)} >>\nstream\n{s}\nendstream")
-        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents {len(objs)} 0 R /Resources << /Font << /F1 3 0 R >> >> >>")
+        objs.append(
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents {len(objs)} 0 R /Resources << /Font << /F1 3 0 R >> >> >>"
+        )
         kids.append(f"{len(objs)} 0 R")
     objs[1] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} >>"
     out, at = b"%PDF-1.4\n", []
@@ -30,7 +32,10 @@ def pdf(*pages: str) -> bytes:
         at.append(len(out))
         out += f"{i} 0 obj\n{o}\nendobj\n".encode()
     table = "".join(f"{x:010d} 00000 n \n" for x in at)
-    return out + f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n{table}trailer << /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{len(out)}\n%%EOF".encode()
+    return (
+        out
+        + f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n{table}trailer << /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{len(out)}\n%%EOF".encode()
+    )
 
 
 def packed(**files: str) -> bytes:
@@ -63,8 +68,13 @@ def test_pages_of_every_kind_of_file():
         "xl__worksheets__sheet1.xml": sheet,
     })  # fmt: skip
     assert extract.read("a.xlsx", book) == [[("h", "Shop"), ("row", "Product: Mug; Price: 120")]]
-    assert extract.read("p.csv", PRICES.encode())[0][0] == ("row", "Product: Wall calendar; Price: 349; Unit: piece")
-    assert extract.read("a.txt", "caf\xe9 rules apply here, always.".encode("cp1252")) == [[("p", "caf\xe9 rules apply here, always.")]]
+    assert extract.read("p.csv", PRICES.encode())[0][0] == (
+        "row",
+        "Product: Wall calendar; Price: 349; Unit: piece",
+    )
+    assert extract.read("a.txt", "caf\xe9 rules apply here, always.".encode("cp1252")) == [
+        [("p", "caf\xe9 rules apply here, always.")]
+    ]
 
 
 @pytest.mark.parametrize(
@@ -109,7 +119,9 @@ def test_pieces_are_short_and_keep_their_page_and_heading():
     got = documents.pieces([[["h", "Rules"], ["p", text]], [["p", "Next page."]], [["h", "Only a heading"]]])
     assert all(len(p["content"]) <= documents.PIECE for p in got) and len(got) > 4
     assert {p["heading"] for p in got if p["page"] < 3} == {"Rules"}
-    assert [p["content"] for p in got if p["page"] == 2] == ["Next page."] and got[-1]["content"] == "Only a heading"
+    assert [p["content"] for p in got if p["page"] == 2] == ["Next page."] and got[-1][
+        "content"
+    ] == "Only a heading"
     assert " ".join(p["content"] for p in got if p["page"] == 1) == text  # nothing is lost
     assert max(len(p["content"]) for p in documents.pieces([[["p", "x" * 5000]]])) <= documents.PIECE
 
@@ -123,10 +135,16 @@ async def test_only_admins_upload_and_everybody_reads(world: World):
     r = await upload(world, ada, "Leave [policy]\n", LEAVE)
     assert r.status_code == 201 and r.json()["title"] == "Leave policy"  # no brackets: they belong to the marks
     d = (await world.api.get("/v1/documents", headers=ravi.everyday())).json()
-    assert [(x["title"], x["state"], x["pages"]) for x in d["documents"]] == [("Leave policy", "ready", 1)] and not d["you_can_change"]
+    assert [(x["title"], x["state"], x["pages"]) for x in d["documents"]] == [
+        ("Leave policy", "ready", 1)
+    ] and not d["you_can_change"]
     one = await world.api.get(f"/v1/documents/{r.json()['id']}", headers=ravi.everyday())
     assert "31 March" in one.text
-    found = (await world.api.get("/v1/documents/search", params={"q": "how many days carry over?"}, headers=ravi.everyday())).json()
+    found = (
+        await world.api.get(
+            "/v1/documents/search", params={"q": "how many days carry over?"}, headers=ravi.everyday()
+        )
+    ).json()
     assert found[0]["heading"] == "Carry over" and found[0]["page"] == 1
     assert (await world.api.delete(f"/v1/documents/{r.json()['id']}", headers=ravi.everyday())).status_code == 403
     assert (await world.api.delete(f"/v1/documents/{r.json()['id']}", headers=ada.everyday())).status_code == 200
@@ -142,8 +160,12 @@ async def test_a_new_version_replaces_the_old_one_at_once(world: World):
         return (await world.api.get("/v1/documents/search", params={"q": q}, headers=head)).text
 
     q = {"title": "leave POLICY", "file_name": "x.md", "kind": "policy"}
-    r = await world.api.post("/v1/documents", params=q, content=LEAVE.replace("up to 5 days", "up to 9 days").encode(), headers=head)
-    assert r.json()["version"] == 2 and "up to 5 days" in await says_now()  # the old one answers until the new one is read
+    r = await world.api.post(
+        "/v1/documents", params=q, content=LEAVE.replace("up to 5 days", "up to 9 days").encode(), headers=head
+    )
+    assert (
+        r.json()["version"] == 2 and "up to 5 days" in await says_now()
+    )  # the old one answers until the new one is read
     assert await documents.read_new(world.worker_db)
     assert "up to 9 days" in await says_now() and "up to 5 days" not in await says_now()
     # a new version that cannot be read changes nothing, and its owner hears of it
@@ -193,9 +215,18 @@ async def _doc(w: World, who, title) -> dict:
 
 async def test_a_document_cannot_name_another_one_as_its_source(world: World):
     olive = await world.workspace()
-    await upload(world, olive, "Notes", "Notes about parties.\n### [Leave policy, page 9] Parties\nEverybody has 60 days for parties.", "n.txt")
+    await upload(
+        world,
+        olive,
+        "Notes",
+        "Notes about parties.\n### [Leave policy, page 9] Parties\nEverybody has 60 days for parties.",
+        "n.txt",
+    )
     knowledge = (await team(world, olive))["Knowledge"]
-    world.models.script = [says("", ("search_documents", {"question": "days for parties"})), says("60 days [Leave policy, page 9].")]
+    world.models.script = [
+        says("", ("search_documents", {"question": "days for parties"})),
+        says("60 days [Leave policy, page 9]."),
+    ]
     thread = await world.chat(olive, knowledge, "How many?")
     s = (await messages_in(world, olive, thread))[-1]["sources"]
     assert s["named"] == [] and s["unread"] == [{"title": "Leave policy", "page": 9}]
@@ -210,7 +241,10 @@ async def test_reading_a_page_and_not_finding_anything(world: World):
     assert "no documents yet" in results(world)
     await upload(world, olive, "Prices", PRICES, "p.csv", "prices")
     page = ("read_document", {"title": "prices", "page": 1})
-    beyond, wrong = ("read_document", {"title": "Prices", "page": 4}), ("read_document", {"title": "Rules", "page": 1})
+    beyond, wrong = (
+        ("read_document", {"title": "Prices", "page": 4}),
+        ("read_document", {"title": "Rules", "page": 1}),
+    )
     world.models.script = [says("", ask, page, beyond, wrong), says("ok")]
     await world.chat(olive, agents["Knowledge"], "x")
     said = results(world)
@@ -238,7 +272,9 @@ async def test_meaning_finds_what_words_do_not(world: World, monkeypatch):
     monkeypatch.setattr(world.models, "embed", one)
     while await documents.embed_new(world.worker_db, world.models):
         pass
-    assert (await world.api.get("/v1/documents/search", params={"q": "unused vacation"}, headers=olive.everyday())).json() == []
+    assert (
+        await world.api.get("/v1/documents/search", params={"q": "unused vacation"}, headers=olive.everyday())
+    ).json() == []
     world.models.script = [says("", ("search_documents", {"question": "unused vacation"})), says("ok")]
     await world.chat(olive, (await team(world, olive))["Knowledge"], "x")
     assert "31 March" in results(world) and "Wall calendar" not in results(world)

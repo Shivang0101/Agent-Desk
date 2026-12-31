@@ -13,6 +13,7 @@ export default function Admin() {
   const audit = useGet<Row[]>("/v1/audit");
   const agents = useGet<Row[]>("/v1/agents");
   const slack = useGet<Row | null>("/guard/slack");
+  const leave = useGet<Row>("/v1/leave");
   const { busy, error, run } = useAction();
   const w = me.data?.workspace;
   const stopped = w?.status === "stopped";
@@ -45,6 +46,10 @@ export default function Admin() {
         {w && <Form key={w.name + w.daily_cost_limit_usd + w.timezone} submit="Save" busy={busy} onSave={(v) => run(async () => { await api("PATCH", "/v1/workspace", v); await me.reload(); })}
           fields={[{ name: "name", label: "Name", value: w.name }, { name: "daily_cost_limit_usd", label: "Most to spend on AI in a day (US dollars)", type: "number", step: "0.01", optional: true, value: w.daily_cost_limit_usd ?? "", hint: "Empty means the usual limit. You are told at 80 percent; agents stop when it is reached." },
             { name: "timezone", label: "Time zone", value: w.timezone, hint: "Daily and monthly limits start at midnight here." }]} />}
+      </Card>
+      <Card title="Leave">
+        {leave.data && <Form key={leave.data.balance.days} submit="Save" busy={busy} onSave={(v) => run(async () => { await api("PUT", "/guard/leave-days", v); await leave.reload(); })}
+          fields={[{ name: "days", label: "Holidays for everyone in a year (working days)", type: "number", step: "1", value: leave.data.balance.days, hint: "Agents and the page Leave count with it. Illness is not taken from it. The manager still decides, also when somebody asks for more." }]} />}
       </Card>
       <Card title="Slack">
         <p className="muted">{slack.data ? `Connected to ${slack.data.team_id}.` : "Not connected."}</p>

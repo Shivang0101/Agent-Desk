@@ -4,11 +4,12 @@
 
 What each person does is what a browser does for them: open the invitation, choose a password, load the pages, ask, look every
 second and a half while an answer is on its way, read for a moment, and ask again. Everyone comes at once, like on a Monday at
-nine, and from one address, like an office. Some ask for a payment, one starts a hundred tasks, and with --kill the worker
-and the database are killed in the middle.
+nine, and from one address, like an office. A quarter asks Front Desk, which asks two more agents; others ask about a document,
+the tickets or anything else. Some ask for a payment, for leave, or for the answer to a customer, one starts a hundred tasks,
+and with --kill the worker and the database are killed in the middle.
 
 At the end it looks for what must never happen: a word of one person in front of another, an answer that got lost, or a
-payment that went out twice. It prints one JSON object, and ends with an error if one of these did happen.
+payment, a request for leave or an answer to a customer that happened twice. It prints one JSON object, and ends with an error if one of these did happen.
 """
 
 import argparse
@@ -23,12 +24,14 @@ import subprocess
 import sys
 import time
 from collections import Counter
+from datetime import date, timedelta
 from pathlib import Path
 
 import httpx
 
 SITE = "https://localhost:8443"
 WORD = re.compile(r"\bw\d{4}x[0-9a-f]{8}\b")
+DECIDES = ("/guard/approvals", "/guard/payments", "/guard/leave")
 problems: Counter[str] = Counter()  # answers other than 2xx, and dropped connections
 waits: dict[str, list[float]] = {}
 leaks: list[str] = []
@@ -69,7 +72,12 @@ class Someone:
                 problems[type(e).__name__] += 1
                 continue
             took("a page's request", time.perf_counter() - t)
-            for w in set(WORD.findall(r.text)) - {self.word}:
+            shown = r.text
+            if (
+                not self.n
+            ):  # Olive decides about payments and leave, so she sees what those are for, and nothing more
+                shown = "" if path.startswith(DECIDES) else re.sub(r"Needs your decision: Pay [^\"]*", "", shown)
+            for w in set(WORD.findall(shown)) - {self.word}:
                 leaks.append(f"{method} {path} showed {w} to {self.word}")
             if r.status_code < 300:
                 return r.json()
@@ -151,7 +159,7 @@ class Someone:
         )
         took("opening the first pages", time.perf_counter() - t)
 
-    async def ask(self, agent: str, text: str, n: int, thread: str | None = None) -> str:
+    async def ask(self, agent: str, text: str, n: int, thread: str | None = None, page: bool = False) -> str:
         """Ask, and look until the answer is there. Returns the thread."""
         if not thread:
             thread = (await self.call("POST", "/v1/threads", {"agent_id": agent, "title": f"round {n}"}))["id"]
@@ -172,6 +180,8 @@ class Someone:
                 took("an answer", time.time() - sent)
                 if self.word not in said[-1]["content"]:
                     lost.append(f"{self.word} round {n}: {said[-1]['content'][:150]}")
+                if page and [s["title"] for s in (said[-1]["sources"] or {}).get("named", [])] != ["Leave policy"]:
+                    unnamed.append(f"{self.word} round {n}: {said[-1]['sources']}")
                 return thread
             if time.time() - sent > 600:
                 lost.append(f"{self.word} round {n}: nothing after ten minutes")
@@ -180,6 +190,44 @@ class Someone:
 
 starts: dict[str, float] = {}
 lost: list[str] = []
+unnamed: list[str] = []  # answers from a document whose page was not found again among what the agent read
+
+POLICY = """# Leave policy
+
+Everyone has 24 days of leave a year.
+
+## Carry over
+Up to 5 days can move into the next year. Use them until 31 March.
+"""
+
+
+async def furnish(olive: Someone) -> None:
+    """Documents, customers and tickets, as many as a small company has after some months."""
+    manual = "\n\n".join(
+        f"## Step {i}\n" + f"Machine {i} is cleaned on day {i % 28 + 1} by the team that used it last. " * 6
+        for i in range(600)
+    )
+    for title, text in (("Leave policy", POLICY), ("Manual of the machines", manual)):
+        r = await olive.http.post(
+            "/v1/documents",
+            params={"title": title, "file_name": "a.md", "kind": "policy"},
+            content=text.encode(),
+            headers={"authorization": f"Bearer {olive.token['console']}"},
+        )
+        r.raise_for_status()
+    ids = [
+        (await olive.call("POST", "/v1/customers", {"name": f"Customer {i}", "email": f"c{i}@example.com"}))["id"]
+        for i in range(40)
+    ]
+    for i in range(80):
+        body = {
+            "customer_id": ids[i % 40],
+            "subject": f"Broken parcel {i}",
+            "text": f"My parcel {i} came broken. " * 10,
+        }
+        await olive.call("POST", "/v1/tickets", body)
+    while any(d["state"] == "reading" for d in (await olive.call("GET", "/v1/documents"))["documents"]):
+        await asyncio.sleep(0.5)
 
 
 def memory() -> int:
@@ -211,6 +259,18 @@ def stopped(since: float) -> list[str]:
         check=True,
     )  # noqa: E501, S603
     return said.stdout.split()
+
+
+async def replies(olive: Someone) -> int:
+    """How many answers to customers are kept in the tickets that the crowd answers."""
+    got = await asyncio.gather(*(olive.call("GET", f"/v1/tickets/{n}") for n in range(1, 41)))
+    return sum(m["kind"] == "reply" for t in got for m in t["messages"])
+
+
+def free_day() -> str:
+    """A Wednesday in a month."""
+    d = date.today() + timedelta(days=30)  # noqa: DTZ011
+    return (d + timedelta(days=(2 - d.weekday()) % 7)).isoformat()
 
 
 async def main() -> int:
@@ -247,11 +307,12 @@ async def main() -> int:
         await olive.call(
             "PUT", "/guard/payments/limits", {"per_payment": 10_000, "daily": 1_000_000, "monthly": 1_000_000}
         )
+        await olive.call("POST", "/v1/agents/company-team", {})
+        await furnish(olive)
     waits.clear()
+    problems.clear()
     names = {x["name"]: x["id"] for x in await olive.call("GET", "/v1/agents")}
-    pages = {"Scout", "Writer", "Helper", "Ledger"}
-    for name in pages - set(names):
-        names[name] = (await olive.call("POST", f"/v1/agents/gallery/{name}"))["id"]
+    replies_before = await replies(olive)
     before = {p["id"] for p in (await olive.call("GET", "/guard/payments"))["payouts"]}
 
     stamp = secrets.token_hex(2)
@@ -296,12 +357,18 @@ async def main() -> int:
         return 1
 
     async def day(p: Someone) -> None:
-        agent = names[sorted(pages - {"Ledger"})[p.n % 3]]
-        thread = await p.ask(agent, "Please remember this." if p.n % 5 == 0 else "Please look something up.", 1)
+        name = ("Front Desk", "Knowledge", "Support", "Scout")[p.n % 4]
+        agent, page = names[name], name in ("Front Desk", "Knowledge")
+        await p.call("POST", "/v1/todos", {"title": f"A note of {p.word}", "assignee_id": p.id})
+        if p.n % 5 == 0:
+            await p.ask(names["Scout"], "Please remember this.", 0)
+        thread = await p.ask(agent, "Please look something up.", 1, None, page)
         for n in range(2, a.rounds + 1):
             await asyncio.sleep(a.think * random.uniform(0.5, 1.5))  # noqa: S311
-            thread = await p.ask(agent, "And then?", n, thread)
+            thread = await p.ask(agent, "And then?", n, thread, page)
         if p.n <= a.pay:
+            await p.ask(names["People"], f"I need leave on {free_day()}.", a.rounds + 2)
+            await p.ask(names["Support"], f"Please answer ticket {p.n}.", a.rounds + 3)
             await p.ask(names["Ledger"], f"Please pay {100 + p.n} rupees to Paper Co.", a.rounds + 1)
 
     async def flood(p: Someone) -> list[str]:
@@ -357,9 +424,6 @@ async def main() -> int:
         )
         return r.status_code
 
-    leaks[:] = [
-        x for x in leaks if olive.word not in x
-    ]  # Olive decides about payments, so she sees what they are for
     pressed = Counter([await x for x in asyncio.as_completed([press(x) for x in waiting for _ in range(2)])])
     paid = []
     while time.time() - t < 120:
@@ -367,8 +431,35 @@ async def main() -> int:
         if len(paid) >= len(waiting) and all(p["status"] in ("paid", "processed") for p in paid):
             break
         await asyncio.sleep(1)
-    leaks[:] = [x for x in leaks if olive.word not in x]
     purposes = Counter(json.dumps([p.get("amount_minor"), p.get("purpose")]) for p in paid)
+
+    # leave and answers to customers: two presses at the same moment again
+    asked_leave = [x for x in await olive.call("GET", "/guard/leave")]
+
+    async def approve(who: Someone, path: str, body: dict) -> int:
+        r = await who.http.post(path, json=body, headers={"authorization": f"Bearer {who.token['approvals']}"})
+        return r.status_code
+
+    leave_said = Counter(
+        await asyncio.gather(
+            *(
+                approve(olive, f"/guard/leave/{x['id']}", {"decision": "approve"})
+                for x in asked_leave
+                for _ in range(2)
+            )
+        )
+    )
+    reply_said: Counter[int] = Counter()
+    for p in crowd[: a.pay]:
+        for x in await p.call("GET", "/guard/approvals"):
+            if x["tool_name"] == "reply_to_ticket":
+                body = {"decision": "allow", "digest": x["digest"]}
+                reply_said += Counter(
+                    await asyncio.gather(*(approve(p, f"/guard/approvals/{x['id']}", body) for _ in range(2)))
+                )
+    t = time.time()
+    while time.time() - t < 60 and await replies(olive) - replies_before < reply_said[200]:
+        await asyncio.sleep(1)
 
     open_tasks = set(tasks)
     while open_tasks and time.time() - busy < 1500:
@@ -396,9 +487,13 @@ async def main() -> int:
             "/guard/approvals",
             "/guard/approvals?status=answered",
             "/v1/lists",
+            "/v1/todos?whose=all",
+            "/v1/leave",
+            "/v1/tickets",
+            "/v1/customers",
+            "/guard/leave",
         ):
-            if p is not olive:
-                await p.call("GET", path)
+            await p.call("GET", path)
         other = random.choice([x for x in crowd if x is not p and x.threads])  # noqa: S311
         for path in (f"/v1/threads/{other.threads[0]}/messages",):
             r = await p.http.get(path, headers={"authorization": f"Bearer {p.token['console']}"})
@@ -423,9 +518,12 @@ async def main() -> int:
         "killed": killed,
         "tried again": dict(problems),
         "payments": {"asked": len(waiting), "presses": dict(pressed), "paid": len(paid), "paid twice": sum(n - 1 for n in purposes.values())},
+        "leave": {"asked": len(asked_leave), "presses": dict(leave_said)},
+        "answers to customers": {"presses": dict(reply_said), "kept": await replies(olive) - replies_before},
+        "answers that name their page": {"asked": sum(1 for p in crowd if p.n % 4 < 2) * a.rounds, "without": len(unnamed)},
         "someone else's chat": {"tried": tried, "refused": refused},
         "never happens": {"leaks to a person": len(leaks), "two people in one AI question": ai["mixed_count"], "answers lost": len(lost), "tasks lost": len(open_tasks)},
-        "examples": {"leaks": leaks[:3], "lost": lost[:5], "mixed": ai["mixed"][:3]},
+        "examples": {"leaks": leaks[:3], "lost": lost[:5], "mixed": ai["mixed"][:3], "no page": unnamed[:3]},
     }  # fmt: skip
     print(json.dumps(out, indent=1, ensure_ascii=False))
     bad = (
@@ -436,6 +534,9 @@ async def main() -> int:
         or open_tasks
         or len(paid) != len(waiting)
         or refused != tried
+        or unnamed
+        or leave_said[200] != len(asked_leave)
+        or await replies(olive) - replies_before != reply_said[200]
     )
     return 1 if bad else 0
 

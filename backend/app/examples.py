@@ -17,18 +17,23 @@ from app.db import Tx
 
 def gallery() -> list[dict[str, Any]]:
     team = load("gallery.yaml")["agents"]
-    return [a for a in team if a.get("company")] + load("examples.yaml")["agents"] + [a for a in team if not a.get("company")]
+    return (
+        [a for a in team if a.get("company")]
+        + load("examples.yaml")["agents"]
+        + [a for a in team if not a.get("company")]
+    )
 
 
 async def _agent(tx: Tx, tenant: UUID, member: UUID, a: dict[str, Any]) -> UUID | None:
     aid = await tx.value(
-        "INSERT INTO agents (tenant_id, owner_member_id, name, instructions, about, visibility) VALUES (:t, :m, :n, :i, :d, 'workspace') "
+        "INSERT INTO agents (tenant_id, owner_member_id, name, instructions, about, visibility, max_concurrency) VALUES (:t, :m, :n, :i, :d, 'workspace', :c) "
         "ON CONFLICT DO NOTHING RETURNING id",
         t=tenant,
         m=member,
         n=a["name"],
         i=a["instructions"],
         d=a.get("does", ""),
+        c=24 if a.get("company") else 10,  # everybody asks these; the fair turn is between people
     )
     if not aid:
         return None

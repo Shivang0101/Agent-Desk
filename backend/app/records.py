@@ -90,7 +90,9 @@ async def person(tx: Tx, name: str, me: UUID) -> Row:
         who = "; ".join(f"{r['display_name']} ({r['team'] or 'no team'})" for r in hits[:6])
         raise RecordProblem(f"'{asked[:60]}' can be {len(hits)} people: {who}. Say which one")
     near = [r["display_name"] for r in rows if low[:3] and low[:3] in r["display_name"].lower()][:5]
-    raise RecordProblem(f"nobody here is called '{asked[:60]}'" + (f". Did you mean {' or '.join(near)}?" if near else ""), 404)
+    raise RecordProblem(
+        f"nobody here is called '{asked[:60]}'" + (f". Did you mean {' or '.join(near)}?" if near else ""), 404
+    )
 
 
 async def member(tx: Tx, member_id: UUID | None) -> UUID | None:
@@ -115,7 +117,8 @@ async def find_customers(tx: Tx, about: str = "", stage: str | None = None, most
     if stage:
         one_of(stage, STAGES, "stage")
     return await tx.all(
-        CUSTOMER + "WHERE (CAST(:s AS text) IS NULL OR c.stage = :s) AND (:q = '%%' OR c.name ILIKE :q OR c.company ILIKE :q OR c.email ILIKE :q "
+        CUSTOMER
+        + "WHERE (CAST(:s AS text) IS NULL OR c.stage = :s) AND (:q = '%%' OR c.name ILIKE :q OR c.company ILIKE :q OR c.email ILIKE :q "
         "OR c.phone ILIKE :q OR c.notes ILIKE :q) ORDER BY c.updated_at DESC, c.id LIMIT :n",
         s=stage,
         q=_like(about),
@@ -126,14 +129,21 @@ async def find_customers(tx: Tx, about: str = "", stage: str | None = None, most
 async def customer(tx: Tx, which: Any) -> Row:
     """By id, by mail address, or by a name that only one has."""
     text = str(which).strip()
-    row = await tx.one(CUSTOMER + "WHERE c.id::text = :i OR (c.email <> '' AND lower(c.email) = lower(:i))", i=text)
+    row = await tx.one(
+        CUSTOMER + "WHERE c.id::text = :i OR (c.email <> '' AND lower(c.email) = lower(:i))", i=text
+    )
     if row:
         return row
-    rows = await tx.all(CUSTOMER + "WHERE lower(c.name) = lower(:n) OR lower(c.company) = lower(:n) LIMIT 5", n=text)
+    rows = await tx.all(
+        CUSTOMER + "WHERE lower(c.name) = lower(:n) OR lower(c.company) = lower(:n) LIMIT 5", n=text
+    )
     if len(rows) == 1:
         return rows[0]
     if rows:
-        raise RecordProblem("several customers have that name: " + "; ".join(f"{r['name']} ({r['email'] or r['id']})" for r in rows))
+        raise RecordProblem(
+            "several customers have that name: "
+            + "; ".join(f"{r['name']} ({r['email'] or r['id']})" for r in rows)
+        )
     raise RecordProblem("there is no such customer; look with other words, or save them first", 404)
 
 
@@ -155,7 +165,9 @@ def _customer_values(d: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-async def save_customer(tx: Tx, by: Actor, data: dict[str, Any], row_id: UUID | None = None, new_id: UUID | None = None) -> tuple[Row, bool]:
+async def save_customer(
+    tx: Tx, by: Actor, data: dict[str, Any], row_id: UUID | None = None, new_id: UUID | None = None
+) -> tuple[Row, bool]:
     """(the customer, whether it is new). Only what is given is changed."""
     v = _customer_values(data)
     if "owner_id" in data:
@@ -208,12 +220,15 @@ TICKET = (
 )
 
 
-async def list_tickets(tx: Tx, status: str | None = None, about: str = "", assignee: UUID | None = None, most: int = 100) -> list[Row]:
+async def list_tickets(
+    tx: Tx, status: str | None = None, about: str = "", assignee: UUID | None = None, most: int = 100
+) -> list[Row]:
     """Open work first: what waits for us longest is on top."""
     if status and status != "not solved":
         one_of(status, STATUSES, "status")
     return await tx.all(
-        TICKET + "WHERE (CAST(:s AS text) IS NULL OR t.status = :s OR (:s = 'not solved' AND t.status <> 'solved')) "
+        TICKET
+        + "WHERE (CAST(:s AS text) IS NULL OR t.status = :s OR (:s = 'not solved' AND t.status <> 'solved')) "
         "AND (CAST(:a AS uuid) IS NULL OR t.assignee_id = :a) AND (:q = '%%' OR t.subject ILIKE :q OR c.name ILIKE :q OR t.number::text = :w "
         "OR EXISTS (SELECT 1 FROM ticket_messages x WHERE x.ticket_id = t.id AND x.text ILIKE :q)) "
         "ORDER BY t.status = 'solved', t.status = 'waiting', t.priority = 'low', t.priority = 'normal', "
@@ -262,7 +277,14 @@ async def _write(tx: Tx, by: Actor, ticket_id: UUID, kind: str, text: str, new_i
 
 
 async def open_ticket(
-    tx: Tx, by: Actor, who: Any, subject: str, text: str, priority: str = "normal", request_id: UUID | None = None, new_id: UUID | None = None
+    tx: Tx,
+    by: Actor,
+    who: Any,
+    subject: str,
+    text: str,
+    priority: str = "normal",
+    request_id: UUID | None = None,
+    new_id: UUID | None = None,
 ) -> Row:
     c, subject = await customer(tx, who), line(subject, 200, "the subject")
     if not subject or not str(text).strip():
@@ -297,16 +319,26 @@ async def change_ticket(tx: Tx, by: Actor, number: int, change: dict[str, Any]) 
     t, said, v = await ticket(tx, number, lock=True), [], {}
     if (s := change.get("status")) and one_of(s, STATUSES, "status") != t["status"]:
         v["status"] = s
-        said.append({"open": "opened it again", "waiting": "is waiting for the customer", "solved": "marked it as solved"}[s])
+        said.append(
+            {"open": "opened it again", "waiting": "is waiting for the customer", "solved": "marked it as solved"}[
+                s
+            ]
+        )
     if (p := change.get("priority")) and one_of(p, PRIORITIES, "priority") != t["priority"]:
         v["priority"] = p
         said.append(f"set the priority to {p}")
     if "assignee_id" in change and change["assignee_id"] != t["assignee_id"]:
         v["assignee_id"] = await member(tx, change["assignee_id"])
-        name = await tx.value("SELECT display_name FROM members WHERE id = :m", m=v["assignee_id"]) if v["assignee_id"] else "nobody"
+        name = (
+            await tx.value("SELECT display_name FROM members WHERE id = :m", m=v["assignee_id"])
+            if v["assignee_id"]
+            else "nobody"
+        )
         said.append(f"gave it to {name}")
     if "request_id" in change and change["request_id"] != t["request_id"]:
-        if change["request_id"] and not await tx.value("SELECT 1 FROM payment_requests WHERE id = :r", r=change["request_id"]):
+        if change["request_id"] and not await tx.value(
+            "SELECT 1 FROM payment_requests WHERE id = :r", r=change["request_id"]
+        ):
             raise RecordProblem("there is no such payment request", 404)
         v["request_id"] = change["request_id"]
         said.append("tied a payment to it" if v["request_id"] else "took the payment off it")
@@ -352,11 +384,14 @@ async def today(tx: Tx, tenant_id: UUID) -> date:
     return await tx.value("SELECT (now() AT TIME ZONE timezone)::date FROM tenants WHERE id = :t", t=tenant_id)
 
 
-async def list_todos(tx: Tx, by: Actor, whose: UUID | None = None, state: str | None = None, most: int = 200) -> list[Row]:
+async def list_todos(
+    tx: Tx, by: Actor, whose: UUID | None = None, state: str | None = None, most: int = 200
+) -> list[Row]:
     if state and state != "not done":
         one_of(state, TODO_STATES, "state")
     return await tx.all(
-        TODO + f"WHERE {SEEN} AND (CAST(:w AS uuid) IS NULL OR d.assignee_id = :w) AND (CAST(:s AS text) IS NULL OR d.state = :s "
+        TODO
+        + f"WHERE {SEEN} AND (CAST(:w AS uuid) IS NULL OR d.assignee_id = :w) AND (CAST(:s AS text) IS NULL OR d.state = :s "
         "OR (:s = 'not done' AND d.state <> 'done')) ORDER BY d.state = 'done', d.due NULLS LAST, d.created_at DESC LIMIT :n",
         me=by.member_id,
         w=whose,
@@ -367,13 +402,20 @@ async def list_todos(tx: Tx, by: Actor, whose: UUID | None = None, state: str | 
 
 
 async def todo(tx: Tx, by: Actor, todo_id: Any) -> Row:
-    row = await tx.one(TODO + f"WHERE d.id::text = :i AND {SEEN}", i=str(todo_id), me=by.member_id, today=await today(tx, by.tenant_id))
+    row = await tx.one(
+        TODO + f"WHERE d.id::text = :i AND {SEEN}",
+        i=str(todo_id),
+        me=by.member_id,
+        today=await today(tx, by.tenant_id),
+    )
     if not row:
         raise RecordProblem("there is no such task", 404)
     return row
 
 
-async def add_todo(tx: Tx, by: Actor, title: str, notes: str, assignee: UUID | None, due: date | None, new_id: UUID | None = None) -> tuple[Row, bool]:
+async def add_todo(
+    tx: Tx, by: Actor, title: str, notes: str, assignee: UUID | None, due: date | None, new_id: UUID | None = None
+) -> tuple[Row, bool]:
     """(the task, whether it is new). A task for oneself is private; one for a colleague is seen by the company."""
     title = line(title, 200, "the task")
     if not title:
@@ -401,7 +443,9 @@ async def change_todo(tx: Tx, by: Actor, todo_id: Any, change: dict[str, Any], a
     """Whoever has a task or gave it can change it, and so can an admin."""
     d = await todo(tx, by, todo_id)
     if by.member_id not in (d["assignee_id"], d["given_by"]) and d["assignee_id"] is not None and not admin:
-        raise RecordProblem(f"this is a task of {d['assignee'] or 'someone else'}; only they, or who gave it, can change it", 403)
+        raise RecordProblem(
+            f"this is a task of {d['assignee'] or 'someone else'}; only they, or who gave it, can change it", 403
+        )
     v: dict[str, Any] = {}
     if "title" in change:
         v["title"] = line(change["title"], 200, "the task")
@@ -446,11 +490,21 @@ async def leave_left(tx: Tx, member_id: UUID, tenant_id: UUID, year: int) -> dic
     )
     n = {"approved": 0, "waiting": 0}
     for r in rows:  # a holiday over New Year counts in both years, each with its own days
-        n[r["state"]] += working_days(max(r["first_day"], date(year, 1, 1)), min(r["last_day"], date(year, 12, 31)))
-    return {"year": year, "days": most, "taken": n["approved"], "waiting": n["waiting"], "left": most - n["approved"] - n["waiting"]}
+        n[r["state"]] += working_days(
+            max(r["first_day"], date(year, 1, 1)), min(r["last_day"], date(year, 12, 31))
+        )
+    return {
+        "year": year,
+        "days": most,
+        "taken": n["approved"],
+        "waiting": n["waiting"],
+        "left": most - n["approved"] - n["waiting"],
+    }
 
 
-async def ask_leave(tx: Tx, by: Actor, kind: str, first: date, last: date, reason: str, new_id: UUID | None = None) -> tuple[Row, bool]:
+async def ask_leave(
+    tx: Tx, by: Actor, kind: str, first: date, last: date, reason: str, new_id: UUID | None = None
+) -> tuple[Row, bool]:
     one_of(kind, LEAVE_KINDS, "kind")
     if last < first:
         raise RecordProblem("the last day is before the first")
@@ -463,7 +517,9 @@ async def ask_leave(tx: Tx, by: Actor, kind: str, first: date, last: date, reaso
     if not days:
         raise RecordProblem("these days are a weekend already")
     rid = new_id or uuid4()
-    await tx.run("SELECT pg_advisory_xact_lock(hashtext('leave'), hashtext(:m))", m=str(by.member_id))  # two presses at once
+    await tx.run(
+        "SELECT pg_advisory_xact_lock(hashtext('leave'), hashtext(:m))", m=str(by.member_id)
+    )  # two presses at once
     if row := await tx.one("SELECT * FROM leave_requests WHERE id = :i", i=rid):
         return row, False
     other = await tx.one(
@@ -473,7 +529,10 @@ async def ask_leave(tx: Tx, by: Actor, kind: str, first: date, last: date, reaso
         b=last,
     )
     if other:
-        raise RecordProblem(f"there is leave in these days already: {other['first_day']} to {other['last_day']} ({other['state']})", 409)
+        raise RecordProblem(
+            f"there is leave in these days already: {other['first_day']} to {other['last_day']} ({other['state']})",
+            409,
+        )
     row = await tx.one(
         "INSERT INTO leave_requests (id, tenant_id, member_id, kind, first_day, last_day, days, reason, agent_id) VALUES (:i, :t, :m, :k, :a, :b, :d, :r, :ag) "
         "RETURNING *",

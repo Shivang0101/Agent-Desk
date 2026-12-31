@@ -15,7 +15,7 @@ export default function Leave() {
     <Page title="Leave" sub="Your manager decides, or the stand-in while they are away. Colleagues see the days and never the reason.">
       <Err error={page.error ?? error} />
       {!p && !page.error && <Loading />}
-      <LeaveToDecide />
+      <LeaveToDecide onDone={page.reload} />
       {p && (
         <div className="grid wide">
           <Card title={`Your days in ${p.balance.year}`}>

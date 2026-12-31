@@ -91,8 +91,17 @@ async def furnished(w: World) -> tuple:
     )
     todo = await w.api.post("/v1/todos", headers=ev, json={"title": "secret plans"})
     first = str(date.today() + timedelta(weeks=3))
-    leave = await w.api.post("/v1/leave", headers=ev, json={"first_day": first, "last_day": str(date.today() + timedelta(weeks=3, days=4))})
-    doc = await w.api.post("/v1/documents", headers=ev, params={"title": "secret plans", "file_name": "a.md"}, content=b"# b1b2b3\n\nsecret plans")
+    leave = await w.api.post(
+        "/v1/leave",
+        headers=ev,
+        json={"first_day": first, "last_day": str(date.today() + timedelta(weeks=3, days=4))},
+    )
+    doc = await w.api.post(
+        "/v1/documents",
+        headers=ev,
+        params={"title": "secret plans", "file_name": "a.md"},
+        content=b"# b1b2b3\n\nsecret plans",
+    )
     assert await documents.read_new(w.worker_db)
     [payee] = [str(r["id"]) for r in await w.rows("SELECT id FROM payees WHERE tenant_id = :t", **t)]
     [limit] = [str(r["id"]) for r in await w.rows("SELECT id FROM payment_limits WHERE tenant_id = :t", **t)]

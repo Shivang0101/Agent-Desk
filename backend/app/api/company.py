@@ -57,7 +57,9 @@ async def upload(
     if not data:
         raise HTTPException(422, "This file is empty.")
     if len(data) > documents.LARGEST:
-        raise HTTPException(413, f"A file can have {documents.LARGEST // 1_000_000} MB at most. Upload it in parts.")
+        raise HTTPException(
+            413, f"A file can have {documents.LARGEST // 1_000_000} MB at most. Upload it in parts."
+        )
     if await tx.value("SELECT count(*) FROM documents WHERE lower(title) <> lower(:t)", t=name) >= documents.MOST:
         raise HTTPException(409, f"There are {documents.MOST} documents already. Delete some first.")
     d = await tx.one(
@@ -89,7 +91,14 @@ async def search_documents(tx: Tr, who: Who, q: str = Query(min_length=2, max_le
     """What an agent would find with these words. By words only: the api has no key for an AI."""
     rows = await documents.find(tx, q)
     return [
-        {"document_id": r["document_id"], "title": r["title"], "page": r["page"], "heading": r["heading"], "text": r["content"]} for r in rows[:8]
+        {
+            "document_id": r["document_id"],
+            "title": r["title"],
+            "page": r["page"],
+            "heading": r["heading"],
+            "text": r["content"],
+        }
+        for r in rows[:8]
     ]
 
 
@@ -97,12 +106,14 @@ async def search_documents(tx: Tr, who: Who, q: str = Query(min_length=2, max_le
 async def get_document(document_id: UUID, tx: Tr, who: Who) -> dict[str, Any]:
     """The text as agents read it, page by page."""
     d = await tx.one(
-        "SELECT id, title, kind, file_name, version, pages, state, problem, updated_at FROM documents WHERE id = :d", d=document_id
+        "SELECT id, title, kind, file_name, version, pages, state, problem, updated_at FROM documents WHERE id = :d",
+        d=document_id,
     )
     if not d:
         raise HTTPException(404, "there is no such document")
     rows = await tx.all(
-        "SELECT page, heading, content FROM document_pieces WHERE document_id = :d ORDER BY seq LIMIT 3000", d=document_id
+        "SELECT page, heading, content FROM document_pieces WHERE document_id = :d ORDER BY seq LIMIT 3000",
+        d=document_id,
     )
     return {**d, "pieces": rows}
 
@@ -147,7 +158,8 @@ async def add_customer(b: CustomerIn, tx: Tr, who: Who) -> Row:
 async def get_customer(customer_id: UUID, tx: Tr, who: Who) -> dict[str, Any]:
     c = await records.customer(tx, customer_id)
     tickets = await tx.all(
-        "SELECT number, subject, status, updated_at FROM tickets WHERE customer_id = :c ORDER BY updated_at DESC LIMIT 50", c=customer_id
+        "SELECT number, subject, status, updated_at FROM tickets WHERE customer_id = :c ORDER BY updated_at DESC LIMIT 50",
+        c=customer_id,
     )
     offers = await tx.all(
         "SELECT d.percent::float AS percent, d.what, d.why, d.until, m.display_name AS decided_by, d.created_at FROM discounts d "
@@ -204,7 +216,9 @@ async def list_tickets(
     status: Literal["open", "waiting", "solved"] | None = None,
     mine: bool = False,
 ) -> list[Row]:
-    return await records.list_tickets(tx, status or (None if q else "not solved"), q, who.member_id if mine else None)
+    return await records.list_tickets(
+        tx, status or (None if q else "not solved"), q, who.member_id if mine else None
+    )
 
 
 @router.post("/tickets", status_code=201)
@@ -217,7 +231,8 @@ async def add_ticket(b: TicketIn, tx: Tr, who: Who) -> Row:
 async def get_ticket(number: int, tx: Tr, who: Who) -> dict[str, Any]:
     t = await records.ticket(tx, number)
     offers = await tx.all(
-        "SELECT percent::float AS percent, what, until FROM discounts WHERE customer_id = :c AND until >= current_date", c=t["customer_id"]
+        "SELECT percent::float AS percent, what, until FROM discounts WHERE customer_id = :c AND until >= current_date",
+        c=t["customer_id"],
     )
     return {**t, "messages": await records.ticket_messages(tx, t["id"]), "discounts": offers}
 
@@ -244,7 +259,9 @@ async def mark_sent(number: int, message_id: UUID, tx: Tr, who: Who) -> dict[str
     need(who, "member")
     t = await records.ticket(tx, number)
     n = await tx.run(
-        "UPDATE ticket_messages SET sent_at = coalesce(sent_at, now()) WHERE id = :i AND ticket_id = :t AND kind = 'reply'", i=message_id, t=t["id"]
+        "UPDATE ticket_messages SET sent_at = coalesce(sent_at, now()) WHERE id = :i AND ticket_id = :t AND kind = 'reply'",
+        i=message_id,
+        t=t["id"],
     )
     if not n:
         raise HTTPException(404, "there is no such reply")
@@ -275,9 +292,17 @@ class TodoPatch(BaseModel):
 
 
 @router.get("/todos")
-async def list_todos(tx: Tr, who: Who, whose: Literal["mine", "given", "all"] = "mine", done: bool = False) -> list[Row]:
-    rows = await records.list_todos(tx, _by(who), who.member_id if whose == "mine" else None, "done" if done else "not done")
-    return [r for r in rows if whose != "given" or (r["given_by"] == who.member_id and r["assignee_id"] != who.member_id)]
+async def list_todos(
+    tx: Tr, who: Who, whose: Literal["mine", "given", "all"] = "mine", done: bool = False
+) -> list[Row]:
+    rows = await records.list_todos(
+        tx, _by(who), who.member_id if whose == "mine" else None, "done" if done else "not done"
+    )
+    return [
+        r
+        for r in rows
+        if whose != "given" or (r["given_by"] == who.member_id and r["assignee_id"] != who.member_id)
+    ]
 
 
 @router.post("/todos", status_code=201)
@@ -293,7 +318,9 @@ async def add_todo(b: TodoIn, tx: Tr, who: Who) -> Row:
 async def change_todo(todo_id: UUID, b: TodoPatch, tx: Tr, who: Who) -> Row:
     need(who, "member")
     before = await records.todo(tx, _by(who), todo_id)
-    change = {k: v for k, v in b.model_dump(exclude_unset=True).items() if v is not None or k in ("assignee_id", "due")}
+    change = {
+        k: v for k, v in b.model_dump(exclude_unset=True).items() if v is not None or k in ("assignee_id", "due")
+    }
     d = await records.change_todo(tx, _by(who), todo_id, change, admin=who.at_least("admin"))
     if d["assignee_id"] not in (None, who.member_id, before["assignee_id"]):
         await _tell(tx, who, d["assignee_id"], f"gave you a task: {d['title']}")
@@ -334,7 +361,12 @@ async def my_leave(tx: Tr, who: Who) -> dict[str, Any]:
         a=now,
         b=now + timedelta(days=60),
     )
-    return {"today": now, "balance": await records.leave_left(tx, who.member_id, who.tenant_id, now.year), "mine": mine, "away": away}
+    return {
+        "today": now,
+        "balance": await records.leave_left(tx, who.member_id, who.tenant_id, now.year),
+        "mine": mine,
+        "away": away,
+    }
 
 
 @router.post("/leave", status_code=201)
@@ -343,7 +375,10 @@ async def ask_leave(b: LeaveIn, tx: Tr, who: Who) -> Row:
     row, new = await records.ask_leave(tx, _by(who), b.kind, b.first_day, b.last_day, b.reason)
     if new:
         me = await tx.value("SELECT display_name FROM members WHERE id = :m", m=who.member_id)
-        await tx.run("SELECT ask_deciders(:w)", w=f"{me} asks for leave, {b.first_day} to {b.last_day}. You decide on the page Approvals.")
+        await tx.run(
+            "SELECT ask_deciders(:w)",
+            w=f"{me} asks for leave, {b.first_day} to {b.last_day}. You decide on the page Approvals.",
+        )
     return row
 
 
@@ -358,7 +393,10 @@ async def cancel_leave(leave_id: UUID, tx: Tr, who: Who) -> dict[str, bool]:
     await tx.run("UPDATE leave_requests SET state = 'cancelled' WHERE id = :i", i=leave_id)
     if row["state"] == "approved":
         me = await tx.value("SELECT display_name FROM members WHERE id = :m", m=who.member_id)
-        await tx.run("SELECT ask_deciders(:w)", w=f"{me} took approved leave back: it ended before {row['last_day']} or did not start.")
+        await tx.run(
+            "SELECT ask_deciders(:w)",
+            w=f"{me} took approved leave back: it ended before {row['last_day']} or did not start.",
+        )
     return {"ok": True}
 
 

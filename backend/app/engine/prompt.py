@@ -20,7 +20,9 @@ def about_person(name: str, memories: list[Row]) -> str:
     )
 
 
-async def system_prompt(tx: Tx, sess: Row, agent: Row, memories: list[Row] | None = None, *, team: bool = False) -> str:
+async def system_prompt(
+    tx: Tx, sess: Row, agent: Row, memories: list[Row] | None = None, *, team: bool = False
+) -> str:
     """Kept free of anything that changes from call to call (such as the time), so providers can reuse
     the unchanged start of the conversation. Times are written on the messages instead."""
     workspace = await tx.value("SELECT name FROM tenants WHERE id = :t", t=sess["tenant_id"])
@@ -88,7 +90,9 @@ def offered(sess: Row, specs: list[ToolSpec], max_depth: int) -> list[ToolSpec]:
     hidden: set[str] = set()
     if sess["kind"] == "subagent":
         hidden |= {"ask_agent", "start_task", "notify_human", "save_skill", "remember"}
-        if not sess["options"].get("asked_by"):  # another agent has its own job, which can include asking the manager
+        if not sess["options"].get(
+            "asked_by"
+        ):  # another agent has its own job, which can include asking the manager
             hidden.add("ask_manager")
     if sess["depth"] >= max_depth:
         hidden.add("split_work")

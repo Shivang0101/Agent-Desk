@@ -86,14 +86,44 @@ sends there ("Ask their manager"). Who answers is looked up when the question is
 `0008_company.sql`): the manager, the stand-in while the manager is away, then any admin. So a waiting question moves by itself when a manager goes
 on holiday. Nobody decides for themselves, except an owner who is alone. The one who answers sees the question and not the conversation behind it.
 
+## An answer from a document
+
+1. An admin uploads a file. The api saves the bytes and answers at once; the worker reads them (`app/extract.py`) in a program of its own that gets no keys, 400 MB
+   and 30 seconds. A file made to break the reader breaks only that.
+2. The text is cut into pieces of up to 900 characters, each with its page and heading, and all of them take the place of the old version in one step. Until then the old one answers.
+3. `search_documents` looks for words, and for meaning as well when a Gemini or OpenAI key is there. Each piece comes with a name such as `[Leave policy, page 2]`.
+4. When an answer names a page, the worker looks up whether this work, or an agent it asked, was really given that page. If it was, the name is a link. If not, the answer says so.
+
+Everyone in the company can read every document, so do not upload what only some may know.
+
+## Customers, tickets, tasks and leave
+
+The rules for them stand once, in `app/records.py`. The pages use them through the api, and agents through tools that run in the guard (`app/guard/desk.py`). An agent gets these
+tools only when its limits name them. Three things are also kept by Postgres (`0009_records.sql`), so a mistake in the code cannot skip them: an agent's answer to a customer
+and a discount need an approval that allows exactly them, and only the guard can approve leave.
+
+Leave goes to the manager, or the stand-in. While somebody is on approved leave, they count as away, so what waits for them moves on by itself.
+
+## One request, several agents
+
+*Front Desk* has the tool `ask_team`. Each part becomes a piece of work of its own, for another agent, with that agent's limits and tools; Front Desk waits until all have answered. One request can
+be split into six parts, passed on three times and handed out twenty times in an hour, so agents cannot send each other round in circles. Nothing gets easier by asking a colleague: what any of them
+read counts for all, so when Knowledge opened a page from outside, Front Desk has to ask before it sends something to a new site.
+
+## What the checker does
+
+Before a person sees an answer to a customer, a message, a discount, a refund or a change in GitHub, a second model reads it with the ticket and says "fine", "look again" or "wrong", and why
+(`advise` in `app/guard/reviewer.py`). It can neither approve nor refuse, and when it fails, the request says that nobody checked. Next to it stands a check without an AI: a percentage or a refund that the
+text promises is compared with what was approved.
+
 ## One action, from "may I?" to done
 
 Tools that touch the outside world run in the guard. For each one the worker makes two calls.
 
 **`/internal/decide`**: the guard works out one answer, from strongest rule to weakest.
 
-1. Built-in rules: some things are never done, and payments always ask a person. The agent's own limits stand here too:
-   a tool or a site outside them is refused.
+1. Built-in rules: some things are never done, and payments, answers to customers, discounts and tasks for others always ask a person. The agent's own
+   limits stand here too: a tool or a site outside them is refused, and what they say must be asked is asked.
 2. Locked workspace rules, which nobody can loosen.
 3. The person's own rules, and what they allowed earlier.
 4. Ordinary workspace rules.

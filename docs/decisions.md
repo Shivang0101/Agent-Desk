@@ -51,6 +51,23 @@ An admin runs the workspace and still cannot open a colleague's conversation. Pe
 looking on, and an assistant that knows them is only useful if they tell it things. *Instead:* admins read everything, as in many company tools. *Cost:* an
 admin who looks into a problem sees that something happened, not what was said, and has to ask the person.
 
+### Documents are cut up in our own database
+Words first, meaning when there is a key, and both lists put together by rank. *Instead:* a search service, or sending whole files to a model that takes them. The first is one more thing to run in 1 GB, and
+the second costs the whole file for each question and works with some providers only. *Cost:* tables and pictures lose their layout, and scans cannot be read.
+
+### A page name is checked, not trusted
+Models invent sources that look right. What was read is in the events, so comparing is cheap and needs no second model. *Cost:* it proves that the page was read, not that the answer is right.
+
+### Agents get the company's records by name only
+An agent without limits may use every ordinary tool, but none that reads customers or tickets. Otherwise an update would have opened them to every agent that people had made before. *Cost:* an admin has to
+name the tools once.
+
+### The checker advises and never decides
+A second model that may refuse gets blamed or switched off, and one that may approve is one more thing to fool. *Cost:* one more question to the AI for each risky request, and people may lean on it.
+
+### Approved answers wait for a person to send them
+There is no mailbox in Agent Desk. *Instead:* connecting one, which makes every mistake reach a customer at once. *Cost:* one more press, and the ticket says "sent" only because somebody said so.
+
 ### Waiting for a turn in the database, not in the queue
 SQS can keep groups apart, but not say "two at a time for each person, more when nobody waits". So the queue only wakes workers, and Postgres decides who is
 next. *Cost:* one more query each time a piece of work starts and ends.

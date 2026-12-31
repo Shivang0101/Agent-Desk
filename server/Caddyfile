@@ -5,7 +5,12 @@
 
 {$SITE} {
 	encode zstd gzip
-	request_body {
+	@document path /v1/documents
+	request_body @document {
+		max_size 6MB
+	}
+	@anything_else not path /v1/documents
+	request_body @anything_else {
 		max_size 2MB
 	}
 	header {

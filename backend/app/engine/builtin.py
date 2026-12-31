@@ -197,7 +197,8 @@ async def spawn_team(
     if sess["hop"] >= st.max_hops:
         return "Not sent: this request has been passed along too many times already. Answer with what you have."
     lately = await tx.value(
-        "SELECT count(*) FROM sessions WHERE chain_id = :c AND kind = 'subagent' AND created_at > now() - interval '1 hour'", c=sess["chain_id"]
+        "SELECT count(*) FROM sessions WHERE chain_id = :c AND kind = 'subagent' AND created_at > now() - interval '1 hour'",
+        c=sess["chain_id"],
     )
     if lately + len(parts) > st.max_chain_handoffs * 2:
         return "Not sent: too many requests to other agents in the last hour. Answer with what you have."

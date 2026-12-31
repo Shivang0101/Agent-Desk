@@ -451,7 +451,9 @@ class Run:
             )
         if not sess["thread_id"]:
             return "inbox"
-        named = await documents.sources(tx, sess["chain_id"], text)  # which pages it names, and whether it read them
+        named = await documents.sources(
+            tx, sess["chain_id"], text
+        )  # which pages it names, and whether it read them
         await tx.run(
             "INSERT INTO messages (id, tenant_id, thread_id, author_kind, author_id, content, session_id, sources) "
             "VALUES (:id, :t, :th, 'agent', :a, :c, :s, :src)",

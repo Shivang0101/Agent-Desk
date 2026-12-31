@@ -129,7 +129,9 @@ async def read_new(db: Db) -> int:
     async with db.tenant(f["tenant_id"]) as tx:
         doc = await tx.one("SELECT * FROM documents WHERE id = :d FOR UPDATE", d=f["document_id"])
         gone = await tx.run(  # not when a newer file arrived meanwhile: that one is read next
-            "DELETE FROM document_files WHERE document_id = :d AND created_at = :c", d=f["document_id"], c=f["created_at"]
+            "DELETE FROM document_files WHERE document_id = :d AND created_at = :c",
+            d=f["document_id"],
+            c=f["created_at"],
         )
         if not doc or not gone:
             return 1
@@ -144,7 +146,11 @@ async def read_new(db: Db) -> int:
             if doc["uploaded_by"]:
                 kept = " Agents still answer from the version before." if old else ""
                 await notify(
-                    tx, f["tenant_id"], doc["uploaded_by"], "update", f'"{doc["title"]}" was not read: {problem}.{kept}'
+                    tx,
+                    f["tenant_id"],
+                    doc["uploaded_by"],
+                    "update",
+                    f'"{doc["title"]}" was not read: {problem}.{kept}',
                 )
             return 1
         await tx.run("DELETE FROM document_pieces WHERE document_id = :d", d=doc["id"])
@@ -154,7 +160,9 @@ async def read_new(db: Db) -> int:
             [r | {"t": f["tenant_id"], "d": doc["id"], "about": f"{doc['title']} {r['heading']}"} for r in rows],
         )
         await tx.run(
-            "UPDATE documents SET state = 'ready', problem = NULL, pages = :n WHERE id = :d", n=len(got["pages"]), d=doc["id"]
+            "UPDATE documents SET state = 'ready', problem = NULL, pages = :n WHERE id = :d",
+            n=len(got["pages"]),
+            d=doc["id"],
         )
     log.info("document read", extra={"document_id": str(f["document_id"]), "pieces": len(rows)})
     return 1
@@ -190,7 +198,9 @@ async def embed_new(db: Db, models: Models, most: int = 64) -> int:
 async def find(tx: Tx, question: str, vec: tuple[str, str] | None = None, most: int = 40) -> list[Row]:
     """The pieces that fit, the best first. Two lists, by words and by meaning, are joined by rank and not by score,
     because the two scores have nothing to do with each other."""
-    asked = sorted(words(question) | {w for w in re.findall(r"\w+", question.lower()) if len(w) > 1 and w.isalnum()})[:40]
+    asked = sorted(
+        words(question) | {w for w in re.findall(r"\w+", question.lower()) if len(w) > 1 and w.isalnum()}
+    )[:40]
     cols = "SELECT p.id, p.document_id, d.title, d.kind, d.updated_at, p.page, p.seq, p.heading, p.content"
     by_word = await tx.all(
         f"{cols}, ts_rank(p.search, q.q, 1) AS score FROM document_pieces p JOIN documents d ON d.id = p.document_id, "
@@ -235,7 +245,9 @@ async def for_agent(tx: Tx, question: str, vec: tuple[str, str] | None) -> str:
             break
         out.append(text)
         chars += len(text)
-    titles = await tx.all("SELECT title, kind, pages, updated_at FROM documents WHERE pages > 0 ORDER BY title LIMIT 40")
+    titles = await tx.all(
+        "SELECT title, kind, pages, updated_at FROM documents WHERE pages > 0 ORDER BY title LIMIT 40"
+    )
     if not titles:
         return "The company has no documents yet. An admin can upload some on the page Documents."
     if not out:
@@ -252,17 +264,24 @@ async def for_agent(tx: Tx, question: str, vec: tuple[str, str] | None) -> str:
 
 
 async def page_for_agent(tx: Tx, title: str, page: int) -> tuple[str, bool]:
-    d = await tx.one("SELECT id, title, pages FROM documents WHERE lower(title) = lower(:t) AND pages > 0", t=title_of(title))
+    d = await tx.one(
+        "SELECT id, title, pages FROM documents WHERE lower(title) = lower(:t) AND pages > 0", t=title_of(title)
+    )
     if not d:
-        names = "; ".join(r["title"] for r in await tx.all("SELECT title FROM documents WHERE pages > 0 ORDER BY title LIMIT 40"))
+        names = "; ".join(
+            r["title"] for r in await tx.all("SELECT title FROM documents WHERE pages > 0 ORDER BY title LIMIT 40")
+        )
         return f"There is no document of that name. There are: {names or 'none'}.", True
     rows = await tx.all(
-        "SELECT page, heading, content FROM document_pieces WHERE document_id = :d AND page = :p ORDER BY seq", d=d["id"], p=page
+        "SELECT page, heading, content FROM document_pieces WHERE document_id = :d AND page = :p ORDER BY seq",
+        d=d["id"],
+        p=page,
     )
     if not rows:
         return f"{d['title']} has {d['pages']} pages, and there is no text on page {page}.", True
     text = "\n\n".join(
-        (f"{r['heading']}\n" if i == 0 or r["heading"] != rows[i - 1]["heading"] else "") + r["content"] for i, r in enumerate(rows)
+        (f"{r['heading']}\n" if i == 0 or r["heading"] != rows[i - 1]["heading"] else "") + r["content"]
+        for i, r in enumerate(rows)
     )
     whole = {"title": d["title"], "page": page, "heading": f"of {d['pages']}", "content": text}
     return wrap_untrusted("company documents", _shown(whole)), False
@@ -289,7 +308,9 @@ async def sources(tx: Tx, chain_id: UUID, text: str) -> dict[str, Any] | None:
         return None
     ids = {
         r["title"].lower(): str(r["id"])
-        for r in await tx.all("SELECT id, title FROM documents WHERE lower(title) = ANY(:t)", t=[k[0] for k in named])
+        for r in await tx.all(
+            "SELECT id, title FROM documents WHERE lower(title) = ANY(:t)", t=[k[0] for k in named]
+        )
     }
     return {
         "named": [{"title": t, "page": k[1], "id": ids.get(k[0])} for k, t in sorted(named.items())],

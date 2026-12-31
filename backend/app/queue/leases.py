@@ -63,12 +63,14 @@ async def acquire(
 
 
 # Whether session `s` may start now. The agent has room, and so has the person: up to :few while a colleague waits, up to
-# :most otherwise. A conversation gets one place more, so that someone can still talk while their own tasks run.
+# :most otherwise. A conversation gets one place more, so that someone can still talk while their own tasks run. What another
+# agent does for a conversation counts as conversation, because somebody sits there and waits for it.
+TALK = "((SELECT r.kind FROM sessions r WHERE r.id = s.root_id) = 'chat')"
 ROOM = (
     "((SELECT count(*) FROM sessions x WHERE x.agent_id = s.agent_id AND x.lease_token IS NOT NULL AND x.lease_until > now()) < "
     "(SELECT a.max_concurrency FROM agents a WHERE a.id = s.agent_id) AND "
     "(SELECT count(*) FROM sessions x WHERE x.requested_by = s.requested_by AND x.lease_token IS NOT NULL AND x.lease_until > now()) "
-    "- (s.kind = 'chat')::int < CASE WHEN EXISTS (SELECT 1 FROM sessions o WHERE o.tenant_id = s.tenant_id AND o.status = 'running' "
+    f"- ({TALK})::int < CASE WHEN EXISTS (SELECT 1 FROM sessions o WHERE o.tenant_id = s.tenant_id AND o.status = 'running' "
     "AND o.lease_token IS NULL AND o.requested_by <> s.requested_by AND (o.queued_at IS NOT NULL OR o.woken_at > now() - interval '10 minutes')) "
     "THEN CAST(:few AS int) ELSE CAST(:most AS int) END)"
 )
@@ -83,7 +85,7 @@ async def let_in(db: Db, fair: tuple[int, int] = (2, 5), tenant_id: UUID | None 
             "AND s.lease_token IS NULL AND (s.woken_at <= s.queued_at OR s.woken_at < now() - interval '30 seconds') "
             f"AND s.status NOT IN ('cancelled', 'failed') AND {ROOM} "
             "ORDER BY (SELECT count(*) FROM sessions x WHERE x.requested_by = s.requested_by AND x.lease_token IS NOT NULL), "
-            "s.kind <> 'chat', s.queued_at LIMIT :n FOR UPDATE OF s SKIP LOCKED) RETURNING id, tenant_id",
+            f"NOT {TALK}, s.queued_at LIMIT :n FOR UPDATE OF s SKIP LOCKED) RETURNING id, tenant_id",
             n=most,
             few=fair[0],
             most=fair[1],

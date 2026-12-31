@@ -28,7 +28,16 @@ from app.records import Actor, RecordProblem, day
 from app.safety.injection import wrap_untrusted
 
 NOT_SHARED = ("check_leave", "request_leave", "list_todos", "update_todo")  # they belong to one person
-TAINTS = ("search_documents", "read_document", "find_customers", "list_tickets", "read_ticket", "list_todos", "check_leave", "company_numbers")
+TAINTS = (
+    "search_documents",
+    "read_document",
+    "find_customers",
+    "list_tickets",
+    "read_ticket",
+    "list_todos",
+    "check_leave",
+    "company_numbers",
+)
 
 
 @dataclass
@@ -71,7 +80,10 @@ async def promises(tx: Tx, text: str, customer: Row | None, request_id: UUID | N
             p=percent,
         )
         if not ok:
-            said.append(f"It offers {percent:g}% off, and no manager has approved such a discount" + (f" for {customer['name']}." if customer else "."))
+            said.append(
+                f"It offers {percent:g}% off, and no manager has approved such a discount"
+                + (f" for {customer['name']}." if customer else ".")
+            )
     if _REFUNDED.search(text):
         ok = request_id and await tx.value(
             "SELECT 1 FROM refunds WHERE request_id = :r AND status IN ('pending', 'processed')", r=request_id
@@ -87,7 +99,9 @@ async def about_message(tx: Tx, args: dict[str, Any]) -> tuple[str | None, str]:
         c: Row | None = await records.customer(tx, args.get("to") or "")
     except RecordProblem:
         c = None
-    record = f"{c['name']} is a {c['stage']} since {c['created_at']:%d %b %Y}. Notes: {c['notes'][:500]}" if c else ""
+    record = (
+        f"{c['name']} is a {c['stage']} since {c['created_at']:%d %b %Y}. Notes: {c['notes'][:500]}" if c else ""
+    )
     return await promises(tx, str(args.get("text") or ""), c, None), record
 
 
@@ -116,7 +130,8 @@ async def _question(tx: Tx, ctx: Ctx, tool: str, args: dict[str, Any]) -> Questi
                 f"{me} wrote a reply to {t['customer']} in ticket {t['number']}: {t['subject']}",
                 "you read every reply before a customer gets it",
                 warning=await promises(tx, text, who, t["request_id"]),
-                evidence=f"Ticket {t['number']}, {t['subject']}. The customer wrote last: {last[:1500]}\n" + await payment(tx, t["request_id"]),
+                evidence=f"Ticket {t['number']}, {t['subject']}. The customer wrote last: {last[:1500]}\n"
+                + await payment(tx, t["request_id"]),
             )
         case "offer_discount":
             c = await records.customer(tx, args["customer"])
@@ -138,7 +153,9 @@ async def _question(tx: Tx, ctx: Ctx, tool: str, args: dict[str, Any]) -> Questi
                 return None
             names = list(dict.fromkeys(others))
             many = f"{len(others)} tasks" if len(others) > 1 else "a task"
-            return Question(f"{me} wants to give {many} to {_and(names)}", "you decide what your colleagues are asked to do")
+            return Question(
+                f"{me} wants to give {many} to {_and(names)}", "you decide what your colleagues are asked to do"
+            )
         case "update_todo" | "update_ticket" if args.get("who") is not None:
             who = await _names(tx, ctx, args["who"])
             if not who or who["id"] == ctx.member_id:
@@ -153,7 +170,10 @@ async def _question(tx: Tx, ctx: Ctx, tool: str, args: dict[str, Any]) -> Questi
                 if t["assignee_id"] == who["id"]:
                     return None
                 what = f"ticket {t['number']}, {t['subject'][:120]},"
-            return Question(f"{me} wants to give {what} to {who['display_name']}", "you decide what your colleagues are asked to do")
+            return Question(
+                f"{me} wants to give {what} to {who['display_name']}",
+                "you decide what your colleagues are asked to do",
+            )
         case "save_customer" if args.get("id"):
             c = await records.customer(tx, args["id"])
             new = [
@@ -206,11 +226,20 @@ async def payment(tx: Tx, request_id: UUID | None) -> str:
 
 
 async def run(
-    tx: Tx, ctx: Ctx, call_id: str, tool: str, args: dict[str, Any], approval_id: UUID | None, vec: tuple[str, str] | None
+    tx: Tx,
+    ctx: Ctx,
+    call_id: str,
+    tool: str,
+    args: dict[str, Any],
+    approval_id: UUID | None,
+    vec: tuple[str, str] | None,
 ) -> tuple[str, bool]:
     """(what the agent is told, whether it is an error). `vec` is the question as a vector, made before the transaction."""
     if tool in NOT_SHARED and ctx.session["surface"] == "shared":
-        return "That belongs to one person, so it is not shown where others read along. Ask in a chat of your own.", True
+        return (
+            "That belongs to one person, so it is not shown where others read along. Ask in a chat of your own.",
+            True,
+        )
     try:
         # Asked again now, because the answer can have changed since, and an agent never gets past it by naming itself.
         if approval_id is None and await _question(tx, ctx, tool, args):
@@ -220,7 +249,9 @@ async def run(
         return f"Not done: {e}.", True
 
 
-async def _run(tx: Tx, ctx: Ctx, call_id: str, tool: str, args: dict[str, Any], by: Actor, vec: tuple[str, str] | None) -> str:
+async def _run(
+    tx: Tx, ctx: Ctx, call_id: str, tool: str, args: dict[str, Any], by: Actor, vec: tuple[str, str] | None
+) -> str:
     new_id = uuid5(ctx.session_id, call_id)  # repeated after a crash, it is the same row
     match tool:
         case "search_documents":
@@ -238,13 +269,19 @@ async def _run(tx: Tx, ctx: Ctx, call_id: str, tool: str, args: dict[str, Any], 
                 return "No customer fits these words."
             return wrap_untrusted("customers", "\n".join(_customer_line(c) for c in rows))
         case "save_customer":
-            data = {k: args[k] for k in ("name", "company", "email", "phone", "stage", "notes") if args.get(k) is not None}
+            data = {
+                k: args[k]
+                for k in ("name", "company", "email", "phone", "stage", "notes")
+                if args.get(k) is not None
+            }
             row_id = (await records.customer(tx, args["id"]))["id"] if args.get("id") else None
             c, new = await records.save_customer(tx, by, data, row_id, new_id)
             return f"{'Saved' if new or not row_id else 'Changed'}: {c['name']} (id {c['id']})."
         case "list_tickets":
             mine = ctx.member_id if args.get("mine") else None
-            rows = await records.list_tickets(tx, args.get("status") or "not solved", str(args.get("about") or ""), mine, 30)
+            rows = await records.list_tickets(
+                tx, args.get("status") or "not solved", str(args.get("about") or ""), mine, 30
+            )
             if not rows:
                 return "There is no such ticket."
             return wrap_untrusted("tickets", "\n".join(_ticket_line(t) for t in rows))
@@ -252,7 +289,16 @@ async def _run(tx: Tx, ctx: Ctx, call_id: str, tool: str, args: dict[str, Any], 
             return await _ticket(tx, int(args["number"]))
         case "open_ticket":
             pay = _uuid(args.get("payment_request_id"))
-            t = await records.open_ticket(tx, by, args["customer"], args["subject"], args["text"], args.get("priority") or "normal", pay, new_id)
+            t = await records.open_ticket(
+                tx,
+                by,
+                args["customer"],
+                args["subject"],
+                args["text"],
+                args.get("priority") or "normal",
+                pay,
+                new_id,
+            )
             return f"Opened ticket {t['number']} for {t['customer']}."
         case "update_ticket":
             change: dict[str, Any] = {k: args[k] for k in ("status", "priority") if args.get(k)}
@@ -276,8 +322,14 @@ async def _run(tx: Tx, ctx: Ctx, call_id: str, tool: str, args: dict[str, Any], 
         case "offer_discount":
             return await _discount(tx, ctx, args, by, new_id)
         case "list_todos":
-            who = await _names(tx, ctx, args.get("who") or "me") if str(args.get("who") or "me").lower() != "everybody" else None
-            rows = await records.list_todos(tx, by, who["id"] if who else None, args.get("state") or "not done", 60)
+            who = (
+                await _names(tx, ctx, args.get("who") or "me")
+                if str(args.get("who") or "me").lower() != "everybody"
+                else None
+            )
+            rows = await records.list_todos(
+                tx, by, who["id"] if who else None, args.get("state") or "not done", 60
+            )
             if not rows:
                 return "There is no such task."
             return wrap_untrusted("tasks", "\n".join(_todo_line(d) for d in rows))
@@ -296,8 +348,13 @@ async def _run(tx: Tx, ctx: Ctx, call_id: str, tool: str, args: dict[str, Any], 
                 await _tell(tx, ctx, who["id"], f"gave you a task: {d['title']}{_due(d)}")
             return f"Changed: {_todo_line(d)[2:]}"
         case "request_leave":
-            first, last = day(args["first_day"], "first_day"), day(args.get("last_day") or args["first_day"], "last_day")
-            row, new = await records.ask_leave(tx, by, args["kind"], first, last, str(args.get("reason") or ""), new_id)
+            first, last = (
+                day(args["first_day"], "first_day"),
+                day(args.get("last_day") or args["first_day"], "last_day"),
+            )
+            row, new = await records.ask_leave(
+                tx, by, args["kind"], first, last, str(args.get("reason") or ""), new_id
+            )
             return await _asked_leave(tx, ctx, row, new)
         case "check_leave":
             return await _leave(tx, ctx)
@@ -325,7 +382,13 @@ async def _tell(tx: Tx, ctx: Ctx, member_id: UUID, words: str) -> None:
 
 
 def _customer_line(c: Row) -> str:
-    more = [c["company"], c["email"], c["phone"], f"{c['open_tickets']} open tickets" if c["open_tickets"] else "", c["notes"][:300]]
+    more = [
+        c["company"],
+        c["email"],
+        c["phone"],
+        f"{c['open_tickets']} open tickets" if c["open_tickets"] else "",
+        c["notes"][:300],
+    ]
     return f"- {c['name']} ({c['stage']}, id {c['id']}): " + "; ".join(" ".join(str(x).split()) for x in more if x)
 
 
@@ -340,7 +403,9 @@ def _due(d: Row) -> str:
 
 def _todo_line(d: Row) -> str:
     late = " LATE" if d["late"] else ""
-    return f"- {d['title']} ({d['assignee'] or 'nobody yet'}{_due(d)}{late}, {d['state']}, id {d['id']})" + (f": {d['notes'][:200]}" if d["notes"] else "")
+    return f"- {d['title']} ({d['assignee'] or 'nobody yet'}{_due(d)}{late}, {d['state']}, id {d['id']})" + (
+        f": {d['notes'][:200]}" if d["notes"] else ""
+    )
 
 
 async def _people(tx: Tx, ctx: Ctx) -> str:
@@ -365,7 +430,8 @@ async def _ticket(tx: Tx, number: int) -> str:
     who = {"customer": t["customer"], "reply": "We", "note": "Note for colleagues", "change": "Change"}
     lines = [f"[{m['created_at']:%d %b %Y %H:%M}] {who[m['kind']]}: {m['text'][:3000]}" for m in history[-25:]]
     offers = await tx.all(
-        "SELECT percent::float AS percent, what, until FROM discounts WHERE customer_id = :c AND until >= current_date", c=t["customer_id"]
+        "SELECT percent::float AS percent, what, until FROM discounts WHERE customer_id = :c AND until >= current_date",
+        c=t["customer_id"],
     )
     facts = [
         f"Ticket {t['number']}: {t['status']}, {t['priority']} priority, {t['assignee'] or 'nobody has it'}. Customer id {t['customer_id']}.",
@@ -376,7 +442,11 @@ async def _ticket(tx: Tx, number: int) -> str:
 
 
 async def _discount(tx: Tx, ctx: Ctx, args: dict[str, Any], by: Actor, new_id: UUID) -> str:
-    c, until, percent = await records.customer(tx, args["customer"]), day(args["until"], "until"), _percent(args["percent"])
+    c, until, percent = (
+        await records.customer(tx, args["customer"]),
+        day(args["until"], "until"),
+        _percent(args["percent"]),
+    )
     a = await tx.one(
         "SELECT a.decided_by, m.display_name FROM approvals a LEFT JOIN members m ON m.id = a.decided_by WHERE a.id = :a AND a.status = 'allowed'",
         a=by.approval_id,
@@ -407,7 +477,13 @@ async def _add_todos(tx: Tx, ctx: Ctx, args: dict[str, Any], by: Actor, call_id:
         plan.append((x, await _names(tx, ctx, x.get("who")), day(x["due"], "due") if x.get("due") else None))
     for i, (x, who, due) in enumerate(plan):
         d, new = await records.add_todo(
-            tx, by, x["title"], x.get("notes") or "", who["id"] if who else None, due, uuid5(ctx.session_id, f"{call_id}:{i}")
+            tx,
+            by,
+            x["title"],
+            x.get("notes") or "",
+            who["id"] if who else None,
+            due,
+            uuid5(ctx.session_id, f"{call_id}:{i}"),
         )
         out.append(_todo_line(d))
         if new and who and who["id"] != ctx.member_id:
@@ -425,9 +501,16 @@ async def _asked_leave(tx: Tx, ctx: Ctx, row: Row, new: bool) -> str:
 
 
 async def _ask_deciders(tx: Tx, ctx: Ctx, row: Row) -> list[str]:
-    rows = await tx.all("SELECT m.id, m.display_name FROM deciders(:p) d JOIN members m ON m.id = d.member_id", p=ctx.member_id)
+    rows = await tx.all(
+        "SELECT m.id, m.display_name FROM deciders(:p) d JOIN members m ON m.id = d.member_id", p=ctx.member_id
+    )
     for r in rows:
-        await _tell(tx, ctx, r["id"], f"asks for leave, {row['first_day']} to {row['last_day']}. You decide on the page Approvals.")
+        await _tell(
+            tx,
+            ctx,
+            r["id"],
+            f"asks for leave, {row['first_day']} to {row['last_day']}. You decide on the page Approvals.",
+        )
     return [r["display_name"] for r in rows][:3]
 
 
@@ -451,10 +534,21 @@ async def _leave(tx: Tx, ctx: Ctx) -> str:
         "AND EXISTS (SELECT 1 FROM deciders(l.member_id) d WHERE d.member_id = :m) ORDER BY l.first_day LIMIT 40",
         m=ctx.member_id,
     )
-    out = [f"Today is {now}. {left['left']} of {left['days']} days are left in {left['year']} ({left['taken']} approved, {left['waiting']} waiting)."]
-    out += [f"- mine: {r['first_day']} to {r['last_day']}, {r['days']} days, {r['kind']}, {r['state']}" + (f" ({r['note']})" if r["note"] else "") for r in mine]
-    out += [f"- away: {r['display_name']}, {r['first_day']} to {r['last_day']}" for r in away] or ["Nobody else is away in the next 45 days."]
-    out += [f"- waits for your human's decision on the page Approvals: {r['display_name']}, {r['first_day']} to {r['last_day']}, {r['days']} days" for r in waiting]
+    out = [
+        f"Today is {now}. {left['left']} of {left['days']} days are left in {left['year']} ({left['taken']} approved, {left['waiting']} waiting)."
+    ]
+    out += [
+        f"- mine: {r['first_day']} to {r['last_day']}, {r['days']} days, {r['kind']}, {r['state']}"
+        + (f" ({r['note']})" if r["note"] else "")
+        for r in mine
+    ]
+    out += [f"- away: {r['display_name']}, {r['first_day']} to {r['last_day']}" for r in away] or [
+        "Nobody else is away in the next 45 days."
+    ]
+    out += [
+        f"- waits for your human's decision on the page Approvals: {r['display_name']}, {r['first_day']} to {r['last_day']}, {r['days']} days"
+        for r in waiting
+    ]
     return wrap_untrusted("leave", "\n".join(out))
 
 
@@ -464,7 +558,9 @@ async def _leave(tx: Tx, ctx: Ctx) -> str:
 async def decide_leave(tx: Tx, who: Any, leave_id: UUID, yes: bool, note: str | None) -> Row:
     """Only who decides for this person today, looked up now."""
     r = await tx.one("SELECT * FROM leave_requests WHERE id = :i FOR UPDATE", i=leave_id)
-    if not r or not await tx.value("SELECT 1 FROM deciders(:p) WHERE member_id = :m", p=r["member_id"], m=who.member_id):
+    if not r or not await tx.value(
+        "SELECT 1 FROM deciders(:p) WHERE member_id = :m", p=r["member_id"], m=who.member_id
+    ):
         raise RecordProblem("there is no such request for you to decide", 404)
     if r["state"] != "waiting":
         raise RecordProblem(f"this was already {r['state']}", 409)
@@ -477,7 +573,9 @@ async def decide_leave(tx: Tx, who: Any, leave_id: UUID, yes: bool, note: str | 
     )
     assert row
     name = await tx.value("SELECT display_name FROM members WHERE id = :m", m=who.member_id)
-    said = f"{name} {'approved' if yes else 'refused'} your leave, {row['first_day']} to {row['last_day']}." + (f' "{row["note"]}"' if row["note"] else "")
+    said = f"{name} {'approved' if yes else 'refused'} your leave, {row['first_day']} to {row['last_day']}." + (
+        f' "{row["note"]}"' if row["note"] else ""
+    )
     await notify(tx, row["tenant_id"], row["member_id"], "update", said)
     return row
 

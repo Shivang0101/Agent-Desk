@@ -220,7 +220,13 @@ def read(name: str, data: bytes) -> list[Page]:
         pages = xlsx(data) if end in ("xlsx", "xlsm") else docx(data)
     elif end in ("csv", "tsv"):
         text = text_of(data)
-        sep = "\t" if end == "tsv" or "\t" in text[:500] else ";" if text[:500].count(";") > text[:500].count(",") else ","
+        sep = (
+            "\t"
+            if end == "tsv" or "\t" in text[:500]
+            else ";"
+            if text[:500].count(";") > text[:500].count(",")
+            else ","
+        )
         pages = table(list(csv.reader(io.StringIO(text), delimiter=sep)))
     else:
         pages = paginate(lines(text_of(data)))

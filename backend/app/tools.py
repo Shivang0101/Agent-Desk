@@ -72,7 +72,9 @@ def _flag(description: str) -> dict[str, str]:
     return {"type": "boolean", "description": description}
 
 
-def _record(name: str, risk: Risk, description: str, required: list[str], /, *, always_asks: bool = False, **args: Any) -> ToolSpec:
+def _record(
+    name: str, risk: Risk, description: str, required: list[str], /, *, always_asks: bool = False, **args: Any
+) -> ToolSpec:
     """A tool for the company's documents and records (app/guard/desk.py). Each write has an id that comes from the call, so
     running it again after a crash changes nothing."""
     return ToolSpec(
@@ -328,7 +330,9 @@ ALL: list[ToolSpec] = [
         source="records",
         description="Give parts of a job to other agents, all at once, and wait for their answers. They see only what you write, "
         "so say everything they need: names, numbers, dates, what to bring back.",
-        input_schema=obj(["parts"], parts={"type": "array", "items": obj(["agent", "message"], agent=S, message=S)}),
+        input_schema=obj(
+            ["parts"], parts={"type": "array", "items": obj(["agent", "message"], agent=S, message=S)}
+        ),
     ),
     _record(
         "search_documents",
@@ -376,7 +380,13 @@ ALL: list[ToolSpec] = [
         about=S,
         mine={"type": "boolean"},
     ),
-    _record("read_ticket", Risk.READ, "Read a whole ticket with its payment and approved discounts.", ["number"], number={"type": "integer"}),
+    _record(
+        "read_ticket",
+        Risk.READ,
+        "Read a whole ticket with its payment and approved discounts.",
+        ["number"],
+        number={"type": "integer"},
+    ),
     _record(
         "open_ticket",
         Risk.WRITE,
@@ -461,7 +471,12 @@ ALL: list[ToolSpec] = [
         last_day=_s("left out for one day"),
         reason=_s("only if your human gave one; the manager reads it"),
     ),
-    _record("check_leave", Risk.READ, "Your human's leave: days left, requests, who else is away, and what waits for their decision.", []),
+    _record(
+        "check_leave",
+        Risk.READ,
+        "Your human's leave: days left, requests, who else is away, and what waits for their decision.",
+        [],
+    ),
     _record(
         "company_numbers",
         Risk.READ,

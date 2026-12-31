@@ -292,7 +292,9 @@ class Guard:
         d = evaluate(rules, spec.name, spec.risk, ctx.agent_id, ctx.member_id)
         if d.effect != Effect.DENY and spec.risk != Risk.READ and limits.asks_first(ctx.limits, spec.name):
             facts |= {"once": True} | await self._second_look(ctx, call, request, flagged, "")
-            return Decision(Effect.ASK, "agent limit", f"{ctx.agent['name']} asks every time before it does this", d.by_manager), facts
+            return Decision(
+                Effect.ASK, "agent limit", f"{ctx.agent['name']} asks every time before it does this", d.by_manager
+            ), facts
         lock = floor(rules, spec.name, spec.risk, ctx.agent_id, ctx.member_id)
         if d.effect != Effect.DENY and (lock is None or lock.effect == Effect.ALLOW):
             async with self.db.tenant(ctx.tenant_id) as tx:
@@ -332,7 +334,9 @@ class Guard:
             d = second if by_default else stricter(d, second)
         return d, facts
 
-    async def _second_look(self, ctx: Ctx, call: CallIn, request: str, flagged: bool, record: str) -> dict[str, Any]:
+    async def _second_look(
+        self, ctx: Ctx, call: CallIn, request: str, flagged: bool, record: str
+    ) -> dict[str, Any]:
         """What the checker says, for the card. It changes nothing about who decides."""
         if not ctx.agent["auto_review"] or ctx.tenant["practice"]:
             return {}
@@ -400,7 +404,9 @@ class Guard:
             am=facts.get("amount"),
             cu=facts.get("currency"),
             so=J(facts["sources"]) if facts.get("sources") else None,
-            sc=["once"] if spec.always_asks or manager or facts.get("once") else scopes_offered(spec.risk, ctx.session),
+            sc=["once"]
+            if spec.always_asks or manager or facts.get("once")
+            else scopes_offered(spec.risk, ctx.session),
             fm=manager,
             no=d.reason[:500],
             e=datetime.now(UTC) + timedelta(seconds=self.st.approval_ttl_s),
@@ -519,7 +525,11 @@ class Guard:
                     async with self.db.tenant(ctx.tenant_id) as tx:
                         return await chats.search(tx, ctx, str(args["words"])), False
                 case name if name in BY_NAME and BY_NAME[name].source == "records":
-                    vec = await memory.embed(self.models, str(args["question"])) if name == "search_documents" else None
+                    vec = (
+                        await memory.embed(self.models, str(args["question"]))
+                        if name == "search_documents"
+                        else None
+                    )
                     async with self.db.tenant(ctx.tenant_id) as tx:
                         return await desk.run(tx, ctx, call.call_id, name, args, approval_id, vec)
                 case "ask_manager":  # it was allowed, or we would not be here

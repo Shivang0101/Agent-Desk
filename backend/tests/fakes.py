@@ -38,6 +38,7 @@ class ScriptedModels:
     ) -> None:
         self.script: list[Any] = list(script)
         self.verdict = verdict
+        self.remark = ""  # what the checker says, when a test wants to see it
         self.seen: list[tuple[str, ChatRequest]] = []
 
     def then(self, *more: Any) -> None:
@@ -45,6 +46,8 @@ class ScriptedModels:
 
     async def complete(self, task: str, req: ChatRequest, overrides: Any = None) -> ChatResponse:
         self.seen.append((task, req))
+        if task == "review" and self.remark and "You check work of an AI agent" in req.system:
+            return says(json.dumps({"verdict": "fine", "reason": self.remark}))
         if task == "review":
             return says(json.dumps({"verdict": self.verdict, "reason": "scripted"}))
         if task == "fast":

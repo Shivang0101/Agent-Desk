@@ -417,7 +417,9 @@ async def test_managers_admins_and_owners_cannot_read_a_colleagues_work(world: W
                 for query in ("", f"?agent_id={ids['agent_id']}", "?status=answered", "?status=waiting"):
                     r = await client.get(url + query, headers=headers)
                     checked += 1
-                    if path == "/guard/leave" and who in (sam,):  # he decides about it today, and the reason is for that
+                    if path == "/guard/leave" and who in (
+                        sam,
+                    ):  # he decides about it today, and the reason is for that
                         assert "ZEBRA" in r.text
                         continue
                     assert "ZEBRA" not in r.text.replace(url, ""), f"{path} shows it to {who.role}"
@@ -615,6 +617,33 @@ async def test_a_flood_from_one_person_leaves_room_for_the_others(world: World):
     await world.work(200)
     left = await world.rows("SELECT status, queued_at FROM sessions WHERE tenant_id = :t AND (queued_at IS NOT NULL OR status = 'running')", t=ravi.tenant_id)  # fmt: skip
     assert left == []
+
+
+async def test_a_part_of_a_conversation_goes_before_background_work(world: World):
+    """What Front Desk asks another agent is waited for by a person who sits in front of the chat."""
+    from app.queue.leases import let_in
+
+    olive, _, _, _, ravi = await company(world)
+    agent = await world.agent(olive)
+    [chat] = await waiting_work(world, ravi, agent, 1, "chat")
+    [task, part] = await waiting_work(world, ravi, agent, 2)
+    await world.run_sql(
+        "UPDATE sessions SET kind = 'subagent', root_id = :c, parent_id = :c WHERE id = :p", c=chat, p=part
+    )
+    await world.run_sql("UPDATE sessions SET queued_at = NULL WHERE id = :c", c=chat)
+    await world.run_sql(  # the task has waited longer
+        "UPDATE sessions SET woken_at = now() - v.age, queued_at = now() - v.age FROM (VALUES (CAST(:t AS uuid), interval '9 minutes'), "
+        "(CAST(:p AS uuid), interval '1 minute')) v(id, age) WHERE sessions.id = v.id",
+        t=task,
+        p=part,
+    )
+    assert await let_in(world.worker_db, (2, 5), tenant_id=ravi.tenant_id, most=1) == 1
+    [next_one] = await world.rows(
+        "SELECT id FROM sessions WHERE queued_at IS NOT NULL AND woken_at > queued_at AND tenant_id = :t",
+        t=ravi.tenant_id,
+    )
+    assert next_one["id"] == part
+    await world.run_sql("UPDATE sessions SET status = 'cancelled' WHERE tenant_id = :t", t=ravi.tenant_id)
 
 
 async def test_two_workers_never_give_one_person_too_much_at_the_same_moment(world: World):

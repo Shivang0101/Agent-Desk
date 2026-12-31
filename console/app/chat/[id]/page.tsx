@@ -28,7 +28,8 @@ export default function Chat({ params }: { params: Promise<{ id: string }> }) {
   useEffect(() => {
     const t = new URLSearchParams(location.search).get("thread"); // so that a reload, or signing in again, comes back here
     if (t) setChosen(t === "new" ? null : t);
-    setText(takeDraft("message").message ?? "");
+    const kept = takeDraft("message").message;
+    if (kept) setText(kept); // and otherwise leave alone what a quick person has typed already
   }, []);
   useEffect(() => { setOlder([]); setMore(true); }, [thread]);
   useEffect(() => {

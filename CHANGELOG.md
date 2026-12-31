@@ -1,5 +1,32 @@
 # What changed
 
+## 0.11
+
+What a company knows and keeps, and a team of agents that works with it.
+
+**New**
+
+- **Documents.** An admin uploads policies, price lists and guides (PDF, Word, Excel, CSV, Markdown, text). Agents answer from them and name the page, and a
+  press on the name opens it. When an agent names a page that it did not read, the answer says so.
+- **Customers, tickets, tasks and leave**, for people and agents alike. A task that you give yourself is seen by you alone, and so is the reason for your leave,
+  apart from who decides about it.
+- **Eight agents for a company**, added together under *Ready agents*: Front Desk, Knowledge, Support, Sales, Finance, People, Engineering and Operations.
+- **Front Desk asks the others.** It hands out the parts of a request, waits for them and gives one answer. The chat shows who is helping.
+- **What always asks a person**, kept by the guard: an answer to a customer, a message, a task for a colleague, a payment, a refund, and everything that Engineering
+  writes in a connected app such as GitHub. A discount and leave ask the manager. No rule and no earlier yes skips these.
+- **A checker** reads the risky ones first and writes what it noticed on the request. It only advises. A discount or refund that a letter promises and nobody
+  approved is found without an AI, by comparing.
+- An admin can say how many days of leave everyone has in a year.
+
+**Changed**
+
+- Work that has read text from outside stays marked when another agent goes on with it.
+- While a manager is on approved leave, the stand-in answers.
+- The ready agents Writer, Helper, Collector, Recruiter, Scribe, Inspector and Guide are no longer offered. Those that you added stay as they are.
+- Errors of the database no longer write private text into the log.
+
+**To update:** merge to `main`; the server follows by itself. The database only gets additions, so `desk back` works.
+
 ## 0.10
 
 For a company with many people.

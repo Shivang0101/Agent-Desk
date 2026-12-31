@@ -21,6 +21,8 @@ Postgres enforces it for the api, so a forgotten check in the code shows nothing
 - **Admins:** who is here, how much AI each person used, that something was done (*History*) but not what it said.
 - **Approvers and admins:** payment requests, because that is the company's money. The card shows the payment, not the conversation.
 - **Managers:** a question that was put to them, and nothing around it.
+- **Everyone here:** documents, customers, tickets, tasks that somebody gave to somebody else, and on which days a colleague is away.
+- **Nobody else:** a task that you gave yourself. The reason for leave is read by whoever decides about it, and by no admin beside that.
 - **Whoever runs the server** can read its database and its backups. No setting changes that. Say so to the people who use it.
 
 No admin can put another login on someone's name or give them a new password, because that would open their conversations. Someone who
@@ -52,6 +54,23 @@ Services refuse to start when they are given a secret that belongs to another on
 
 What an agent reads is fenced and labelled as data. That helps, but models can be fooled, so nothing depends on it. The
 protection is that actions need the guard. The cases in `backend/tests/evals` use a model that *has* been fooled.
+
+An uploaded file is text from outside as well, and it is a program's input. It is read by a separate process without keys, with limits on memory and time. What a customer wrote in a ticket is
+fenced like a web page, and an agent that read it asks before it opens a new site.
+
+## What agents may do with the company's records
+
+| What | Who says yes | Where it is kept |
+|---|---|---|
+| an answer to a customer | the person whose agent wrote it | guard, and a trigger in Postgres |
+| a discount | the manager, the stand-in or an admin | guard, and a trigger in Postgres |
+| a task or ticket for a colleague, a new mail address or phone for a customer | the person | guard |
+| leave | the manager, never the person or an agent | guard; the api's login cannot do it |
+| a payment or refund | an approver, freshly signed in | guard, see above |
+| anything Engineering writes in a connected app | the person | guard, through the agent's limits |
+
+`backend/tests/test_desk.py` tries to get round each of them with a rule, an earlier yes, a changed text and a direct login to the database. The checker's opinion is advice, and it reads the same text that may have
+fooled the agent, so "fine" is no reason to stop reading.
 
 ## Addresses from outside
 
@@ -122,5 +141,8 @@ again and looks for anything that does not belong there.
 - Spotting money tools of connected apps by their names cannot catch everything. Choose which tools an agent may use.
 - Lists, memories and earlier conversations are private to a person, but an agent working for that person can read them and use them in its work.
   After it searched earlier conversations, it counts as having read private data.
+- Every member can read every document and every customer. There are no walls between teams yet.
+- That a page was read does not prove that the answer repeats it correctly. The link is there so that you can look.
+- *People* is told never to judge an applicant. That is an instruction, not a wall: what it writes about one is still an AI's text.
 - Agents, skills and an agent's instructions belong to the workspace. Do not write a secret into them.
 - Nobody outside has reviewed this yet.

@@ -289,7 +289,9 @@ async def test_adding_ready_agents(world: World):
     skills = {s["name"] for s in (await world.api.get("/v1/skills", headers=head)).json()}
     assert skills == {"find-leads", "lead-profile", "collect-leads", "vendor-payment", "refund", "onboarding"}
     plans = (await world.api.get("/v1/schedules", headers=head)).json()
-    assert {p["name"] for p in plans} == {"Morning leads", "Monday news", "Weekly report"} and not any(p["enabled"] for p in plans)
+    assert {p["name"] for p in plans} == {"Morning leads", "Monday news", "Weekly report"} and not any(
+        p["enabled"] for p in plans
+    )
     again = await world.api.post("/v1/agents/gallery/Sales", headers=head)
     assert again.status_code == 409 and "already" in again.text
     assert (await world.api.post("/v1/agents/gallery/Nobody", headers=head)).status_code == 404

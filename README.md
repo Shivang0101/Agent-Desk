@@ -158,14 +158,15 @@ once a day, not once an hour.
 
 ## Give each agent only what it needs
 
-**Agents, Ready agents** adds one of twelve with a press: Scout for research, Ledger for payments, Writer, Helper, Recruiter and more.
+**Agents, Ready agents** adds one with a press: Scout for research, Ledger for payments, Watcher, Buyer, or a whole company team (below).
 **Limits** then shows on one page what each may do, and lets an admin change it:
 
 | Limit | Example |
 |---|---|
-| Tools | *Recruiter* cannot open web pages, so an application cannot send it anywhere |
+| Tools | *People* cannot open web pages, so an application cannot send it anywhere |
 | Sites | *Watcher* may open three sites and nothing else |
-| AI money a day, steps a run | *Scribe* stops at $0.20 and 8 steps |
+| AI money a day, steps a run | *Knowledge* stops at $1.00 and 8 steps |
+| Always ask | *Engineering* asks a person before it writes anything to GitHub, whatever other rules say |
 | Money out | a limit per payment, day and month; every payment still asks a person |
 
 These are kept by the guard, not by the agent's instructions. To add an agent of your own to the ready ones, write it into
@@ -182,6 +183,30 @@ A visitor can see all of this without an account: **Look around a sample company
 - **One memory.** Tell one agent how you like things, and all of them know. You can read, correct and delete it, or switch it off.
 - **Managers.** What is not yours to decide goes to your manager, or to the stand-in while they are away. They see the question only.
 - **A fair turn.** Someone who starts a hundred tasks does not make everyone else wait, and nobody can use up everyone's AI money.
+
+### What the company knows and keeps
+
+- **Documents.** Upload policies and price lists. Agents answer from them and name the page, and a page that an agent did not really read is marked.
+- **Customers and tickets, tasks, leave.** People use them on pages and agents through tools, with the same rules. A task for yourself and the reason
+  for your leave stay with you.
+
+### A team of eight agents
+
+**Ready agents** adds them with one press. What needs a yes is kept by the guard, not by what the agent was told.
+
+| Agent | What it does | Who has to say yes |
+|---|---|---|
+| Front Desk | takes any request, asks the others, gives one answer | nobody; the agents it asks have their own rules |
+| Knowledge | answers from your documents and names the page | nobody; it only reads |
+| Support | reads tickets and writes the answers | you, for every answer |
+| Sales | looks after leads and writes to them | you, for every message; the manager, for a discount |
+| Finance | bills, payments, refunds | an approver, for every payment and refund |
+| People | questions about leave and joining | the manager, for leave; it never judges an applicant |
+| Engineering | reads issues and code, proposes changes | you, for all that it writes in GitHub |
+| Operations | turns notes into tasks and reports | you, for each task that goes to a colleague |
+
+A refund goes through four hands: Support reads the ticket, Finance finds the payment, an approver says yes, and Support writes the answer. Agent Desk has no mailbox:
+it keeps the approved answer, and you send it from your own mail.
 
 A test with made-up people and a pretend AI runs all of this at once, and kills parts of it in the middle: `local/crowd`.
 [What is not proved yet](docs/not-proved-yet.md) has its numbers.
@@ -230,6 +255,7 @@ On a public site the crash button is refused.
 To understand the code, read in this order: `migrations/sql/0001_tables.sql`, `app/sessions.py`,
 `app/engine/engine.py`, `app/guard/service.py`, `app/guard/payments.py`. For the four things to try: `app/practice.py`,
 `app/guard/sources.py`, `app/guard/drills.py` and `migrations/sql/0005_practice.sql`. For the limits: `app/limits.py`.
+For documents and records: `app/documents.py`, `app/records.py`, `app/guard/desk.py` and `migrations/sql/0009_records.sql`.
 
 ## Read more
 

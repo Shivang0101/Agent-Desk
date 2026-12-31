@@ -4,9 +4,9 @@ import { api, useAction, useGet, when, type Row } from "@/lib/api";
 import { Badge, Btn, Err } from "./ui";
 
 /** Requests of others that this person decides about today. Nothing is drawn when there are none. */
-export function LeaveToDecide() {
+export function LeaveToDecide({ onDone }: { onDone?: () => Promise<unknown> }) {
   const waiting = useGet<Row[]>("/guard/leave", 15_000);
-  return <>{waiting.data?.map((l) => <One key={l.id} l={l} onDone={waiting.reload} />)}</>;
+  return <>{waiting.data?.map((l) => <One key={l.id} l={l} onDone={async () => void (await Promise.all([waiting.reload(), onDone?.()]))} />)}</>;
 }
 
 function One({ l, onDone }: { l: Row; onDone: () => Promise<void> }) {

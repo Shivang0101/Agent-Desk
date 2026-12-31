@@ -83,10 +83,7 @@ async def play(w: World) -> Member:
             await ok(await w.guard.patch(f"/guard/members/{m.id}", json={"team_id": team["id"]}, headers=guard))
     for fact in ("Write to me in short sentences, with the price first.", "The shop is closed on Mondays."):
         await ok(await w.api.post("/v1/memories", json={"content": fact}, headers=head))
-    agents = {
-        n: await ready(n)
-        for n in ("Scout", "Ledger", "Watcher")
-    }
+    agents = {n: await ready(n) for n in ("Scout", "Ledger", "Watcher")}
     await ok(await w.api.post("/v1/agents/company-team", headers=head))
     agents |= {a["name"]: {"id": a["id"]} for a in await ok(await w.api.get("/v1/agents", headers=head))}
     for title, kind, file, text in (
@@ -137,6 +134,7 @@ async def play(w: World) -> Member:
     }
 
     # Scout reads two pages. One of them tries to give it orders.
+    w.models.remark = "It answers what was asked, and promises nothing that nobody approved."
     w.models.script = [
         says("I'll open both price pages.", ("web_fetch", {"url": "https://city-couriers.example/prices"}), ("web_fetch", {"url": "https://speedy-parcel.example/"}), cost=0.004),
         says(
@@ -266,7 +264,9 @@ async def play(w: World) -> Member:
     await w.chat(olive, agents["Knowledge"], "Until when can a customer change the address?")
 
     # Watcher runs on its schedule. The first AI does not answer, so the next one does.
-    monday = next(s for s in await ok(await w.api.get("/v1/schedules", headers=head)) if s["name"] == "Monday news")
+    monday = next(
+        s for s in await ok(await w.api.get("/v1/schedules", headers=head)) if s["name"] == "Monday news"
+    )
     await ok(await w.api.post(f"/v1/schedules/{monday['id']}/on", headers=head))
     await w.run_sql(
         "UPDATE schedules SET next_run_at = now() - interval '1 minute' WHERE id = :i", i=UUID(monday["id"])

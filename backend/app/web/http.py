@@ -160,9 +160,7 @@ class RequestMiddleware:
         try:
             if looks and self.looking > LOOKING_AT_ONCE:
                 await refuse(503, "Service Unavailable", BUSY)
-            elif (
-                headers.get("content-length", "0").isdigit() and int(headers.get("content-length", "0")) > most
-            ):
+            elif headers.get("content-length", "0").isdigit() and int(headers.get("content-length", "0")) > most:
                 await too_large()
             else:
                 await self.app(scope, limited_receive, send_with_headers)

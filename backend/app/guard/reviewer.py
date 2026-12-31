@@ -115,4 +115,11 @@ async def advise(
         return {"verdict": verdict, "reason": str(data.get("reason", ""))[:300]}, r.served_by, r.usage
     except Exception as e:  # noqa: BLE001 - the person decides without it
         log.warning("checker unavailable", extra={"error": f"{type(e).__name__}: {e}"[:300]})
-        return {"verdict": "none", "reason": "The checker was not available, so nobody has looked at this before you."}, "", Usage()
+        return (
+            {
+                "verdict": "none",
+                "reason": "The checker was not available, so nobody has looked at this before you.",
+            },
+            "",
+            Usage(),
+        )
