@@ -81,11 +81,13 @@ async def let_in(db: Db, fair: tuple[int, int] = (2, 5), tenant_id: UUID | None 
     background work, and then in the order they came. Called when work ends, and every few seconds in case a worker died."""
     async with db.tenant(tenant_id) if tenant_id else db.system() as tx:
         rows = await tx.all(
-            "UPDATE sessions SET woken_at = now() WHERE id IN (SELECT s.id FROM sessions s WHERE s.queued_at IS NOT NULL "
+            # MATERIALIZED: as a plain subquery Postgres may run it once for each row, and then more are let in than there is room for
+            "WITH next AS MATERIALIZED (SELECT s.id FROM sessions s WHERE s.queued_at IS NOT NULL "
             "AND s.lease_token IS NULL AND (s.woken_at <= s.queued_at OR s.woken_at < now() - interval '30 seconds') "
             f"AND s.status NOT IN ('cancelled', 'failed') AND {ROOM} "
             "ORDER BY (SELECT count(*) FROM sessions x WHERE x.requested_by = s.requested_by AND x.lease_token IS NOT NULL), "
-            f"NOT {TALK}, s.queued_at LIMIT :n FOR UPDATE OF s SKIP LOCKED) RETURNING id, tenant_id",
+            f"NOT {TALK}, s.queued_at LIMIT :n FOR UPDATE OF s SKIP LOCKED) "
+            "UPDATE sessions w SET woken_at = now() FROM next WHERE w.id = next.id RETURNING w.id, w.tenant_id",
             n=most,
             few=fair[0],
             most=fair[1],

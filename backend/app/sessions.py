@@ -184,6 +184,11 @@ async def hand_back(tx: Tx, sess: Row, agent_name: str, text: str, problem: str 
 
         await jobs.step_ended(tx, sess, text, problem)
         return "job"
+    if sess["options"].get("check_result"):
+        from app import checks
+
+        await checks.answered(tx, sess, text, problem)
+        return "check"
     if sess["kind"] == "subagent":
         to, kind = sess["parent_id"], "helper_result"
         payload = {

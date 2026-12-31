@@ -80,6 +80,18 @@ hundreds of times for one answer. *Cost:* somebody who opens the page in the mid
 Temporal and its like do this for a living. They are one more server to run, and this one has 1 GB. The agents' sessions already survive a crash, because they are replayed from events, so a job only has to start them in the right
 order. *Cost:* steps cannot loop or branch, and a job has at most 30 of them.
 
+### A change waits for its checks
+Instructions are changed quickly, and what they break is seen days later by somebody else. *Instead:* change at once and warn afterwards, which is what most tools do. *Cost:* a change takes a
+minute or more, and each check asks an AI two to six times. An agent without checks changes at once.
+
+### Two of three, and a person above it
+An AI that is right nine times out of ten would fail one honest change in ten if one wrong answer were enough. *Instead:* one try, or a score with a limit. *Cost:* an answer that is wrong one time in
+three can still pass. And the AI that compares makes mistakes, so words that have to be in an answer are looked up without it, and a person can overrule it, with their name beside it.
+
+### A check never acts
+*Instead:* a second workspace with copies of everything, where agents may do as they like. It would show more, and would have to be kept like the real one. *Cost:* a check sees that an agent would ask
+for a payment, not what it does after the payment was made.
+
 ### An agent in a room knows less than in a chat
 It could be told to keep private things to itself. Models do not do that reliably, so it does not get them. *Cost:* "how many days of leave do I have?" is not answered in a room; ask it in your own chat.
 

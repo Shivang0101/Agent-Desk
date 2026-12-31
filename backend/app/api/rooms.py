@@ -317,7 +317,7 @@ async def take_agent_out(room_id: UUID, agent_id: UUID, request: Request, tx: Tr
 
 @router.get("/{kind}/{place}/live")
 async def live(
-    kind: Literal["threads", "rooms", "jobs"], place: UUID, request: Request, tx: Tr, who: Who
+    kind: Literal["threads", "rooms", "jobs", "checks"], place: UUID, request: Request, tx: Tr, who: Who
 ) -> StreamingResponse:
     """What is new here, for as long as the page is open (app/live.py). A page that is told no looks by itself."""
     listeners: Listeners = request.app.state.listeners
@@ -328,8 +328,8 @@ async def live(
                 return bool(await thread_for(tx, who, place))
             except HTTPException:
                 return False
-        ask = "SELECT in_room(:p)" if kind == "rooms" else "SELECT sees_job(:p)"
-        return bool(await tx.value(ask, p=place))
+        ask = {"rooms": "in_room", "jobs": "sees_job", "checks": "manages_agent"}[kind]
+        return bool(await tx.value(f"SELECT {ask}(:p)", p=place))
 
     async def still() -> bool:
         async with request.app.state.db.member(who.tenant_id, who.member_id) as tx:

@@ -75,7 +75,7 @@ async def system_prompt(
         )
     if memories:  # chosen by app/memory.py; every agent of this person knows them, and no one else's does
         parts.append(about_person(person["display_name"], memories))
-    if sess["kind"] == "task" and not sess["options"].get("job_step"):
+    if sess["kind"] == "task" and not sess["options"].get("job_step") and not sess["options"].get("check_result"):
         parts.append(
             "## This task\nYou are working in the background. When finished, write a short report of what you did and what still needs a decision."
         )
@@ -90,7 +90,7 @@ async def system_prompt(
             f"## This job\nEverybody with a step in this job reads your result, and later steps build on it. Nothing private of {person['display_name']} "
             "is available here: no memory, lists or accounts."
         )
-    elif sess["surface"] == "shared":
+    elif sess["surface"] == "shared" and not sess["options"].get("check"):
         parts.append("## This conversation\nOthers can read it. Personal accounts are not available here.")
     return "\n\n".join(parts)
 

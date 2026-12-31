@@ -110,6 +110,18 @@ async def furnished(w: World) -> tuple:
     steps = [{"title": "secret plans", "who": "me"}, {"title": "b1b2b3", "who": "Max", "after": [1]}]
     job = await w.api.post("/v1/jobs", headers=ev, json={"title": "secret plans", "steps": steps})
     await w.work()
+    check = await w.api.post(
+        "/v1/checks",
+        headers=ev,
+        json={"agent_id": agent["id"], "question": "secret plans", "must_say": ["b1b2b3"]},
+    )
+    w.models.script = [lambda req: says("Asha")]
+    await w.work()
+    body = {"name": agent["name"], "instructions": "secret plans", "visibility": "workspace"}
+    draft = (await w.api.put(f"/v1/agents/{agent['id']}", headers=ev, json=body)).json()["draft"]
+    await w.work()
+    [run] = await w.rows("SELECT id FROM check_runs WHERE draft_id = CAST(:d AS uuid)", d=draft)
+    [result] = await w.rows("SELECT id FROM check_results WHERE run_id = :r", r=run["id"])
     [payee] = [str(r["id"]) for r in await w.rows("SELECT id FROM payees WHERE tenant_id = :t", **t)]
     [limit] = [str(r["id"]) for r in await w.rows("SELECT id FROM payment_limits WHERE tenant_id = :t", **t)]
     return owner, {
@@ -122,6 +134,7 @@ async def furnished(w: World) -> tuple:
         "customer_id": c.json()["id"], "number": 1, "message_id": str(reply[0]["id"]), "todo_id": todo.json()["id"],
         "leave_id": leave.json()["id"], "document_id": doc.json()["id"], "assignee_id": str(friend.id), "owner_id": str(friend.id),
         "room_id": room.json()["id"], "job_id": job.json()["id"], "place": room.json()["id"], "kind": "rooms", "do": "pause",
+        "check_id": check.json()["id"], "draft_id": draft, "run_id": str(run["id"]), "result_id": str(result["id"]),
     }  # fmt: skip
 
 
@@ -173,7 +186,7 @@ async def test_no_address_shows_or_changes_another_workspace(world: World):
     owner, ids = await furnished(world)
     stranger = await world.workspace("Elsewhere")
     await world.agent(stranger, "Mine")
-    tables = "agents members threads messages schedules skills api_keys memories alerts grants policy_rules approvals payouts payment_requests payment_accounts payment_limits payees connector_installs agent_connectors slack_links refunds list_rows drills teams memory_proposals documents document_files document_pieces customers tickets ticket_messages discounts todos leave_requests rooms room_people room_agents jobs job_steps job_log events sessions invites".split()
+    tables = "agents members threads messages schedules skills api_keys memories alerts grants policy_rules approvals payouts payment_requests payment_accounts payment_limits payees connector_installs agent_connectors slack_links refunds list_rows drills teams memory_proposals documents document_files document_pieces customers tickets ticket_messages discounts todos leave_requests rooms room_people room_agents jobs job_steps job_log checks agent_drafts check_runs check_results check_settings events sessions invites".split()
 
     async def snapshot():
         return {

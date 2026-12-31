@@ -32,7 +32,7 @@ export function Card({ title, right, children }: { title?: ReactNode; right?: Re
 }
 
 const TONES: Record<string, string> = {
-  active: "ok", paid: "ok", processed: "ok", done: "ok", allowed: "ok", allow: "ok",
+  active: "ok", passed: "ok", held: "bad", stopped: "warn", checking: "info", answering: "info", judging: "info", paid: "ok", processed: "ok", done: "ok", allowed: "ok", allow: "ok",
   running: "info", waiting: "warn", ask: "warn", paused: "warn", pending: "warn", processing: "info", sending: "info", queued: "info",
   verifying: "info", unknown: "bad", failed: "bad", rejected: "bad", reversed: "bad", cancelled: "bad", denied: "bad", deny: "bad", disabled: "bad",
 };

@@ -142,6 +142,21 @@ the guard refuses them when the worker asks anyway.
 
 An agent may call another one by name. After three such calls in a row a person has to say something, so that they cannot go on among themselves.
 
+## A wrong answer becomes a check
+
+`app/checks.py`. Somebody presses *This is wrong*, and a row in `checks` keeps the question and what makes an answer right.
+
+1. Somebody changes the agent's instructions or models. If it has checks, the change becomes a row in `agent_drafts`, and the agent stays as it is.
+2. A run starts. Each check becomes a piece of background work of its own, with the draft's instructions in place of the agent's. At most four at a time, so that people are not kept waiting.
+3. The agent may look things up. For every other tool the guard answers "it would have": nothing is paid, sent, saved or asked. A trigger refuses an approval from such work even
+   if the guard had a mistake.
+4. The answer is compared. First by a program: words that have to be in it or must not be, tools that it had to use or must not. Then, only if somebody wrote what a right answer says, by a second AI.
+5. One right answer passes. A wrong one is asked again, and then two of three have to be right, because an AI does not always say the same.
+6. All passed: a function in Postgres puts the draft into use and gives it the next version number. It refuses unless every check that is on passed in a run of this very draft. One
+   failed: the draft is *held*, and a person decides. No AI answered: held as well, since nobody knows.
+
+A crash in the middle loses nothing. A run is rows, and any worker goes on with it.
+
 ## What the checker does
 
 Before a person sees an answer to a customer, a message, a discount, a refund or a change in GitHub, a second model reads it with the ticket and says "fine", "look again" or "wrong", and why

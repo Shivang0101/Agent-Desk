@@ -13,6 +13,7 @@ const STOPS: [string, string, string][] = [
   ["/jobs", "Jobs", "The same evening as a plan: one step is done by an agent, the next waits for a colleague."],
   ["/tickets", "Tickets", "A customer's question, and the answer that an agent wrote and a person approved."],
   ["/documents", "Documents", "What agents answer from. Open the chat with Knowledge to see an answer name its page."],
+  ["/checks", "Checks", "A wrong answer became a question for every later version, and it stopped a bad change of Knowledge."],
   ["/payments", "Payments", "Limits, payees, and the fake request that was caught."],
   ["/admin", "Admin", "The stop button, the AI budget, and a history nobody can edit."],
 ];

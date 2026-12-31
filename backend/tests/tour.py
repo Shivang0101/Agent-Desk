@@ -289,6 +289,25 @@ async def play(w: World) -> Member:
     ]  # fmt: skip
     await w.chat(olive, agents["Knowledge"], "Until when can a customer change the address?")
 
+    # Max once got a wrong answer from it. It became a check, and a change of Olive's is held back by it.
+    wrong = await ok(await w.api.post("/v1/checks", headers=max_.everyday(), json={"agent_id": agents["Knowledge"]["id"], "question": "What do 25 notebooks cost?", "right_answer": "2,500 rupees, because from 20 pieces a notebook costs 100.", "must_say": ["2,500"], "wrong_answer": "25 notebooks cost 3,000 rupees."}))  # fmt: skip
+    look = says("", ("search_documents", {"question": "notebook price"}), cost=0.001)
+    w.models.script = [
+        look,
+        says("2,500 rupees: from 20 pieces a notebook costs 100 [Price list 2027, page 1].", cost=0.001),
+    ]
+    await w.work()
+    await ok(await w.api.post(f"/v1/checks/{wrong['id']}/on", headers=head))
+    await w.work()
+    knows = await ok(await w.api.get(f"/v1/agents/{agents['Knowledge']['id']}", headers=head))
+    short = {k: knows[k] for k in ("name", "about", "visibility", "auto_review", "max_concurrency", "model_overrides")}  # fmt: skip
+    w.models.script = [
+        says("25 notebooks cost 3,000 rupees.", cost=0.001),
+        says("A notebook costs 120 rupees, so 3,000 rupees.", cost=0.001),
+    ]
+    await ok(await w.api.put(f"/v1/agents/{knows['id']}", headers=head, json={**short, "instructions": "Answer in one short sentence."}))  # fmt: skip
+    await w.work()
+
     # Watcher runs on its schedule. The first AI does not answer, so the next one does.
     monday = next(
         s for s in await ok(await w.api.get("/v1/schedules", headers=head)) if s["name"] == "Monday news"
@@ -391,6 +410,28 @@ async def spread(who: Member) -> None:
             "UPDATE notifications n SET created_at = a.created_at FROM approvals a WHERE n.tenant_id = %(t)s AND n.ref_id = a.id",
             t,
         )
+        await c.execute(
+            "UPDATE check_runs r SET created_at = m.at, finished_at = m.at + interval '14 seconds' FROM moved m JOIN sessions s ON s.id = m.id "
+            "WHERE r.tenant_id = %(t)s AND s.options->'check'->>'run' = r.id::text",
+            t,
+        )
+        await c.execute(
+            "UPDATE agent_drafts d SET created_at = r.created_at FROM check_runs r WHERE r.draft_id = d.id AND d.tenant_id = %(t)s",
+            t,
+        )
+        await c.execute(
+            "UPDATE checks c SET created_at = (SELECT min(r.created_at) FROM check_runs r WHERE r.agent_id = c.agent_id) - interval '2 hours' "
+            "WHERE tenant_id = %(t)s",
+            t,
+        )
+        await c.execute(
+            "UPDATE notifications n SET created_at = r.finished_at FROM check_runs r WHERE n.tenant_id = %(t)s AND n.ref_id = r.id",
+            t,
+        )
+        await c.execute(
+            "UPDATE notifications n SET created_at = c.created_at FROM checks c WHERE n.tenant_id = %(t)s AND n.ref_id = c.id",
+            t,
+        )
         for table in ("agents", "policy_rules", "agent_versions", "audit_log"):
             await c.execute(
                 f"UPDATE {table} SET created_at = created_at - interval '9 days' WHERE tenant_id = %(t)s", t
@@ -435,6 +476,9 @@ async def write_down(w: World, who: Member) -> dict[str, Any]:
         await get(f"/v1/rooms/{r['id']}")
     for j in (await get("/v1/jobs"))["jobs"]:
         await get(f"/v1/jobs/{j['id']}")
+    for a in (await get("/v1/checks"))["agents"]:
+        for r in (await get(f"/v1/checks/agents/{a['id']}"))["runs"]:
+            await get(f"/v1/checks/runs/{r['id']}")
     for t in answers["/v1/tickets?q="] + answers["/v1/tickets?q=&status=solved"]:
         await get(f"/v1/tickets/{t['number']}")
     answers["/v1/practice"] = {"robbery": True, "crash": False}

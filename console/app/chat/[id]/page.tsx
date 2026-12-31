@@ -2,6 +2,7 @@
 import Link from "@/components/link";
 import { use, useEffect, useRef, useState } from "react";
 import { BeingWritten, Composer, From, team } from "@/components/chat";
+import { asked, Wrong } from "@/components/checks";
 import { Text } from "@/components/text";
 import { Btn, Card, Empty, Err, Loading } from "@/components/ui";
 import { takeDraft } from "@/lib/draft";
@@ -93,6 +94,7 @@ export default function Chat({ params }: { params: Promise<{ id: string }> }) {
                 <div className="who">{m.author}{m.author_kind === "agent" && m.session_id && <> · <Link href={`/work/${m.session_id}`}>how it got there</Link></>}</div>
                 {m.author_kind === "member" ? m.content : <Text>{m.content}</Text>}
                 <From of={m.sources} />
+                {m.author_kind === "agent" && <Wrong agent={{ id: m.author_id, name: m.author }} question={asked(messages, m)} answer={m.content} />}
               </div>
             ))}
             <BeingWritten of={live.writing} />

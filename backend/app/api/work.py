@@ -158,6 +158,7 @@ def _can_retry(s: Row, st: sessions.State) -> bool:
     return (
         s["kind"] in ("task", "scheduled")
         and not s["options"].get("job_step")
+        and not s["options"].get("check")
         and (s["status"] in ("failed", "cancelled") or (s["status"] == "done" and bool(st.stopped)))
     )
 
@@ -187,7 +188,7 @@ async def list_sessions(
     return await tx.all(
         "SELECT s.id, s.agent_id, a.name AS agent, s.kind, s.status, coalesce(s.title, t.title) AS title, s.thread_id, s.created_at, s.updated_at, "
         "(SELECT coalesce(sum(u.cost_usd), 0) FROM usage_events u WHERE u.session_id = s.id)::float AS cost_usd "
-        "FROM sessions s JOIN agents a ON a.id = s.agent_id LEFT JOIN threads t ON t.id = s.thread_id WHERE s.requested_by = :m AND s.kind <> 'subagent' "
+        "FROM sessions s JOIN agents a ON a.id = s.agent_id LEFT JOIN threads t ON t.id = s.thread_id WHERE s.requested_by = :m AND s.kind <> 'subagent' AND NOT s.options ? 'check' "
         "AND (CAST(:a AS uuid) IS NULL OR s.agent_id = :a) AND (CAST(:k AS text) IS NULL OR s.kind = :k) "
         "AND (CAST(:s AS text) IS NULL OR s.status = :s) ORDER BY s.updated_at DESC LIMIT 100",
         m=who.member_id,

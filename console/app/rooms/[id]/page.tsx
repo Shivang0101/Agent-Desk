@@ -3,6 +3,7 @@ import Link from "@/components/link";
 import { useRouter } from "next/navigation";
 import { use, useEffect, useRef, useState } from "react";
 import { BeingWritten, Composer, From, team } from "@/components/chat";
+import { asked, Wrong } from "@/components/checks";
 import { Text } from "@/components/text";
 import { Badge, Btn, Card, Empty, Err, Loading } from "@/components/ui";
 import { api, useAction, useGet, type Row } from "@/lib/api";
@@ -86,6 +87,7 @@ export default function Room({ params }: { params: Promise<{ id: string }> }) {
                 <div className="who">{m.author ?? "Somebody who left"}{m.for_name && ` for ${m.for_name}`}{m.session_id && <> · <Link href={`/work/${m.session_id}`}>how it got there</Link></>}</div>
                 {m.author_kind === "member" ? m.content : <Text>{m.content}</Text>}
                 <From of={m.sources} />
+                {m.author_kind === "agent" && m.author && !shut && <Wrong agent={{ id: m.author_id, name: m.author }} question={asked(messages, m)} answer={m.content} />}
               </div>
             ))}
             <BeingWritten of={live.writing} who={(w) => ` for ${w.for === mine ? "you" : people.find((p: Row) => p.id === w.for)?.name ?? "a colleague"}`} />

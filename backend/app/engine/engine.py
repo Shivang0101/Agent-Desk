@@ -17,7 +17,7 @@ import socket
 from typing import Any
 from uuid import UUID, uuid4, uuid5
 
-from app import documents, limits, memory, rooms
+from app import checks, documents, limits, memory, rooms
 from app.db import Db, J, Row, Tx, notify
 from app.domain import ToolCall, ToolResult, ToolSpec
 from app.engine import context
@@ -167,9 +167,10 @@ class Run:
                             "SELECT thread_id FROM sessions WHERE id = :r", r=sess["root_id"]
                         )
                 own = await limits.of(tx, sess["agent_id"])
-            assert agent
+                assert agent
+                agent = await checks.as_checked(tx, sess, agent)
             self.sess, self.agent, self.limits, state = sess, agent, own, fold(events)
-            if stopped or agent["status"] != "active":
+            if stopped or (agent["status"] != "active" and not sess["options"].get("check")):
                 await self._status("waiting")  # picked up again when a person resumes it
                 return "paused"
             if state.open_calls and not state.stopped:
@@ -373,6 +374,10 @@ class Run:
                     )
                     moved = True
                     continue
+            if c.decision.get("source") == "check":  # only written down: app/checks.py
+                await self._result(call, ToolResult(**checks.pretended(call.name, c.decision["reason"])))
+                moved = True
+                continue
             if spec.runs_in == "engine":
                 moved = await self._split_work(state, c) or moved
                 continue

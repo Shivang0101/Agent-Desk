@@ -6,7 +6,7 @@ import re
 from typing import Any
 from uuid import UUID, uuid5
 
-from app import lists, memory
+from app import checks, lists, memory
 from app.db import Db, Row, Tx, notify
 from app.domain import ToolResult
 from app.models.types import Models
@@ -20,6 +20,8 @@ class Builtins:
         self.st, self.db, self.models = st, db, models
 
     async def run(self, sess: Row, agent: Row, call_id: str, name: str, args: dict[str, Any]) -> ToolResult:
+        if sess["options"].get("check") and name not in checks.REAL:
+            return ToolResult(**checks.pretended(name, ""))
         vec = None
         if name in ("remember", "search_memory"):
             vec = await memory.embed(self.models, args.get("content") or args.get("query") or "")

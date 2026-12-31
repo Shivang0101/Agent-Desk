@@ -21,7 +21,10 @@ second list and say how it was shown.
 - **Documents found by their meaning.** Tested with made-up vectors, like the memories. Without a Gemini or OpenAI key, words are compared, so a question in other words than the
   document's can miss.
 - **Holidays.** Leave counts Monday to Friday. Public holidays, half days and shifts are not known.
-- **The pages of 0.10, 0.11 and 0.12 in a real browser.** Every new page was pressed through by a script that has no screen. How they look on a phone was not seen.
+- **How well a real AI judges an answer.** The checks were tested with scripted verdicts. How often a real one calls a right answer wrong was not measured. Words that have to be in an answer
+  need no AI, so use them for numbers and dates.
+- **Checks of longer talks.** A check is one question. What goes wrong in the fifth message of a chat, or because of somebody's memory, cannot be checked yet.
+- **The pages of 0.10 to 0.13 in a real browser.** Every new page was pressed through by a script that has no screen. How they look on a phone was not seen.
 - **Memories found by their meaning.** The search was tested with made-up vectors, not with Gemini's or OpenAI's. Without them, words are compared.
 - **Razorpay.** Tested against a stand-in written from their documentation, not with real test keys. That
   includes refunds and their webhooks.

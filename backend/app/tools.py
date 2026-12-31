@@ -533,6 +533,10 @@ def private_here(sess: dict[str, Any]) -> frozenset[str]:
         return frozenset()
     if sess["options"].get("room"):
         return PRIVATE
+    if sess["options"].get(
+        "check"
+    ):  # it sees the tools that it has in a chat, and none of the private ones does anything
+        return frozenset()
     if sess["options"].get("job"):  # a step of a job starts no work beside it: the plan is what people said yes to
         return PRIVATE | {"start_task", "plan_job"}
     return PRIVATE | {"draft_message", "plan_job"}  # a channel in Slack, where nobody can press a button
@@ -540,7 +544,7 @@ def private_here(sess: dict[str, Any]) -> frozenset[str]:
 
 def place_of(sess: dict[str, Any]) -> dict[str, Any]:
     """What work that is started from here has to know about where it is."""
-    return {k: v for k, v in sess["options"].items() if k in ("room", "job")}
+    return {k: v for k, v in sess["options"].items() if k in ("room", "job", "check")}
 
 
 # Opened to an agent by name, never by leaving its limits empty: an agent that nobody thought about does not read the customers.

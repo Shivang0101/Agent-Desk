@@ -15,7 +15,7 @@ from fastapi import FastAPI, HTTPException, Request
 from starlette.routing import Route
 
 from app import documents, records, slack_in
-from app.api import agents, company, jobs, mcp_server, practice, rooms, work, workspace
+from app.api import agents, checks, company, jobs, mcp_server, practice, rooms, work, workspace
 from app.db import Db, J, make_engine
 from app.live import Listeners, Speaker, connect
 from app.settings import Settings, get_settings
@@ -62,6 +62,7 @@ def create_app(
         company.router,
         rooms.router,
         jobs.router,
+        checks.router,
     ):
         app.include_router(r)
 

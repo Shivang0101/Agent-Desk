@@ -1,0 +1,8 @@
+{
+ "when": "2026-12-31",
+ "note": "The complete record of these two runs was not kept, only the numbers that were written down on the day.",
+ "runs": [
+  { "people": 50, "killed": [], "half": 8, "19 of 20": 20, "MB": 585, "questions to the AI": 734, "leaks": 0, "lost": 0, "paid": 10, "paid twice": 0 },
+  { "people": 200, "killed": ["worker", "postgres"], "half": 38, "19 of 20": 127, "MB": 596, "questions to the AI": 2180, "leaks": 0, "lost": 0, "paid": 10, "paid twice": 0 }
+ ]
+}

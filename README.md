@@ -200,6 +200,14 @@ A visitor can see all of this without an account: **Look around a sample company
   from outside. A room can also be made open: then everyone finds it and may walk in. An agent that answers there sees what was said in the room and what everyone here may know, and none of the private things of whoever asked.
 - **Answers appear while they are written**, in chats, rooms and jobs.
 
+### Checks: a wrong answer happens once
+
+- **"This is wrong"** stands under every answer. Say what a right answer says, and it becomes a check for that agent.
+- **A changed agent has to pass.** New instructions or another AI model wait until every check of that agent is answered rightly. Until then the version before goes on
+  answering. If one fails, the change is held back, and you see each answer and why it was wrong.
+- **Nothing happens for real in a check.** The agent may look things up. A payment, a message or a saved note is only written down as "it would have".
+- You can use a version that did not pass, with a reason that stays in the history. And you can say that an answer was right after all, because the AI that compares can be wrong too.
+
 ### A team of eight agents
 
 **Ready agents** adds them with one press. What needs a yes is kept by the guard, not by what the agent was told.
@@ -219,7 +227,8 @@ A refund goes through four hands: Support reads the ticket, Finance finds the pa
 it keeps the approved answer, and you send it from your own mail.
 
 A test with made-up people and a pretend AI runs all of this at once, and kills parts of it in the middle: `local/crowd`.
-[What is not proved yet](docs/not-proved-yet.md) has its numbers.
+The page **About** plays a recording of the longest one, and [`results`](results) keeps what every run gave. Anyone may open the page, at `/about`.
+[What is not proved yet](docs/not-proved-yet.md) has the rest.
 
 
 ## Four things to try
@@ -261,12 +270,15 @@ On a public site the crash button is refused.
 | `console` | the website |
 | `infra` | a bigger cloud setup in OpenTofu; not in use |
 | `server` | the version for one small public server |
+| `local/crowd` | the crowd test |
+| `results` | what each crowd test gave. Nothing in it is overwritten |
 
 To understand the code, read in this order: `migrations/sql/0001_tables.sql`, `app/sessions.py`,
 `app/engine/engine.py`, `app/guard/service.py`, `app/guard/payments.py`. For the four things to try: `app/practice.py`,
 `app/guard/sources.py`, `app/guard/drills.py` and `migrations/sql/0005_practice.sql`. For the limits: `app/limits.py`.
 For documents and records: `app/documents.py`, `app/records.py`, `app/guard/desk.py` and `migrations/sql/0009_records.sql`.
 For jobs, rooms and live answers: `app/jobs.py`, `app/rooms.py`, `app/live.py` and `migrations/sql/0010_jobs_and_rooms.sql`.
+For the checks: `app/checks.py` and `migrations/sql/0011_checks.sql`.
 
 ## Read more
 

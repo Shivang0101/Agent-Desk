@@ -1,5 +1,27 @@
 # What changed
 
+## 0.13
+
+A wrong answer happens once, and everybody can see how all of this was tested.
+
+**New**
+
+- **Checks.** "This is wrong" under an answer turns it into a question that every later version of that agent has to answer rightly. From people who look after
+  the agent it counts at once, from others they decide first. A right answer is described in words, which a second AI compares, or by words and tools, which need no AI.
+- **A changed agent has to pass its checks.** New instructions or models wait, and the version before goes on answering. An agent without checks changes at once, as before.
+- **A check does nothing for real.** Not even an approval can come out of one; the database refuses it.
+- Checks also run after a skill or a limit that they depend on has changed. An admin can let them run every night or after every update. That costs AI, so it is off.
+- **About** shows what was tested: every result of every version, and a recording of 200 made-up people at work for 40 minutes that you can play. It needs no sign-in.
+- **`results`** keeps what each crowd test gave. A new run never overwrites an old one.
+
+**Changed**
+
+- The crowd test can go on for as long as you like, and then kills every part of the server in turn.
+- Letting waiting work in could let in more than there was room for, when two workers looked at the same moment. It cannot now.
+
+**To update:** merge to `main`; the server follows by itself. The database only gets additions, so `desk back` works. Going back means that changes count at once again; the
+checks are kept.
+
 ## 0.12
 
 Work that takes days, and rooms where several people and agents talk.

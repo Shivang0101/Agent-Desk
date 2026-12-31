@@ -39,6 +39,12 @@ is left, and it is a person's own: whoever pastes a private thing into a room ha
 The live words go through Valkey, by the id of the chat. The api passes them to a page only after Postgres has said that this person may read this chat. Valkey itself has no such walls; whoever can sign in to it on the
 inner network can read words while they are written. It keeps none.
 
+**Checks.** Whoever reports a wrong answer writes the question anew in a form. The people who look after the agent (its owner, its managers, admins) read that form, and the wrong answer only
+if the person ticked a box. The conversation stays closed to them. A check runs without anybody's memory, lists, chats or connected accounts, so its answers hold nothing private either, unless
+somebody wrote it into the question. Others see their own reports and whether they were fixed.
+
+**The page About** is open to everybody. It holds the kept results of the tests and nothing from any workspace.
+
 ## Approving a payment
 
 All of these must hold, and the guard checks them again when it pays:

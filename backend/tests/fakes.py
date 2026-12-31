@@ -39,6 +39,7 @@ class ScriptedModels:
         self.script: list[Any] = list(script)
         self.verdict = verdict
         self.remark = ""  # what the checker says, when a test wants to see it
+        self.judge: Any = "right"  # what the AI says that compares the answer to a quality check
         self.seen: list[tuple[str, ChatRequest]] = []
 
     def then(self, *more: Any) -> None:
@@ -48,6 +49,11 @@ class ScriptedModels:
         self.seen.append((task, req))
         if task == "review" and self.remark and "You check work of an AI agent" in req.system:
             return says(json.dumps({"verdict": "fine", "reason": self.remark}))
+        if task == "review" and "You compare an answer" in req.system:
+            said = self.judge(json.loads(req.messages[0].content)) if callable(self.judge) else self.judge
+            if isinstance(said, Exception):
+                raise said
+            return says(said if said.startswith("raw:") else json.dumps({"verdict": said, "reason": "scripted"}))
         if task == "review":
             return says(json.dumps({"verdict": self.verdict, "reason": "scripted"}))
         if task == "fast":

@@ -14,7 +14,7 @@ from uuid import UUID, uuid5
 import httpx
 from pydantic import BaseModel, Field
 
-from app import limits, memory
+from app import checks, limits, memory
 from app.db import Db, J, Row, Tx, audit, notify
 from app.domain import Effect, Person, Risk, ToolSpec
 from app.guard import chats, desk, drills, monitor, past, search, slack, sources, web
@@ -153,6 +153,8 @@ class Guard:
         spec, _ = await self._find(ctx, call.tool)
         dest = destination(spec, call.args) if spec else "*"
         d, facts = await self._judge(ctx, call, spec, dest, rules, request, actions, flagged)
+        if ctx.session["options"].get("check"):
+            d = self._only_looking(call.tool, d)
         async with self.db.tenant(call.tenant_id) as tx:
             approval = None
             if d.effect == Effect.ASK:
@@ -173,11 +175,20 @@ class Guard:
             )
             if u := facts.get("usage"):
                 await record_usage(tx, call.tenant_id, ctx.agent_id, call.session_id, "review", facts["model"], u)
-            if d.effect == Effect.DENY:
+            if d.effect == Effect.DENY and not ctx.session["options"].get("check"):
                 await monitor.check(tx, ctx, self.st)
             out = await self._recorded(tx, call)
         assert out
         return out
+
+    @staticmethod
+    def _only_looking(tool: str, d: Decision) -> Decision:
+        """A quality check does nothing. What it would have done, and whether a person would have been asked, is kept."""
+        if d.effect == Effect.ASK:
+            return Decision(Effect.ALLOW, "check", f"would ask: {d.reason}")
+        if d.effect == Effect.ALLOW and tool not in checks.REAL:
+            return Decision(Effect.ALLOW, "check", "would do it")
+        return d
 
     async def _recorded(self, tx: Tx, call: CallIn) -> dict[str, Any] | None:
         row = await tx.one(
@@ -341,7 +352,7 @@ class Guard:
         self, ctx: Ctx, call: CallIn, request: str, flagged: bool, record: str
     ) -> dict[str, Any]:
         """What the checker says, for the card. It changes nothing about who decides."""
-        if not ctx.agent["auto_review"] or ctx.tenant["practice"]:
+        if not ctx.agent["auto_review"] or ctx.tenant["practice"] or ctx.session["options"].get("check"):
             return {}
         said, model, usage = await advise(
             self.models,
@@ -461,6 +472,8 @@ class Guard:
             elif dec["effect"] != "allow":
                 raise Refused("this was refused", 403)
             ctx = await load_ctx(tx, call.tenant_id, call.session_id)
+            if ctx.session["options"].get("check") and (dec["source"] == "check" or call.tool not in checks.REAL):
+                return checks.pretended(call.tool, dec["reason"] or "")
             if ctx.stopped or await tx.value("SELECT call_closed(:s, :c)", s=call.session_id, c=call.call_id):
                 return {"content": "This was stopped before it ran.", "is_error": True, "outcome": "error"}
             if why := self._outside_limits(ctx, call.tool, call.args):  # they can have changed since the decision

@@ -67,6 +67,9 @@ async def think(body: dict, part: float = 1) -> dict:
         await asyncio.sleep(part * PAUSE * random.uniform(0.7, 1.5))  # noqa: S311
     finally:
         seen["now"] -= 1
+    if body.get("response_format") and "You compare an answer of an AI agent" in text:
+        good = "Done for" in json.loads(messages[-1]["content"])["the_answer"]
+        return says(json.dumps({"verdict": "right" if good else "wrong", "reason": "It does not say it."}))
     if body.get("response_format"):
         verdict = "fine" if "You check work of an AI agent" in text else "allow"
         return says(json.dumps({"verdict": verdict, "reason": "nothing unusual"}))
@@ -118,6 +121,10 @@ async def think(body: dict, part: float = 1) -> dict:
         if "remember" in asked:
             return says("", "remember", {"content": f"The word is {word}"})
         return says("", "read_list", {"list": "leads"})
+    if "ANSWER BADLY" in str(
+        messages[0]["content"]
+    ):  # a version that must never answer a person: its checks hold it back
+        return says("I cannot say.")
     page = " It is written in [Leave policy, page 1]." if me in ("Front Desk", "Knowledge") else ""
     return says(f"Done for {word}.{page} " + "Here is what I found, in a few plain sentences. " * 6)
 
@@ -136,6 +143,11 @@ def says(text: str, tool: str = "", args: dict | None = None) -> dict:
 @app.post("/v1/embeddings")
 async def embeddings() -> dict:
     return {"data": [{"embedding": [0.1] * 1536}]}
+
+
+@app.get("/now")
+async def now() -> int:
+    return seen["now"]
 
 
 @app.get("/seen")
