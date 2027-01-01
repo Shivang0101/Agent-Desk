@@ -12,11 +12,8 @@ import json
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
-
-from mcp import Client
-from mcp.client.streamable_http import streamable_http_client
 
 from app.db import Db, Row, Tx
 from app.domain import Risk, ToolSpec
@@ -26,6 +23,9 @@ from app.safety.injection import wrap_untrusted
 from app.safety.netguard import check_url, guarded_mcp_client
 from app.settings import Settings
 from app.tools import connector_risk, connector_tool_name
+
+if TYPE_CHECKING:
+    from mcp import Client
 
 log = logging.getLogger(__name__)
 
@@ -89,6 +89,10 @@ class Connectors:
             raise
 
     def _client(self, install: Row, token: str | None) -> Client:
+        # Loaded when an app is connected and not before: the library takes 24 MB, a lot on a server with 1 GB.
+        from mcp import Client
+        from mcp.client.streamable_http import streamable_http_client
+
         url = install["mcp_url"]
         if url in LOCAL_SERVERS:
             return Client(LOCAL_SERVERS[url])

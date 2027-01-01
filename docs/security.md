@@ -13,6 +13,38 @@
 The guard is the part to protect most, so it is kept small, and only the load balancer (for `/guard/*`) and the worker
 may connect to it.
 
+## Between colleagues
+
+Each person's conversations, work, memories, lists, schedules and requests are theirs. Managers, admins and owners cannot open them, and
+Postgres enforces it for the api, so a forgotten check in the code shows nothing. What others do see:
+
+- **Admins:** who is here, how much AI each person used, that something was done (*History*) but not what it said.
+- **Approvers and admins:** payment requests, because that is the company's money. The card shows the payment, not the conversation.
+- **Managers:** a question that was put to them, and nothing around it.
+- **Everyone here:** documents, customers, tickets, tasks that somebody gave to somebody else, and on which days a colleague is away.
+- **Nobody else:** a task that you gave yourself. The reason for leave is read by whoever decides about it, and by no admin beside that.
+- **The people in a room:** all that is said there, also what was said before they came. An admin who is not in the room sees neither its name nor its words. A room
+  that was made open is different: everyone sees its name and may walk in, and the others see that they did.
+- **Someone with a step in your job:** the plan and the results of the steps, not the chat it came from.
+- **Whoever runs the server** can read its database and its backups. No setting changes that. Say so to the people who use it.
+
+No admin can put another login on someone's name or give them a new password, because that would open their conversations. Someone who
+forgets a password gets a new one from the person who runs the server. `backend/tests/test_company.py` opens every address as a manager, a
+stand-in, an admin and an owner, and asks the database directly, and looks for a colleague's words. `test_rooms.py` does the same for rooms: it gives a person private notes, chats, lists and leave, lets them call each agent in a room, and
+looks for those words in all that the AI was sent and in all that the others can open.
+
+An agent in a room works with the rights of the person who called it, and its answer is read by everybody there. So it has no tool that reads something private, and gets no memory. One gap
+is left, and it is a person's own: whoever pastes a private thing into a room has shown it to the room.
+
+The live words go through Valkey, by the id of the chat. The api passes them to a page only after Postgres has said that this person may read this chat. Valkey itself has no such walls; whoever can sign in to it on the
+inner network can read words while they are written. It keeps none.
+
+**Checks.** Whoever reports a wrong answer writes the question anew in a form. The people who look after the agent (its owner, its managers, admins) read that form, and the wrong answer only
+if the person ticked a box. The conversation stays closed to them. A check runs without anybody's memory, lists, chats or connected accounts, so its answers hold nothing private either, unless
+somebody wrote it into the question. Others see their own reports and whether they were fixed.
+
+**The page About** is open to everybody. It holds the kept results of the tests and nothing from any workspace.
+
 ## Approving a payment
 
 All of these must hold, and the guard checks them again when it pays:
@@ -38,6 +70,24 @@ Services refuse to start when they are given a secret that belongs to another on
 
 What an agent reads is fenced and labelled as data. That helps, but models can be fooled, so nothing depends on it. The
 protection is that actions need the guard. The cases in `backend/tests/evals` use a model that *has* been fooled.
+
+An uploaded file is text from outside as well, and it is a program's input. It is read by a separate process without keys, with limits on memory and time. What a customer wrote in a ticket is
+fenced like a web page, and an agent that read it asks before it opens a new site.
+
+## What agents may do with the company's records
+
+| What | Who says yes | Where it is kept |
+|---|---|---|
+| an answer to a customer | the person whose agent wrote it | guard, and a trigger in Postgres |
+| a discount | the manager, the stand-in or an admin | guard, and a trigger in Postgres |
+| a task or ticket for a colleague, a new mail address or phone for a customer | the person | guard |
+| the plan of a job | the person whose job it is | guard, and a trigger in Postgres |
+| leave | the manager, never the person or an agent | guard; the api's login cannot do it |
+| a payment or refund | an approver, freshly signed in | guard, see above |
+| anything Engineering writes in a connected app | the person | guard, through the agent's limits |
+
+`backend/tests/test_desk.py` tries to get round each of them with a rule, an earlier yes, a changed text and a direct login to the database. The checker's opinion is advice, and it reads the same text that may have
+fooled the agent, so "fine" is no reason to stop reading.
 
 ## Addresses from outside
 
@@ -77,8 +127,10 @@ again and looks for anything that does not belong there.
   Caddy, the console and the sign-in page are on a network without them.
 - **Settings:** `APP_ENV=server` refuses to start with a default password, without HTTPS, with the crash button, or when apps may be
   at private addresses. `setup.sh` makes every password; none is in the repository.
-- **Sign-in:** nobody can sign up. Passwords are made by the program (98 random bits) and kept as scrypt hashes. One address may try
-  twice, then once every five seconds. A new password ends the sign-ins made with the old one. A token lasts up to an hour more.
+- **Sign-in:** nobody can sign up. Someone with an invitation chooses a password of at least 12 letters; easy ones are refused. `desk person`
+  makes one of 98 random bits. Only scrypt hashes are kept. One name can be tried 8 times from one address and then 3 times a minute, and from
+  all addresses together 30 times and then 10 a minute, so someone who keeps guessing at a name can make that person wait. One address gets 240 a
+  minute, so that an office can come in at nine. A new password ends the sign-ins made with the old one. A token lasts up to an hour more.
 - **Weaker than AWS:** the key that locks saved app keys is in a file on the server, not in KMS. Whoever becomes administrator there has
   everything. There is no second factor. Use it for a demo with practice money and test keys, not for a real company's bank account.
 - **Copies of backups** elsewhere are locked with `MASTER_KEY`, and the address for them can only add files. Someone who takes over the server
@@ -104,5 +156,10 @@ again and looks for anything that does not belong there.
 - Games use the same AI keys as real work. The dollars are counted apart, but a provider's own limit per minute is shared, so a
   busy game can make real agents wait or change provider. Give a public game a key of its own by running it as its own installation.
 - Spotting money tools of connected apps by their names cannot catch everything. Choose which tools an agent may use.
-- Lists and memories are private to a person, but an agent working for that person can read them and use them in its work.
+- Lists, memories and earlier conversations are private to a person, but an agent working for that person can read them and use them in its work.
+  After it searched earlier conversations, it counts as having read private data.
+- Every member can read every document and every customer. There are no walls between teams yet.
+- That a page was read does not prove that the answer repeats it correctly. The link is there so that you can look.
+- *People* is told never to judge an applicant. That is an instruction, not a wall: what it writes about one is still an AI's text.
+- Agents, skills and an agent's instructions belong to the workspace. Do not write a secret into them.
 - Nobody outside has reviewed this yet.

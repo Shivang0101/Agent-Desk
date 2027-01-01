@@ -95,13 +95,144 @@ async def test_wrong_names_and_passwords_look_the_same(site: Site):
     assert signin.WRONG in pages[0].text and not site.jar
 
 
-async def test_tries_are_limited_per_address_which_cannot_be_forged(site: Site):
+async def test_tries_are_limited_per_name_and_per_address_which_cannot_be_forged(site: Site):
     password = site.people.add("Olive")
-    for _ in range(2):
+    for _ in range(signin.Password.HERE.burst):
         await site.enter("olive", "wrong")
-    r = await site.enter("olive", password)  # even the right one has to wait now
+    r = await site.enter(" OLIVE ", password)  # even the right one has to wait now
     assert r.status_code == 401 and "Too many tries" in r.text
     assert (await site.enter("olive", password, address="203.0.113.2")).status_code == 303  # not for someone else
+
+
+async def test_one_name_from_many_addresses_is_limited_too(site: Site):
+    password = site.people.add("Olive")
+    for n in range(signin.Password.NAME.burst):
+        r = await site.enter("olive", "wrong", address=f"192.0.2.{n}")
+        assert signin.WRONG in r.text
+    assert "Too many tries" in (await site.enter("olive", password, address="192.0.2.250")).text
+
+
+async def test_a_whole_office_can_come_in_at_nine(site: Site):
+    people = {f"Person {n}": site.people.add(f"Person {n}") for n in range(50)}
+    pages = [await site.enter(name, password) for name, password in people.items()]  # all from one address
+    assert {r.status_code for r in pages} == {303}
+
+
+@pytest.fixture
+def door(site: Site, monkeypatch: pytest.MonkeyPatch) -> Site:
+    """The same, next to a guard that knows one open invitation."""
+    monkeypatch.setenv("GUARD_INTERNAL_URL", "http://guard:8000")
+    site.open, site.seen = {"code-1": "Meera Nair", "code-2": "Meera Nair"}, []
+
+    def guard(request: httpx.Request) -> httpx.Response:
+        site.seen.append(request)
+        name = site.open.get(json.loads(request.content)["code"])
+        return (
+            httpx.Response(200, json={"name": name, "workspace": "Banyan"})
+            if name
+            else httpx.Response(404, json={})
+        )
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        signin.httpx, "AsyncClient", lambda **kw: real(**({"transport": httpx.MockTransport(guard)} | kw))
+    )
+    site.start()
+    return site
+
+
+GOOD_ONE = "copper lantern sings quietly"
+
+
+async def choose(door: Site, code: str = "code-1", name: str = "Meera", password: str = GOOD_ONE, **kw: Any):
+    form = Q | {
+        "client_id": "console",
+        "invitation": code,
+        "username": name,
+        "password": password,
+        "again": password,
+    }
+    return await door.ask("POST", "/choose", data=form | kw)
+
+
+async def test_an_invitation_lets_someone_choose_their_own_password(door: Site):
+    first = await door.ask("POST", "/choose", data=Q | {"client_id": "console", "invitation": "code-1"})
+    assert first.status_code == 200 and "Meera Nair" in first.text and "Banyan" in first.text
+    assert door.people.all() == {}  # looking changes nothing
+    assert door.seen[0].headers["x-forwarded-for"] == "203.0.113.1"  # so that the guard can slow a guesser down
+    r = await choose(door)
+    assert r.status_code == 303 and r.headers["location"].startswith(f"{SITE}/signin?")
+    assert "code-1" not in r.headers["location"] and door.jar
+    login = verifier(door, "console").verify(await _token(door, r, "console"))
+    assert login.subject == door.people.all()["meera"]["id"]
+    door.jar = ""
+    assert (await door.enter("meera", GOOD_ONE)).status_code == 303
+    assert GOOD_ONE not in (door.folder / "people.json").read_text()
+    # the same invitation makes no second person, also when it is still open because they closed the page
+    assert "already" in (await choose(door, name="Mallory")).text and len(door.people.all()) == 1
+
+
+async def _token(site: Site, r: httpx.Response, client: str) -> str:
+    form = {
+        "grant_type": "authorization_code",
+        "code": httpx.URL(r.headers["location"]).params["code"],
+        "code_verifier": VERIFIER,
+    }
+    r = await site.ask(
+        "POST", "/oauth2/token", data=form | {"client_id": client, "redirect_uri": Q["redirect_uri"]}
+    )
+    return r.json()["access_token"]
+
+
+async def test_nobody_gets_in_without_an_open_invitation_or_takes_a_name(door: Site):
+    door.people.add("Olive")
+    kept = door.people.all()
+    for r in (await choose(door, code="guess"), await choose(door, name="OLIVE"), await choose(door, name="<b>"),
+              await choose(door, again="something else"), await choose(door, redirect_uri="https://evil.example/signin")):  # fmt: skip
+        assert r.status_code == 400 and not door.jar
+    assert door.people.all() == kept
+    assert "<b>" not in (await choose(door, name="<b>x")).text.replace("<b>Banyan</b>", "")
+    door.open.clear()
+    assert "not valid any more" in (await choose(door)).text
+
+
+@pytest.mark.parametrize("bad", ["short", "password1234", "Meera1234567", "aaaaaaaaaaaaaa", "123456789012", "Welcome12345!", "qwertyqwerty"])  # fmt: skip
+async def test_easy_passwords_are_refused(door: Site, bad: str):
+    r = await choose(door, password=bad)
+    assert r.status_code == 400 and door.people.all() == {}
+
+
+def test_what_counts_as_easy():
+    for good in (GOOD_ONE, "Tr0ub4dor&3xyz", "नमस्ते दुनिया साथ", "meera likes green tea"):
+        assert signin.weak(good, "Meera") is None, good
+
+
+async def test_changing_a_password_ends_the_other_sign_ins(door: Site):
+    await choose(door)
+    other = door.jar
+    assert "Change your password" in (await door.ask("GET", "/password")).text
+    new = {"old": GOOD_ONE, "password": "another long sentence here", "again": "another long sentence here"}
+    for bad in ({"old": "wrong"}, {"password": "short", "again": "short"}, {"again": "different one entirely"}):
+        assert (await door.ask("POST", "/password", data=new | bad)).status_code == 400
+    r = await door.ask("POST", "/password", data=new)
+    assert r.status_code == 200 and "is changed" in r.text and door.jar != other
+    assert (await door.ask("GET", "/oauth2/authorize", params=Q | {"client_id": "console"})).status_code == 303
+    door.jar = other  # the other computer
+    assert "<form" in (await door.ask("GET", "/oauth2/authorize", params=Q | {"client_id": "console"})).text
+    assert (await door.ask("POST", "/password", data=new)).status_code == 401
+    assert (await door.enter("meera", GOOD_ONE)).status_code == 401
+    assert (await door.enter("meera", "another long sentence here")).status_code == 303
+
+
+async def test_two_people_choosing_at_once_both_stay(door: Site):
+    import asyncio
+
+    got = await asyncio.gather(choose(door), choose(door, code="code-2", name="Meera N"))
+    assert [r.status_code for r in got] == [303, 303] and len(door.people.all()) == 2
+
+
+async def test_without_a_guard_there_is_no_such_page(site: Site):
+    assert (await site.ask("POST", "/choose", data=Q)).status_code == 404
 
 
 async def test_staying_signed_in_and_the_end_of_it(site: Site):

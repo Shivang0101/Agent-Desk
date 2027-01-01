@@ -34,6 +34,7 @@ export function Welcome() {
         <p>Each step is written down before it is taken. Another worker reads the record and goes on. If the answer from the payment company was lost, it asks again under the same number, which cannot pay twice. In the tests a worker is killed at every step, and the vendor is still paid once.</p>
       </section>
       <p className="row">
+        <Link className="btn" href="/about">How it was tested</Link>
         {repoUrl.startsWith("https://") && <a className="btn" href={repoUrl}>Read the code</a>}
         <Btn onClick={() => signIn("everyday", "/")}>Sign in</Btn>
         <span className="muted">For the people who work here.</span>

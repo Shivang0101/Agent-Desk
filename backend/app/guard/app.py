@@ -12,6 +12,7 @@ import logging
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -22,7 +23,7 @@ from pydantic import BaseModel, Field, SecretStr, field_validator
 from app import limits
 from app.db import Db, Row, Tx, audit, make_engine
 from app.domain import Person
-from app.guard import drills, people
+from app.guard import desk, drills, people
 from app.guard.connectors import CATALOG
 from app.guard.money import PaymentProblem, currency_of, fmt, to_minor
 from app.guard.oauth import OAuthError
@@ -31,6 +32,7 @@ from app.guard.service import Answer, CallIn, Guard, Refused, StepUp
 from app.guard.slack import SlackError
 from app.models.router import ModelRouter
 from app.models.types import Models
+from app.records import RecordProblem
 from app.safety.netguard import BlockedDestination, check_url, host_of
 from app.settings import Settings, get_settings
 from app.tools import ALL, BY_NAME
@@ -125,7 +127,17 @@ Admin = Annotated[Asker, Depends(fresh_admin)]
 Approver = Annotated[Asker, Depends(fresh_approver)]
 
 internal = APIRouter(prefix="/internal", dependencies=[Depends(worker_only)])
+
+
+async def newcomer(request: Request, g: G) -> None:
+    """An office opens two hundred invitations at nine, from one address. The code is too long to guess, so this only stops floods."""
+    await request.app.state.limiter.check(
+        Policy("newcomer", 600, 600), caller_address(request, g.st.trusted_proxy_hops)
+    )
+
+
 public = APIRouter(prefix="/guard", dependencies=[Depends(visitor)])
+arriving = APIRouter(prefix="/guard", dependencies=[Depends(newcomer)])
 router = APIRouter(prefix="/guard")
 
 
@@ -204,13 +216,18 @@ async def me(who: Who) -> dict[str, Any]:
 APPROVAL = (
     "SELECT a.id, a.kind, a.agent_id, g.name AS agent, a.requested_by, m.display_name AS requested_by_name, a.tool_name, a.args, "
     "a.digest, a.risk, a.destination, a.summary, a.reason, a.warning, a.reviewer, a.sources, a.amount_minor, a.currency, a.scopes_offered, "
-    "a.status, a.decided_scope, a.note, d.display_name AS decided_by_name, a.decided_at, a.expires_at, a.created_at, a.session_id "
+    "a.status, a.decided_scope, a.note, d.display_name AS decided_by_name, a.decided_at, a.expires_at, a.created_at, a.session_id, "
+    "a.for_manager, a.for_manager AND a.status = 'waiting' AND EXISTS (SELECT 1 FROM deciders(a.requested_by) w WHERE w.member_id = :m) AS mine_to_decide, "
+    "CASE WHEN a.for_manager AND a.status = 'waiting' THEN (SELECT string_agg(p.display_name, ' or ' ORDER BY p.display_name) "
+    "FROM deciders(a.requested_by) w JOIN members p ON p.id = w.member_id) END AS waits_for "
     "FROM approvals a JOIN agents g ON g.id = a.agent_id JOIN members m ON m.id = a.requested_by LEFT JOIN members d ON d.id = a.decided_by "
 )
 
 
 @router.get("/approvals")
 async def approvals(g: G, who: Who, status: Literal["waiting", "answered"] = "waiting") -> list[Row]:
+    """What this person asked for or may decide. What an agent wants to do for somebody else is private, also from admins:
+    it can hold a line of their mail. The exceptions are the company's money, and what was put to a manager."""
     async with g.db.tenant(who.tenant_id) as tx:
         rows = await tx.all(
             APPROVAL
@@ -219,16 +236,20 @@ async def approvals(g: G, who: Who, status: Literal["waiting", "answered"] = "wa
                 if status == "waiting"
                 else "WHERE a.status <> 'waiting' "
             )
-            + "AND (a.requested_by = :m OR :admin "
-            "OR (a.kind = 'payment' AND :ap)) ORDER BY a.created_at DESC LIMIT 100",
+            + "AND (a.requested_by = :m OR (a.kind = 'payment' AND :pays) OR (a.for_manager AND (a.decided_by = :m "
+            "OR (a.status = 'waiting' AND EXISTS (SELECT 1 FROM deciders(a.requested_by) w WHERE w.member_id = :m))))) "
+            "ORDER BY a.created_at DESC LIMIT 100",
             m=who.member_id,
-            admin=who.at_least("admin"),
-            ap=who.approver,
+            pays=who.approver or who.at_least("admin"),
         )
         fakes = await drills.cards(tx, who, status == "waiting")  # see guard/drills.py
     rows = sorted([*rows, *fakes], key=lambda r: r["created_at"], reverse=True)
     for r in rows:
-        r["you_can_allow"] = who.approver if r["kind"] == "payment" else r["requested_by"] == who.member_id
+        mine = r["requested_by"] == who.member_id
+        decides = r.pop("mine_to_decide", False)
+        r["you_can_allow"] = who.approver if r["kind"] == "payment" else decides if r.get("for_manager") else mine
+        if not mine:
+            r["session_id"] = None  # the work itself is theirs alone
         r["amount"] = fmt(r["amount_minor"], r["currency"]) if r["amount_minor"] else None
     return rows
 
@@ -265,6 +286,43 @@ async def revoke(grant_id: UUID, g: G, who: Who) -> dict[str, bool]:
     return {"ok": True}
 
 
+# ------------------------------------------------------------------ leave
+class LeaveAnswer(BaseModel):
+    decision: Literal["approve", "refuse"]
+    note: str | None = Field(None, max_length=500)
+
+
+class LeaveDays(BaseModel):
+    days: int = Field(ge=0, le=366)
+
+
+@router.get("/leave")
+async def leave_waiting(g: G, who: Who) -> list[Row]:
+    """What this person decides about today, as a manager, a stand-in or an admin."""
+    async with g.db.tenant(who.tenant_id) as tx:
+        return await desk.leave_to_decide(tx, who.member_id)
+
+
+@router.post("/leave/{leave_id}")
+async def decide_leave(leave_id: UUID, b: LeaveAnswer, g: G, who: Who) -> dict[str, str]:
+    async with g.db.tenant(who.tenant_id) as tx:
+        try:
+            r = await desk.decide_leave(tx, who, leave_id, b.decision == "approve", b.note)
+        except RecordProblem as e:
+            raise HTTPException(e.status, str(e)) from None
+        # Whose it was stands in the row. Why they are away does not belong into a history that every admin reads.
+        await audit(tx, who.tenant_id, who.member_id, f"leave.{r['state']}", leave_id)
+    return {"state": r["state"]}
+
+
+@router.put("/leave-days")
+async def leave_days(b: LeaveDays, g: G, who: Admin) -> dict[str, bool]:
+    async with g.db.tenant(who.tenant_id) as tx:
+        await tx.run("UPDATE tenants SET leave_days = :d WHERE id = :t", d=b.days, t=who.tenant_id)
+        await audit(tx, who.tenant_id, who.member_id, "leave_days.set", None, days=b.days)
+    return {"ok": True}
+
+
 # ------------------------------------------------------------------ rules
 class RuleIn(BaseModel):
     scope: Literal["admin", "member"] = "member"
@@ -273,6 +331,7 @@ class RuleIn(BaseModel):
     tool_pattern: str = Field("*", min_length=1, max_length=100)
     risk: Literal["read", "write", "external", "config", "destructive", "spend"] | None = None
     effect: Literal["allow", "ask", "deny"]
+    by_manager: bool = False  # the person's manager answers, not the person
     note: str | None = Field(None, max_length=300)
 
 
@@ -292,11 +351,15 @@ async def add_rule(b: RuleIn, g: G, who: Fresh) -> Row:
         raise HTTPException(403, "only an admin can set workspace rules")
     if b.scope == "member" and b.locked:
         raise HTTPException(422, "only workspace rules can be locked")
+    if b.by_manager:
+        if b.scope != "admin" or b.effect != "ask":
+            raise HTTPException(422, "a rule that asks the manager has to be for everyone")
+        b.locked = True  # or people could loosen it for themselves
     async with g.db.tenant(who.tenant_id) as tx:
         await _agent_exists(tx, b.agent_id)
         row = await tx.one(
-            "INSERT INTO policy_rules (tenant_id, scope, locked, member_id, agent_id, tool_pattern, risk, effect, note, created_by) "
-            "VALUES (:t, :s, :l, :m, :a, :p, :r, :e, :n, :by) RETURNING *",
+            "INSERT INTO policy_rules (tenant_id, scope, locked, member_id, agent_id, tool_pattern, risk, effect, note, created_by, by_manager) "
+            "VALUES (:t, :s, :l, :m, :a, :p, :r, :e, :n, :by, :bm) RETURNING *",
             t=who.tenant_id,
             s=b.scope,
             l=b.locked,
@@ -307,6 +370,7 @@ async def add_rule(b: RuleIn, g: G, who: Fresh) -> Row:
             e=b.effect,
             n=b.note,
             by=who.member_id,
+            bm=b.by_manager,
         )
         assert row
         await audit(tx, who.tenant_id, who.member_id, "rule.added", row["id"], **b.model_dump(mode="json"))
@@ -351,8 +415,102 @@ class MemberIn(BaseModel):
 
 
 class MemberPatch(BaseModel):
+    """Only what is given is changed. null takes a team or an amount away."""
+
     role: Literal["viewer", "member", "admin", "owner"] | None = None
     approver: bool | None = None
+    team_id: UUID | None = None
+    ai_usd_a_day: float | None = Field(None, ge=0.01, le=10_000)
+
+
+class ListIn(BaseModel):
+    text: str = Field(min_length=1, max_length=40_000)
+    only_check: bool = False
+
+
+class TeamIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    manager_id: UUID | None = None
+    stand_in_id: UUID | None = None
+
+
+class AwayIn(BaseModel):
+    until: datetime | None = None
+
+
+class AllowanceIn(BaseModel):
+    ai_usd_a_day: float | None = Field(None, ge=0.01, le=10_000)
+
+
+class LookIn(BaseModel):
+    code: str = Field(max_length=200)
+
+
+@arriving.post("/invitations/look")
+async def look_at_invitation(b: LookIn, g: G) -> dict[str, str]:
+    """Who an open invitation is for. The code in it is the secret: whoever has it may see this, and may join."""
+    async with g.db.system() as tx:
+        return await people.look(tx, b.code)
+
+
+@router.post("/members/list", status_code=201)
+async def add_many(b: ListIn, g: G, who: Admin) -> dict[str, Any]:
+    """A whole list of people at once, as pasted from a spreadsheet. All of them or, if one line is wrong, nobody."""
+    async with g.db.tenant(who.tenant_id) as tx:
+        rows = await people.read_list(tx, who, b.text)
+        wrong = [r for r in rows if r["problem"]]
+        if not b.only_check and not wrong:
+            for r in rows:
+                if not r["here"]:
+                    code = await people.add_from_list(tx, who, r)
+                    r["join_link"] = f"{g.st.console_url.rstrip('/')}/join#{code}"
+    return {
+        "people": rows,
+        "wrong": len(wrong),
+        "added": 0 if b.only_check or wrong else len([r for r in rows if not r["here"]]),
+    }
+
+
+@router.post("/teams", status_code=201)
+async def add_team(b: TeamIn, g: G, who: Admin) -> dict[str, UUID]:
+    async with g.db.tenant(who.tenant_id) as tx:
+        return {"id": await people.save_team(tx, who, None, b.name, b.manager_id, b.stand_in_id)}
+
+
+@router.put("/teams/{team_id}")
+async def change_team(team_id: UUID, b: TeamIn, g: G, who: Admin) -> dict[str, UUID]:
+    async with g.db.tenant(who.tenant_id) as tx:
+        return {"id": await people.save_team(tx, who, team_id, b.name, b.manager_id, b.stand_in_id)}
+
+
+@router.delete("/teams/{team_id}")
+async def delete_team(team_id: UUID, g: G, who: Admin) -> dict[str, bool]:
+    """Its people stay; an admin answers for them until they are in another team."""
+    async with g.db.tenant(who.tenant_id) as tx:
+        await _found(await tx.one("DELETE FROM teams WHERE id = :i RETURNING id", i=team_id), "team")
+        await audit(tx, who.tenant_id, who.member_id, "team.deleted", team_id)
+    return {"ok": True}
+
+
+@router.put("/me/away")
+async def away(b: AwayIn, g: G, who: Who) -> dict[str, bool]:
+    """Until then, what waits for this person as a manager goes to the stand-in, or to an admin."""
+    async with g.db.tenant(who.tenant_id) as tx:
+        await tx.run("UPDATE members SET away_until = :u WHERE id = :m", u=b.until, m=who.member_id)
+        await audit(tx, who.tenant_id, who.member_id, "member.away", who.member_id, until=str(b.until or ""))
+    return {"ok": True}
+
+
+@router.put("/allowance")
+async def allowance(b: AllowanceIn, g: G, who: Admin) -> dict[str, bool]:
+    async with g.db.tenant(who.tenant_id) as tx:
+        await tx.run(
+            "UPDATE tenants SET person_ai_usd_a_day = CAST(:u AS numeric) WHERE id = :t",
+            u=b.ai_usd_a_day,
+            t=who.tenant_id,
+        )
+        await audit(tx, who.tenant_id, who.member_id, "allowance.set", None, ai_usd_a_day=b.ai_usd_a_day)
+    return {"ok": True}
 
 
 @router.post("/members", status_code=201)
@@ -386,6 +544,8 @@ async def change_member(member_id: UUID, b: MemberPatch, g: G, who: Fresh) -> di
             await people.change_member(tx, who, member_id, b.role, remove=False)
         if b.approver is not None:
             await people.set_approver(tx, who, member_id, b.approver)
+        if given := b.model_fields_set & {"team_id", "ai_usd_a_day"}:
+            await people.place(tx, who, member_id, {k: getattr(b, k) for k in given})
     return {"ok": True}
 
 
@@ -554,8 +714,9 @@ class LimitsIn(BaseModel):
     sites: list[Annotated[str, Field(max_length=300)]] | None = Field(None, max_length=50)
     ai_usd_a_day: float | None = Field(None, ge=0.01, le=10_000)
     steps: int | None = Field(None, ge=1, le=100)
+    asks: list[ToolName] | None = Field(None, max_length=50)  # a person says yes every time
 
-    @field_validator("tools")
+    @field_validator("tools", "asks")
     @classmethod
     def _real(cls, v: list[str] | None) -> list[str] | None:
         for name in v or []:
@@ -581,9 +742,9 @@ async def all_limits(g: G, who: Who) -> dict[str, Any]:
     """Every agent this person can see, with all that limits it, on one page."""
     async with g.db.tenant(who.tenant_id) as tx:
         agents = await tx.all(
-            "SELECT a.id, a.name, a.status, l.tools, l.sites, l.ai_usd_a_day::float AS ai_usd_a_day, l.steps, l.updated_at, "
+            "SELECT a.id, a.name, a.status, l.tools, l.sites, l.ai_usd_a_day::float AS ai_usd_a_day, l.steps, l.asks, l.updated_at, "
             "m.display_name AS set_by, (SELECT coalesce(sum(u.cost_usd), 0)::float FROM usage_events u WHERE u.agent_id = a.id "
-            "AND u.created_at >= period_start('day', a.tenant_id)) AS ai_usd_today, "
+            "AND u.created_at >= (SELECT period_start('day', a.tenant_id))) AS ai_usd_today, "
             "(SELECT coalesce(array_agg(c.connector_key ORDER BY c.connector_key), '{}') FROM agent_connectors c WHERE c.agent_id = a.id) AS apps, "
             "(SELECT count(*) FROM policy_rules r WHERE r.agent_id = a.id AND r.scope = 'admin') AS rules "
             "FROM agents a LEFT JOIN agent_limits l ON l.agent_id = a.id LEFT JOIN members m ON m.id = l.set_by "
@@ -604,7 +765,7 @@ async def all_limits(g: G, who: Who) -> dict[str, Any]:
         "agents": agents,
         "money": money,  # None: this person may not see payments
         "tools": [
-            {"name": t.name, "risk": t.risk.value}
+            {"name": t.name, "risk": t.risk.value, "records": t.source == "records"}
             for t in ALL
             if t.source not in ("practice", "search") and t.name not in limits.ALWAYS
         ],
@@ -625,9 +786,9 @@ async def set_agent_limits(agent_id: UUID, b: LimitsIn, g: G, who: Admin) -> dic
             await tx.run("DELETE FROM agent_limits WHERE agent_id = :a", a=agent_id)
         else:
             await tx.run(
-                "INSERT INTO agent_limits (agent_id, tenant_id, tools, sites, ai_usd_a_day, steps, set_by) "
-                "VALUES (:a, :t, :tools, :sites, CAST(:usd AS numeric), :steps, :m) ON CONFLICT (agent_id) DO UPDATE SET "
-                "tools = EXCLUDED.tools, sites = EXCLUDED.sites, ai_usd_a_day = EXCLUDED.ai_usd_a_day, steps = EXCLUDED.steps, "
+                "INSERT INTO agent_limits (agent_id, tenant_id, tools, sites, ai_usd_a_day, steps, asks, set_by) "
+                "VALUES (:a, :t, :tools, :sites, CAST(:usd AS numeric), :steps, :asks, :m) ON CONFLICT (agent_id) DO UPDATE SET "
+                "tools = EXCLUDED.tools, sites = EXCLUDED.sites, ai_usd_a_day = EXCLUDED.ai_usd_a_day, steps = EXCLUDED.steps, asks = EXCLUDED.asks, "
                 "set_by = EXCLUDED.set_by, updated_at = now()",
                 a=agent_id,
                 t=who.tenant_id,
@@ -635,6 +796,7 @@ async def set_agent_limits(agent_id: UUID, b: LimitsIn, g: G, who: Admin) -> dic
                 sites=b.sites,
                 usd=b.ai_usd_a_day,
                 steps=b.steps,
+                asks=b.asks or None,
                 m=who.member_id,
             )
         await audit(tx, who.tenant_id, who.member_id, "agent.limits_set", agent_id, **b.model_dump(mode="json"))
@@ -1142,7 +1304,7 @@ def create_app(
             await tx.value("SELECT 1")
         return {"status": "ok"}
 
-    for r in (internal, public, router):
+    for r in (internal, public, arriving, router):
         app.include_router(r)
     return app
 

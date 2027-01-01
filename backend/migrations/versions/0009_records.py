@@ -1,0 +1,16 @@
+"""See migrations/sql/0009_records.sql."""
+
+from pathlib import Path
+
+from alembic import op
+
+revision, down_revision = "0009_records", "0008_company"
+
+
+def upgrade() -> None:
+    sql = (Path(__file__).parents[1] / "sql" / f"{revision}.sql").read_text()
+    op.get_bind().connection.cursor().execute(sql)  # as written: no parameter handling
+
+
+def downgrade() -> None:
+    raise NotImplementedError("write a new migration that puts things back")

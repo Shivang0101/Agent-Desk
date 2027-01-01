@@ -8,7 +8,8 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
-from app import examples, limits
+from app import checks, examples, limits
+from app.api.checks import save_version
 from app.api.deps import VISIBLE, Tr, Who, agent_for, need
 from app.db import J, Row, audit
 from app.models.router import parse_chain
@@ -21,8 +22,9 @@ class AgentIn(BaseModel):
     instructions: str = Field("", max_length=20_000)
     visibility: Literal["private", "workspace"] = "private"
     auto_review: bool = True
-    max_concurrency: int = Field(3, ge=1, le=50)
+    max_concurrency: int = Field(10, ge=1, le=50)
     model_overrides: dict[Literal["main"], str] = Field(default_factory=dict)
+    about: str | None = Field(None, max_length=300)  # one line, also for agents that hand work to it
 
     @field_validator("model_overrides")
     @classmethod
@@ -43,24 +45,12 @@ async def list_agents(tx: Tr, who: Who) -> list[Row]:
     return await tx.all(VISIBLE + "ORDER BY a.name", m=who.member_id, admin=who.at_least("admin"))
 
 
-async def _save_version(tx: Tr, who: Who, a: Row, b: AgentIn) -> None:
-    await tx.run(
-        "INSERT INTO agent_versions (tenant_id, agent_id, version, instructions, config, created_by) VALUES (:t, :a, :v, :i, :c, :m)",
-        t=who.tenant_id,
-        a=a["id"],
-        v=a["version"],
-        i=b.instructions,
-        c=J(b.model_dump(exclude={"instructions"})),
-        m=who.member_id,
-    )
-
-
 @router.post("", status_code=201)
 async def create_agent(b: AgentIn, tx: Tr, who: Who) -> Row:
     need(who, "member")
     a = await tx.one(
-        "INSERT INTO agents (tenant_id, owner_member_id, name, instructions, visibility, auto_review, max_concurrency, model_overrides) "
-        "VALUES (:t, :m, :n, :i, :v, :r, :c, :o) ON CONFLICT DO NOTHING RETURNING *",
+        "INSERT INTO agents (tenant_id, owner_member_id, name, instructions, visibility, auto_review, max_concurrency, model_overrides, about) "
+        "VALUES (:t, :m, :n, :i, :v, :r, :c, :o, :d) ON CONFLICT DO NOTHING RETURNING *",
         t=who.tenant_id,
         m=who.member_id,
         n=b.name,
@@ -69,10 +59,11 @@ async def create_agent(b: AgentIn, tx: Tr, who: Who) -> Row:
         r=b.auto_review,
         c=b.max_concurrency,
         o=J(b.model_overrides),
+        d=(b.about or "").strip(),
     )
     if not a:
         raise HTTPException(409, "there is already an agent with that name")
-    await _save_version(tx, who, a, b)
+    await save_version(tx, who, a)
     await audit(tx, who.tenant_id, who.member_id, "agent.created", a["id"], name=b.name)
     return a
 
@@ -94,10 +85,10 @@ async def gallery(tx: Tr, who: Who) -> list[dict[str, Any]]:
     now = {
         r.pop("agent_id"): r
         for r in await tx.all(
-            "SELECT agent_id, tools, sites, ai_usd_a_day::float AS ai_usd_a_day, steps FROM agent_limits"
+            "SELECT agent_id, tools, sites, ai_usd_a_day::float AS ai_usd_a_day, steps, asks FROM agent_limits"
         )
     }
-    shown = ("name", "team", "does", "ask", "instructions", "limits")
+    shown = ("name", "team", "company", "does", "ask", "instructions", "limits")
     return [
         {k: a.get(k) for k in shown}
         | {
@@ -109,6 +100,15 @@ async def gallery(tx: Tr, who: Who) -> list[dict[str, Any]]:
         }
         for a in examples.gallery()
     ]
+
+
+@router.post("/company-team", status_code=201)
+async def add_company_team(tx: Tr, who: Who) -> dict[str, list[str]]:
+    """The eight agents of a company, without those that are here already."""
+    need(who, "admin")
+    new = await examples.add_company(tx, who.tenant_id, who.member_id)
+    await audit(tx, who.tenant_id, who.member_id, "examples.added", None, new=new)
+    return {"new": new}
 
 
 @router.post("/gallery/{name}", status_code=201)
@@ -135,32 +135,67 @@ async def get_agent(agent_id: UUID, tx: Tr, who: Who) -> dict[str, Any]:
         "SELECT version, created_at, instructions FROM agent_versions WHERE agent_id = :a ORDER BY version DESC LIMIT 20",
         a=agent_id,
     )
-    return {**a, "access": access, "versions": versions}
+    # Only those who look after it get an answer to these two.
+    waits = await tx.one(
+        "SELECT id, state, instructions, model_overrides FROM agent_drafts WHERE agent_id = :a AND state IN ('checking', 'held')",
+        a=agent_id,
+    )
+    n = await tx.value("SELECT count(*) FROM checks WHERE agent_id = :a AND state = 'on'", a=agent_id)
+    return {**a, "access": access, "versions": versions, "waits": waits, "checks": n}
 
 
 @router.put("/{agent_id}")
 async def update_agent(agent_id: UUID, b: AgentIn, tx: Tr, who: Who) -> Row:
+    """What the agent says depends on its instructions and its AI. When it has checks, a change of these waits until they pass, and
+    everything else counts at once."""
     await agent_for(tx, who, agent_id, manage=True)
+    # Read under the lock: another one may save now, or a version that waited may go into use.
+    before = await tx.one("SELECT * FROM agents WHERE id = :a FOR UPDATE", a=agent_id)
+    assert before
+    changed = b.instructions != before["instructions"] or b.model_overrides != before["model_overrides"]
+    if changed:
+        await checks.drop_draft(tx, agent_id)
+    waits = changed and await tx.value(
+        "SELECT 1 FROM checks WHERE agent_id = :a AND state = 'on' LIMIT 1", a=agent_id
+    )
     if await tx.value(
         "SELECT 1 FROM agents WHERE lower(name) = lower(:n) AND id <> :a AND status <> 'archived'",
         n=b.name,
         a=agent_id,
     ):
         raise HTTPException(409, "there is already an agent with that name")
-    a = await tx.one(
-        "UPDATE agents SET name = :n, instructions = :i, visibility = :v, auto_review = :r, max_concurrency = :c, model_overrides = :o, "
-        "version = version + 1, updated_at = now() WHERE id = :a RETURNING *",
-        n=b.name,
-        i=b.instructions,
-        v=b.visibility,
-        r=b.auto_review,
-        c=b.max_concurrency,
-        o=J(b.model_overrides),
-        a=agent_id,
+    others = ("name", "visibility", "auto_review", "max_concurrency", "about")
+    same = all(getattr(b, k) in (None, before[k]) for k in others)
+    a = (
+        before
+        if waits and same
+        else await tx.one(
+            "UPDATE agents SET name = :n, instructions = :i, visibility = :v, auto_review = :r, max_concurrency = :c, model_overrides = :o, "
+            "about = coalesce(:d, about), version = version + 1, updated_at = now() WHERE id = :a RETURNING *",
+            n=b.name,
+            i=before["instructions"] if waits else b.instructions,
+            v=b.visibility,
+            r=b.auto_review,
+            c=b.max_concurrency,
+            o=J(before["model_overrides"] if waits else b.model_overrides),
+            d=b.about.strip() if b.about is not None else None,
+            a=agent_id,
+        )
     )
     assert a
-    await _save_version(tx, who, a, b)
-    await audit(tx, who.tenant_id, who.member_id, "agent.updated", agent_id, version=a["version"])
+    if a is not before:
+        await save_version(tx, who, a)
+        await audit(tx, who.tenant_id, who.member_id, "agent.updated", agent_id, version=a["version"])
+    if waits:
+        a["draft"] = await tx.value(
+            "INSERT INTO agent_drafts (tenant_id, agent_id, instructions, model_overrides, made_by) VALUES (:t, :a, :i, :o, :m) RETURNING id",
+            t=who.tenant_id,
+            a=agent_id,
+            i=b.instructions,
+            o=J(b.model_overrides),
+            m=who.member_id,
+        )
+        await checks.start(tx, a, who.member_id, "change", draft=a["draft"])
     return a
 
 

@@ -26,6 +26,7 @@ export default function Agent({ params }: { params: Promise<{ id: string }> }) {
           <Badge>{a.status}</Badge>
           <Link className="btn" href={`/chat/${id}`}>Chat</Link>
           <Link className="btn" href="/limits">Limits</Link>
+          {mine && <Link className="btn" href={`/checks/${id}`}>Checks</Link>}
           {mine && <Btn disabled={busy} onClick={() => status(a.status === "active" ? "paused" : "active")}>{a.status === "active" ? "Pause" : "Resume"}</Btn>}
           {mine && <Btn tone="danger" disabled={busy} onClick={async () => (await ask({ title: `Archive ${a.name}?`, text: "It stops working and leaves the list. Its conversations stay in the records.", yes: "Archive", danger: true })) && status("archived")}>Archive</Btn>}
         </>
@@ -33,24 +34,26 @@ export default function Agent({ params }: { params: Promise<{ id: string }> }) {
     >
       {a.paused_reason && <p className="notice">{a.paused_reason}</p>}
       <Err error={error} />
-      {saved && <p className="notice">Saved.</p>}
+      {saved && <p className="notice">Saved.{a.waits && ` The new instructions wait until ${a.checks === 1 ? "its check has" : `its ${a.checks} checks have`} passed. Everything else counts already.`}</p>}
+      {!saved && a.waits && <p className="notice">{a.waits.state === "checking" ? "A changed version is being checked. The earlier one answers until it has passed." : "A changed version did not pass its checks. The earlier one goes on answering."} What you see in the form is the changed version. <Link href={`/checks/${id}`}>See its checks</Link></p>}
       {mine && (
         <Card title="Settings">
           <Form
-            key={a.version}
+            key={`${a.version} ${a.waits?.id}`}
             submit="Save"
             busy={busy}
             onSave={({ main, ...v }) => run(async () => {
               setSaved(false);
-              await api("PUT", `/v1/agents/${id}`, { ...v, model_overrides: main ? { main } : {} });
+              await api("PUT", `/v1/agents/${id}`, { about: "", ...v, model_overrides: main ? { main } : {} });
               await agent.reload();
               setSaved(true);
             })}
             fields={[
               { name: "name", label: "Name", value: a.name },
-              { name: "instructions", label: "Instructions", type: "textarea", value: a.instructions, optional: true },
+              { name: "about", label: "In one line", value: a.about, optional: true, max: 300, hint: "What it is good for. Agents that hand out work, such as Front Desk, choose by this." },
+              { name: "instructions", label: "Instructions", type: "textarea", value: a.waits?.instructions ?? a.instructions, optional: true, hint: a.checks ? `A change here or of the models first has to pass ${a.checks === 1 ? "its check" : `its ${a.checks} checks`}.` : undefined },
               { name: "visibility", label: "Who can use it", value: a.visibility, options: [["private", "Only me and people I choose"], ["workspace", "Everyone in the workspace"]] },
-              { name: "main", label: "Models", value: a.model_overrides.main ?? "", optional: true, hint: "Leave empty for the usual ones. Example: anthropic:claude-sonnet-5-6, openai:gpt-6.2-sol. The next is used when one fails." },
+              { name: "main", label: "Models", value: (a.waits ?? a).model_overrides.main ?? "", optional: true, hint: "Leave empty for the usual ones. Example: anthropic:claude-sonnet-5-6, openai:gpt-6.2-sol. The next is used when one fails." },
               { name: "max_concurrency", label: "How many jobs at once", type: "number", value: a.max_concurrency, max: 50 },
               { name: "auto_review", label: "Let a second model check risky actions", type: "checkbox", value: a.auto_review, hint: "It may allow clearly wanted ones without asking. Payments always ask." },
             ]}

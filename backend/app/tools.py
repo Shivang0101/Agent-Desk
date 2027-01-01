@@ -68,6 +68,27 @@ def _s(description: str) -> dict[str, str]:
     return {"type": "string", "description": description}
 
 
+def _flag(description: str) -> dict[str, str]:
+    return {"type": "boolean", "description": description}
+
+
+def _record(
+    name: str, risk: Risk, description: str, required: list[str], /, *, always_asks: bool = False, **args: Any
+) -> ToolSpec:
+    """A tool for the company's documents and records (app/guard/desk.py). Each write has an id that comes from the call, so
+    running it again after a crash changes nothing."""
+    return ToolSpec(
+        name=name,
+        risk=risk,
+        description=description,
+        input_schema=obj(required, **args),
+        runs_in="guard",
+        repeatable=True,
+        always_asks=always_asks,
+        source="records",
+    )
+
+
 ALL: list[ToolSpec] = [
     # ---- run by the worker
     ToolSpec(
@@ -80,15 +101,44 @@ ALL: list[ToolSpec] = [
     ToolSpec(
         name="remember",
         risk=Risk.WRITE,
-        description="Save a lasting fact or preference about the person you work for. Only they can see it.",
-        input_schema=obj(["content"], content=S),
+        description="Save a lasting fact or preference about the person you work for, in one short sentence. All agents that work "
+        "for them know it from then on; nobody else does. When something changed, name words of the old one in `instead_of`. "
+        "Never save passwords, keys or bank details.",
+        input_schema=obj(["content"], content=S, instead_of=_s("words from the memory that this replaces")),
     ),
     ToolSpec(
         name="search_memory",
         risk=Risk.READ,
         repeatable=True,
-        description="Search what you have saved about this person.",
+        description="Search what is saved about this person.",
         input_schema=obj(["query"], query=S),
+    ),
+    ToolSpec(
+        name="search_chats",
+        risk=Risk.READ,
+        runs_in="guard",  # it marks the work as having read private data, which only the guard may do
+        repeatable=True,
+        description="Search this person's own earlier conversations with you and the other agents, for what was said or decided before.",
+        input_schema=obj(["words"], words=_s("a few words that were probably used, not a question")),
+    ),
+    ToolSpec(
+        name="ask_manager",
+        risk=Risk.WRITE,
+        runs_in="guard",
+        repeatable=True,
+        always_asks=True,
+        source="company",  # exists only when there is someone to ask
+        description="Ask the manager of the person you work for to decide something that is not theirs to decide, such as leave, a "
+        "discount or an expense. The manager sees only what you write here, not the conversation. You wait for the answer.",
+        input_schema=obj(
+            ["request", "why"],
+            request={
+                "type": "string",
+                "description": "What to say yes or no to, in one sentence",
+                "maxLength": 300,
+            },
+            why={"type": "string", "description": "What the manager needs to know to decide", "maxLength": 1500},
+        ),
     ),
     ToolSpec(
         name="save_skill",
@@ -272,8 +322,233 @@ ALL: list[ToolSpec] = [
         description="Check whether a customer has paid a payment request.",
         input_schema=obj(["request_id"], request_id=S),
     ),
+    # ---- the company's documents and records: run by the guard, and only for agents whose limits name them
+    ToolSpec(
+        name="ask_team",
+        risk=Risk.WRITE,
+        runs_in="engine",
+        source="records",
+        description="Give parts of a job to other agents, all at once, and wait for their answers. They see only what you write, "
+        "so say everything they need: names, numbers, dates, what to bring back.",
+        input_schema=obj(
+            ["parts"], parts={"type": "array", "items": obj(["agent", "message"], agent=S, message=S)}
+        ),
+    ),
+    _record(
+        "search_documents",
+        Risk.READ,
+        "Look in the company's own documents, such as policies and price lists. Ask with the words that the document would use.",
+        ["question"],
+        question={"type": "string", "maxLength": 500},
+    ),
+    _record(
+        "read_document",
+        Risk.READ,
+        "Read one whole page of a company document, when a found piece is not enough.",
+        ["title", "page"],
+        title=S,
+        page={"type": "integer"},
+    ),
+    _record("list_people", Risk.READ, "List your human's colleagues, with team, managers and who is away.", []),
+    _record(
+        "find_customers",
+        Risk.READ,
+        "Find customers and leads by name, company, mail, phone or notes. Leave `about` out for the newest.",
+        [],
+        about=S,
+        stage={"type": "string", "enum": ["lead", "customer", "past"]},
+    ),
+    _record(
+        "save_customer",
+        Risk.WRITE,
+        "Write down a customer or lead, or change one by its `id`. Look with find_customers first.",
+        [],
+        id=S,
+        name=S,
+        company=S,
+        email=S,
+        phone=S,
+        stage={"type": "string", "enum": ["lead", "customer", "past"]},
+        notes=_s("replaces the old notes"),
+    ),
+    _record(
+        "list_tickets",
+        Risk.READ,
+        "List support tickets, what waits for us first. Without `status`: all that are not solved.",
+        [],
+        status={"type": "string", "enum": ["open", "waiting", "solved"]},
+        about=S,
+        mine={"type": "boolean"},
+    ),
+    _record(
+        "read_ticket",
+        Risk.READ,
+        "Read a whole ticket with its payment and approved discounts.",
+        ["number"],
+        number={"type": "integer"},
+    ),
+    _record(
+        "open_ticket",
+        Risk.WRITE,
+        "Write down what a customer asked or complained about, in their own words.",
+        ["customer", "subject", "text"],
+        customer=_s("mail address, id or exact name; save them first if they are new"),
+        subject=S,
+        text=S,
+        priority={"type": "string", "enum": ["low", "normal", "high"]},
+        payment_request_id=S,
+    ),
+    _record(
+        "update_ticket",
+        Risk.WRITE,
+        "Change a ticket, or leave a note for colleagues. Giving it to a colleague asks your human first.",
+        ["number"],
+        number={"type": "integer"},
+        status={"type": "string", "enum": ["open", "waiting", "solved"]},
+        priority={"type": "string", "enum": ["low", "normal", "high"]},
+        who=S,
+        note=S,
+        payment_request_id=S,
+    ),
+    _record(
+        "reply_to_ticket",
+        Risk.EXTERNAL,
+        "Write the answer to the customer of a ticket. Your human approves it or says what to change, and sends it. Write only the "
+        "answer itself. Never promise a refund, a discount or a date that is not on record.",
+        ["number", "text"],
+        always_asks=True,
+        number={"type": "integer"},
+        text={"type": "string", "maxLength": 4000},
+        solved=_flag("mark the ticket as solved with this reply"),
+    ),
+    _record(
+        "offer_discount",
+        Risk.EXTERNAL,
+        "Ask your human's manager for a discount for one customer. Only after their yes may you mention it to anyone.",
+        ["customer", "percent", "what", "why", "until"],
+        always_asks=True,
+        customer=_s("mail address, id or exact name"),
+        percent={"type": "number"},
+        what=_s("what it is for"),
+        why={"type": "string", "description": "What the manager needs to know to decide", "maxLength": 1500},
+        until=_s("the last day, as 2027-01-31"),
+    ),
+    _record(
+        "list_todos",
+        Risk.READ,
+        "List people's tasks with their dates. Without `who`: your human's own.",
+        [],
+        who=_s("a name, or everybody"),
+        state={"type": "string", "enum": ["open", "doing", "done"]},
+    ),
+    _record(
+        "add_todos",
+        Risk.WRITE,
+        "Write down tasks for people. `who` is a name, me, or left out for nobody yet. Tasks for colleagues ask your human first; "
+        "put them all into one call.",
+        ["tasks"],
+        tasks={"type": "array", "items": obj(["title"], title=S, who=S, due=_s("as 2027-01-31"), notes=S)},
+    ),
+    _record(
+        "update_todo",
+        Risk.WRITE,
+        "Change a task of your human, or one that they gave, by its id.",
+        ["id"],
+        id=S,
+        state={"type": "string", "enum": ["open", "doing", "done"]},
+        title=S,
+        due=S,
+        notes=S,
+        who=S,
+    ),
+    _record(
+        "plan_job",
+        Risk.WRITE,
+        "Plan work that has several steps, takes days or needs several people, such as an onboarding. Each step has one who does it: a "
+        "colleague, me for your human, or an agent. Your human sees the whole plan and says yes; then it runs by itself, also for days. "
+        "Everybody with a step reads the results, so put nothing private in it.",
+        ["title", "goal", "steps"],
+        always_asks=True,
+        title=S,
+        goal=_s("what is true when the job is done, with every name and date the steps need"),
+        steps={
+            "type": "array",
+            "items": obj(
+                ["title", "who"],
+                title=S,
+                who=_s("a colleague's name, me, or an agent's name"),
+                details=_s("what exactly to do, and what to bring back"),
+                after={
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "numbers of the steps that must be over first; the first step is 1. Left out: it can begin at once",
+                },
+                not_before=_s("the first day or time, as 2027-01-31 or 2027-01-31 14:00"),
+                due=_s("the last day, as 2027-01-31"),
+            ),
+        },
+    ),
+    _record(
+        "check_jobs",
+        Risk.READ,
+        "See how jobs are going, step by step, with their results. Without `about`: the ones that are running.",
+        [],
+        about=_s("words from the title"),
+    ),
+    _record(
+        "request_leave",
+        Risk.WRITE,
+        "Ask for days off for your human. Their manager decides; you cannot approve it.",
+        ["kind", "first_day"],
+        kind={"type": "string", "enum": ["holiday", "sick", "other"]},
+        first_day=_s("as 2027-01-31"),
+        last_day=_s("left out for one day"),
+        reason=_s("only if your human gave one; the manager reads it"),
+    ),
+    _record(
+        "check_leave",
+        Risk.READ,
+        "Your human's leave: days left, requests, who else is away, and what waits for their decision.",
+        [],
+    ),
+    _record(
+        "company_numbers",
+        Risk.READ,
+        "Counts for a report: tickets, customers and tasks of the last days.",
+        [],
+        days={"type": "integer"},
+    ),
 ]
 BY_NAME = {t.name: t for t in ALL}
+# What belongs to one person, and so is not there where others read along. The worker does not offer it and the guard refuses it.
+PRIVATE = frozenset(
+    ("remember", "search_memory", "search_chats", "save_to_list", "read_list", "list_payments")
+    + ("check_leave", "request_leave", "list_todos", "update_todo")
+)
+
+
+def private_here(sess: dict[str, Any]) -> frozenset[str]:
+    """The tools that this piece of work does not have because of where it is."""
+    if sess["surface"] != "shared":
+        return frozenset()
+    if sess["options"].get("room"):
+        return PRIVATE
+    if sess["options"].get(
+        "check"
+    ):  # it sees the tools that it has in a chat, and none of the private ones does anything
+        return frozenset()
+    if sess["options"].get("job"):  # a step of a job starts no work beside it: the plan is what people said yes to
+        return PRIVATE | {"start_task", "plan_job"}
+    return PRIVATE | {"draft_message", "plan_job"}  # a channel in Slack, where nobody can press a button
+
+
+def place_of(sess: dict[str, Any]) -> dict[str, Any]:
+    """What work that is started from here has to know about where it is."""
+    return {k: v for k, v in sess["options"].items() if k in ("room", "job", "check")}
+
+
+# Opened to an agent by name, never by leaving its limits empty: an agent that nobody thought about does not read the customers.
+BY_INVITATION = frozenset(t.name for t in ALL if t.source == "records")
 
 
 def never_allowed(tool: str) -> str | None:
@@ -310,6 +585,8 @@ def destination(spec: ToolSpec, args: dict[str, Any]) -> str:
         return "api.tavily.com"
     if spec.name == "refund_payment":
         return f"payment:{args.get('request_id')}"
+    if spec.name in ("reply_to_ticket", "update_ticket"):
+        return f"ticket:{args.get('number')}"
     if spec.name == "pay_vendor":
         return f"payee:{str(args.get('payee', '')).strip().lower()}"
     if spec.source.startswith("mcp:"):

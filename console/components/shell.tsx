@@ -22,6 +22,7 @@ export function Shell({ children }: { children: ReactNode }) {
   useEffect(() => { setVisitor(!token("everyday")); setTour(touring()); }, []);
   if (PUBLIC.some((p) => path.startsWith(p))) return <>{children}</>;
   if (welcome && path === "/" && visitor !== false && !tour) return visitor ? <Welcome /> : null;
+  if (path === "/about" && visitor !== false && !tour) return visitor ? <>{children}</> : null; // anyone may read it
   return (
     <div className="shell">
       <Menu path={path} tour={Boolean(tour)} />
@@ -84,10 +85,20 @@ function Menu({ path, tour }: { path: string; tour: boolean }) {
       )}
       {item("/", "Agents")}
       {item("/inbox", "Inbox", me.data?.member.unread)}
+      {item("/rooms", "Rooms", me.data?.member.rooms_unread)}
+      {item("/jobs", "Jobs")}
       {item("/work", "Work")}
+      <small className="nav-group">Company</small>
+      {item("/documents", "Documents")}
+      {item("/customers", "Customers")}
+      {item("/tickets", "Tickets")}
+      {item("/tasks", "Tasks", me.data?.member.my_steps)}
+      {item("/leave", "Leave")}
+      <small className="nav-group">Set up</small>
       {item("/lists", "Lists")}
       {item("/schedules", "Schedules")}
       {item("/skills", "Skills")}
+      {item("/checks", "Checks")}
       {item("/connectors", "Connections")}
       {item("/limits", "Limits")}
       {item("/rules", "Permissions")}
@@ -96,6 +107,7 @@ function Menu({ path, tour }: { path: string; tour: boolean }) {
       {games.data?.robbery && item("/rob", "Rob my agent")}
       {admin && games.data?.crash && item("/crash", "Kill it live")}
       {item("/you", "You")}
+      {item("/about", "About")}
       <div className="spacer" />
       {me.data?.workspace.status === "stopped" && <p className="warning">All agents are stopped.</p>}
       {me.error && <p className="error">{me.error}</p>}

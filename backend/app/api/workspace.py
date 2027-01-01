@@ -11,11 +11,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
-from app import schedules
+from app import memory, schedules
 from app.api.deps import KEY_PREFIX, Tr, Who, agent_for, need, signed_in
 from app.db import Row, Tx, audit
 from app.domain import Person
 from app.text import timezone as current_name
+from app.usage import allowance
 from app.web import auth
 from app.web.idempotency import once
 
@@ -46,15 +47,21 @@ class WorkspaceIn(BaseModel):
 @router.get("/me")
 async def me(tx: Tr, who: Who, request: Request) -> dict[str, Any]:
     m = await tx.one(
-        "SELECT id, display_name, role, timezone, (SELECT count(*) FROM notifications n WHERE n.member_id = members.id AND n.read_at IS NULL) "
-        "AS unread FROM members WHERE id = :m",
+        "SELECT id, display_name, role, timezone, away_until, memory_on, (SELECT name FROM teams t WHERE t.id = members.team_id) AS team, (SELECT count(*) FROM notifications n WHERE n.member_id = members.id AND n.read_at IS NULL) "
+        "AS unread, (SELECT count(*) FROM room_people p WHERE p.member_id = members.id AND EXISTS (SELECT 1 FROM messages x WHERE x.thread_id = p.room_id "
+        "AND x.created_at > p.read_at)) AS rooms_unread, (SELECT count(*) FROM job_steps s JOIN jobs j ON j.id = s.job_id AND j.state IN ('running', 'paused') "
+        "WHERE s.member_id = members.id AND s.state = 'doing') AS my_steps FROM members WHERE id = :m",
         m=who.member_id,
     )
     t = await tx.one(
-        "SELECT id, name, status, timezone, daily_cost_limit_usd::float AS daily_cost_limit_usd, trusted_hosts FROM tenants"
+        "SELECT id, name, status, timezone, daily_cost_limit_usd::float AS daily_cost_limit_usd, "
+        "person_ai_usd_a_day::float AS person_ai_usd_a_day, trusted_hosts FROM tenants"
     )
-    assert t
-    return {"member": m, "workspace": {**t, "usual_daily_limit_usd": request.app.state.st.daily_cost_limit_usd}}
+    assert t and m
+    m["allowance"] = await allowance(tx, who.member_id, request.app.state.st)
+    st = request.app.state.st
+    usual = {"usual_daily_limit_usd": st.daily_cost_limit_usd, "usual_person_share": st.person_share}
+    return {"member": m, "workspace": {**t, **usual}}
 
 
 @router.get("/workspaces")
@@ -94,13 +101,25 @@ async def update_workspace(b: WorkspaceIn, tx: Tr, who: Who) -> dict[str, bool]:
 @router.get("/members")
 async def members(tx: Tr, who: Who) -> list[Row]:
     rows = await tx.all(
-        "SELECT m.id, m.display_name, m.email, m.role, m.subject IS NOT NULL AS joined, m.created_at, "
-        "EXISTS (SELECT 1 FROM approvers a WHERE a.member_id = m.id) AS approver FROM members m WHERE m.status = 'active' ORDER BY m.created_at"
+        "SELECT m.id, m.display_name, m.email, m.role, m.subject IS NOT NULL AS joined, m.created_at, m.team_id, t.name AS team, "
+        "m.away_until, m.ai_usd_a_day::float AS ai_usd_a_day, "
+        "EXISTS (SELECT 1 FROM approvers a WHERE a.member_id = m.id) AS approver FROM members m LEFT JOIN teams t ON t.id = m.team_id "
+        "WHERE m.status = 'active' ORDER BY m.created_at, m.display_name"
     )
     if not who.at_least("admin"):
         for r in rows:
-            r.pop("email")
+            del r["email"], r["ai_usd_a_day"]
     return rows
+
+
+@router.get("/teams")
+async def teams(tx: Tr, who: Who) -> list[Row]:
+    """Who decides for whom is no secret. Changing it is the guard's work, like everything about whose yes counts."""
+    return await tx.all(
+        "SELECT t.id, t.name, t.manager_id, m.display_name AS manager, t.stand_in_id, s.display_name AS stand_in, "
+        "coalesce(m.away_until > now(), false) AS manager_away, (SELECT count(*) FROM members x WHERE x.team_id = t.id AND x.status = 'active') AS people "
+        "FROM teams t LEFT JOIN members m ON m.id = t.manager_id LEFT JOIN members s ON s.id = t.stand_in_id ORDER BY t.name"
+    )
 
 
 # ------------------------------------------------------------------ inbox
@@ -142,9 +161,8 @@ class ScheduleIn(BaseModel):
 async def list_schedules(tx: Tr, who: Who) -> list[Row]:
     return await tx.all(
         "SELECT s.*, a.name AS agent, m.display_name AS runs_for FROM schedules s JOIN agents a ON a.id = s.agent_id "
-        "JOIN members m ON m.id = s.member_id WHERE s.member_id = :m OR :admin ORDER BY s.created_at",
+        "JOIN members m ON m.id = s.member_id WHERE s.member_id = :m ORDER BY s.created_at",
         m=who.member_id,
-        admin=who.at_least("admin"),
     )
 
 
@@ -245,10 +263,9 @@ async def toggle_schedule(schedule_id: UUID, state: str, tx: Tr, who: Who) -> di
 async def delete_schedule(schedule_id: UUID, tx: Tr, who: Who) -> dict[str, bool]:
     found(
         await tx.run(
-            "DELETE FROM schedules WHERE id = :s AND (member_id = :m OR :admin)",
+            "DELETE FROM schedules WHERE id = :s AND member_id = :m",
             s=schedule_id,
             m=who.member_id,
-            admin=who.at_least("admin"),
         ),
         "schedule",
     )
@@ -304,10 +321,99 @@ async def delete_skill(name: str, tx: Tr, who: Who) -> dict[str, bool]:
 @router.get("/memories")
 async def list_memories(tx: Tr, who: Who) -> list[Row]:
     return await tx.all(
-        "SELECT r.id, a.name AS agent, r.content, r.created_at FROM memories r JOIN agents a ON a.id = r.agent_id "
+        "SELECT r.id, a.name AS agent, r.content, r.created_at, r.updated_at FROM memories r LEFT JOIN agents a ON a.id = r.agent_id "
         "WHERE r.member_id = :m ORDER BY r.created_at DESC LIMIT 500",
         m=who.member_id,
     )
+
+
+class MemoryIn(BaseModel):
+    content: str = Field(min_length=1, max_length=memory.LONGEST)
+
+    @field_validator("content")
+    @classmethod
+    def _something(cls, v: str) -> str:
+        if not (v := " ".join(v.split())):
+            raise ValueError("write something to remember")
+        return v
+
+
+async def _add_memory(tx: Tx, who: Person, content: str) -> dict[str, UUID]:
+    have = await tx.one(
+        "SELECT count(*) AS n, (SELECT id FROM memories WHERE member_id = :m AND lower(content) = lower(:c) LIMIT 1) AS same "
+        "FROM memories WHERE member_id = :m",
+        m=who.member_id,
+        c=content,
+    )
+    assert have
+    if have["same"]:
+        return {"id": have["same"]}
+    if have["n"] >= memory.MOST:
+        raise HTTPException(409, f"{memory.MOST} is the most. Delete some that do not matter any more")
+    return {
+        "id": await tx.value(
+            "INSERT INTO memories (tenant_id, member_id, content) VALUES (:t, :m, :c) RETURNING id",
+            t=who.tenant_id,
+            m=who.member_id,
+            c=content,
+        )
+    }
+
+
+@router.post("/memories", status_code=201)
+async def add_memory(b: MemoryIn, tx: Tr, who: Who) -> dict[str, UUID]:
+    """Something that every agent should know about this person."""
+    return await _add_memory(tx, who, b.content)
+
+
+class MemorySwitch(BaseModel):
+    on: bool
+
+
+@router.put("/memories/switch")
+async def memory_switch(b: MemorySwitch, tx: Tr, who: Who) -> dict[str, bool]:
+    """Off: agents are told nothing about this person and save nothing. What is there stays until it is deleted."""
+    await tx.run("UPDATE members SET memory_on = :o WHERE id = :m", o=b.on, m=who.member_id)
+    return {"ok": True}
+
+
+@router.get("/memories/proposed")
+async def proposed(tx: Tr, who: Who) -> list[Row]:
+    return await tx.all(
+        "SELECT r.id, a.name AS agent, r.content, r.created_at FROM memory_proposals r LEFT JOIN agents a ON a.id = r.agent_id "
+        "WHERE r.member_id = :m ORDER BY r.created_at DESC LIMIT 100",
+        m=who.member_id,
+    )
+
+
+@router.post("/memories/proposed/{memory_id}/{answer}")
+async def answer_proposed(memory_id: UUID, answer: str, tx: Tr, who: Who) -> dict[str, bool]:
+    if answer not in ("yes", "no"):
+        raise HTTPException(404, "answer yes or no")
+    row = await tx.one(
+        "DELETE FROM memory_proposals WHERE id = :i AND member_id = :m RETURNING content",
+        i=memory_id,
+        m=who.member_id,
+    )
+    found(row, "proposal")
+    assert row
+    if answer == "yes":
+        await _add_memory(tx, who, row["content"])
+    return {"ok": True}
+
+
+@router.put("/memories/{memory_id}")
+async def change_memory(memory_id: UUID, b: MemoryIn, tx: Tr, who: Who) -> dict[str, bool]:
+    found(
+        await tx.run(
+            "UPDATE memories SET content = :c, embedding = NULL, embedded_by = NULL, updated_at = now() WHERE id = :i AND member_id = :m",
+            c=b.content,
+            i=memory_id,
+            m=who.member_id,
+        ),
+        "memory",
+    )
+    return {"ok": True}
 
 
 @router.delete("/memories/{memory_id}")
@@ -409,7 +515,7 @@ async def usage(tx: Tr, who: Who) -> dict[str, Any]:
     since = "FROM usage_events u LEFT JOIN agents a ON a.id = u.agent_id WHERE u.created_at > now() - interval '30 days'"
     return {
         "today_usd": await tx.value(
-            "SELECT coalesce(sum(cost_usd), 0)::float FROM usage_events WHERE created_at >= period_start('day', :t)",
+            "SELECT coalesce(sum(cost_usd), 0)::float FROM usage_events WHERE created_at >= (SELECT period_start('day', :t))",
             t=who.tenant_id,
         ),
         "by_day": await tx.all(
@@ -417,6 +523,13 @@ async def usage(tx: Tr, who: Who) -> dict[str, Any]:
         ),
         "by_agent": await tx.all(
             f"SELECT coalesce(a.name, 'deleted') AS agent, sum(u.cost_usd)::float AS cost_usd, count(*) AS calls {since} GROUP BY 1 ORDER BY 2 DESC"
+        ),
+        # How much, never what for. Someone who has left is still in the sum.
+        "by_person": await tx.all(
+            f"SELECT coalesce(m.display_name, 'someone who left') AS person, sum(u.cost_usd)::float AS cost_usd, count(*) AS calls, "
+            "coalesce(sum(u.cost_usd) FILTER (WHERE u.created_at >= (SELECT period_start('day', :t))), 0)::float AS today_usd "
+            f"{since.replace('WHERE', 'LEFT JOIN members m ON m.id = u.member_id WHERE')} GROUP BY m.id, m.display_name ORDER BY 2 DESC",
+            t=who.tenant_id,
         ),
         "by_model": await tx.all(
             f"SELECT u.model, sum(u.tokens_in) AS tokens_in, sum(u.tokens_out) AS tokens_out, sum(u.cost_usd)::float AS cost_usd, "
@@ -449,8 +562,11 @@ async def acknowledge(alert_id: UUID, tx: Tr, who: Who) -> dict[str, bool]:
 @router.get("/audit")
 async def audit_log(tx: Tr, who: Who, before: Annotated[int | None, Query(ge=0, le=2**62)] = None) -> list[Row]:
     need(who, "admin")
+    # The names of someone's own lists, schedules and work can say a lot, so an admin sees that there was something, not what.
     return await tx.all(
-        "SELECT l.id, l.action, l.target_id, l.detail, l.created_at, m.display_name AS who FROM audit_log l "
+        "SELECT l.id, l.action, l.target_id, CASE WHEN l.actor_id IS DISTINCT FROM :me AND split_part(l.action, '.', 1) "
+        "IN ('list', 'schedule', 'session') THEN '{}'::jsonb ELSE l.detail END AS detail, l.created_at, m.display_name AS who FROM audit_log l "
         "LEFT JOIN members m ON m.id = l.actor_id WHERE CAST(:b AS bigint) IS NULL OR l.id < :b ORDER BY l.id DESC LIMIT 100",
         b=before,
+        me=who.member_id,
     )

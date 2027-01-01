@@ -20,6 +20,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     clientId: process.env.OIDC_CLIENT_ID ?? "console",
     approvalsClientId: process.env.OIDC_APPROVALS_CLIENT_ID ?? "approvals",
     welcome: process.env.WELCOME === "true",
+    choosePassword: process.env.CHOOSE_PASSWORD === "true",
     repoUrl: process.env.REPO_URL ?? "",
   };
   return (

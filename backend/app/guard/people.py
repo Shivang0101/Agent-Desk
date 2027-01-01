@@ -6,11 +6,16 @@ link a login to one, taking over the api would be enough to approve a payment.
 
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
+import re
 import secrets
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
+from app import jobs, rooms
 from app.db import Row, Tx, audit
 from app.domain import ROLE_RANK, Person
 from app.guard.service import Refused
@@ -131,7 +136,17 @@ async def change_member(tx: Tx, who: Person, member_id: UUID, role: str | None, 
             raise Refused("a workspace needs at least one owner")
     if remove:
         await set_approver(tx, who, member_id, False, removing=True)
-        await tx.run("UPDATE members SET status = 'removed', subject = NULL WHERE id = :m", m=member_id)
+        await jobs.leaves(tx, member_id)  # while it is still known who decides for them
+        await rooms.leaves(tx, member_id)
+        await tx.run(
+            "UPDATE members SET status = 'removed', subject = NULL, team_id = NULL, away_until = NULL WHERE id = :m",
+            m=member_id,
+        )
+        await tx.run(
+            "UPDATE teams SET manager_id = nullif(manager_id, CAST(:m AS uuid)), stand_in_id = nullif(stand_in_id, CAST(:m AS uuid)) "
+            "WHERE manager_id = :m OR stand_in_id = :m",
+            m=member_id,
+        )
         # Their own accounts at other apps are theirs: the keys go too.
         await tx.run(
             "WITH gone AS (DELETE FROM connector_installs WHERE owner_member_id = :m RETURNING id) "
@@ -169,3 +184,152 @@ async def set_approver(tx: Tx, who: Person, member_id: UUID, on: bool, removing:
             raise Refused("only an approver or an owner can do this", 403)
         await tx.run("DELETE FROM approvers WHERE member_id = :m", m=member_id)
     await audit(tx, who.tenant_id, who.member_id, "approver.added" if on else "approver.removed", member_id)
+
+
+async def look(tx: Tx, code: str) -> dict[str, str]:
+    """The name in an open invitation, for the page where someone chooses a password. It does not use the invitation up."""
+    row = await tx.one(
+        "SELECT m.display_name, t.name FROM invites i JOIN members m ON m.id = i.member_id JOIN tenants t ON t.id = i.tenant_id "
+        "WHERE i.code_hash = :h AND i.used_at IS NULL AND i.expires_at > now() AND m.status = 'active' AND m.subject IS NULL",
+        h=code_hash(code),
+    )
+    if not row:
+        raise Refused("this invitation is not valid any more; ask for a new one", 404)
+    return {"name": row["display_name"], "workspace": row["name"]}
+
+
+# ------------------------------------------------------------------ teams
+
+
+async def save_team(
+    tx: Tx, who: Person, team_id: UUID | None, name: str, manager: UUID | None, stand_in: UUID | None
+) -> UUID:
+    name = " ".join(name.split())
+    if not name:
+        raise Refused("a team needs a name", 422)
+    if manager and manager == stand_in:
+        raise Refused("the stand-in has to be someone else than the manager", 422)
+    for m in filter(None, (manager, stand_in)):
+        if not await tx.value("SELECT 1 FROM members WHERE id = :m AND status = 'active'", m=m):
+            raise Refused("there is no such member", 404)
+    if await tx.value(
+        "SELECT 1 FROM teams WHERE lower(name) = lower(:n) AND id IS DISTINCT FROM CAST(:i AS uuid)",
+        n=name,
+        i=team_id,
+    ):
+        raise Refused("there is a team with that name already")
+    values: dict[str, Any] = {"n": name, "m": manager, "s": stand_in}
+    if team_id:
+        row = await tx.value(
+            "UPDATE teams SET name = :n, manager_id = :m, stand_in_id = :s WHERE id = :i RETURNING id",
+            i=team_id,
+            **values,
+        )
+        if not row:
+            raise Refused("there is no such team", 404)
+    else:
+        row = await tx.value(
+            "INSERT INTO teams (tenant_id, name, manager_id, stand_in_id) VALUES (:t, :n, :m, :s) RETURNING id",
+            t=who.tenant_id,
+            **values,
+        )
+    await audit(
+        tx,
+        who.tenant_id,
+        who.member_id,
+        "team.saved",
+        row,
+        name=name,
+        manager=str(manager or ""),
+        stand_in=str(stand_in or ""),
+    )
+    return row
+
+
+async def place(tx: Tx, who: Person, member_id: UUID, change: dict[str, Any]) -> None:
+    """Put someone in a team, or give them an amount of AI money of their own."""
+    if not who.at_least("admin"):
+        raise Refused("only an admin can do this", 403)
+    if not await tx.value("SELECT 1 FROM members WHERE id = :m AND status = 'active'", m=member_id):
+        raise Refused("there is no such member", 404)
+    if "team_id" in change:
+        team = change["team_id"]
+        if team and not await tx.value("SELECT 1 FROM teams WHERE id = :i", i=team):
+            raise Refused("there is no such team", 404)
+        await tx.run("UPDATE members SET team_id = :i WHERE id = :m", i=team, m=member_id)
+    if "ai_usd_a_day" in change:
+        await tx.run(
+            "UPDATE members SET ai_usd_a_day = CAST(:u AS numeric) WHERE id = :m",
+            u=change["ai_usd_a_day"],
+            m=member_id,
+        )
+    await audit(
+        tx,
+        who.tenant_id,
+        who.member_id,
+        "member.placed",
+        member_id,
+        **{k: v if isinstance(v, float) else str(v or "") for k, v in change.items()},
+    )
+
+
+# ------------------------------------------------------------------ a list of people
+
+MOST_AT_ONCE = 200
+_MAIL = re.compile(r"[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+")
+
+
+async def read_list(tx: Tx, who: Person, text: str) -> list[dict[str, Any]]:
+    """Lines such as `Meera Nair, meera@example.com, Sales, member`, or the same columns copied from a spreadsheet. Only the
+    name is needed. `problem` says what is wrong with a line, `here` that this person is a member already."""
+    first = next((x for x in text.splitlines() if x.strip()), "")
+    sep = "\t" if "\t" in first else ";" if first.count(";") > first.count(",") else ","
+    lines = [
+        [c.strip() for c in r] for r in csv.reader(io.StringIO(text.strip()), delimiter=sep, skipinitialspace=True)
+    ]
+    lines = [r for r in lines if any(r)]
+    if lines and lines[0][0].lower() in ("name", "full name", "display name"):
+        lines = lines[1:]
+    if not lines:
+        raise Refused("there is no name in this list", 422)
+    if len(lines) > MOST_AT_ONCE:
+        raise Refused(f"{MOST_AT_ONCE} people at once, please; this list has {len(lines)}", 422)
+    now = await tx.all(
+        "SELECT lower(display_name) AS name, lower(email) AS email FROM members WHERE status = 'active'"
+    )
+    names, mails = {r["name"] for r in now}, {r["email"] for r in now if r["email"]}
+    seen: set[str] = set()
+    out = []
+    for r in lines:
+        name, rest = " ".join(r[0].split()), r[1:]
+        mail = next((c for c in rest if "@" in c), "")
+        role = next((c.lower() for c in rest if c.lower() in ROLE_RANK), "member")
+        team = next((c for c in rest if c and "@" not in c and c.lower() not in ROLE_RANK), "")
+        key = mail.lower() or name.lower()
+        problem = ""
+        if not name or "@" in name or len(name) > 100:
+            problem = "the first column has to be a name"
+        elif mail and not _MAIL.fullmatch(mail):
+            problem = f"{mail[:60]} is not a mail address"
+        elif len(team) > 60:
+            problem = "the name of the team is too long"
+        elif key in seen:
+            problem = "is on the list twice"
+        else:
+            try:
+                _may_give(who, role)
+            except Refused as e:
+                problem = str(e)
+        seen.add(key)
+        here = mail.lower() in mails if mail else name.lower() in names
+        out.append({"name": name, "email": mail, "team": team, "role": role, "problem": problem, "here": here})
+    return out
+
+
+async def add_from_list(tx: Tx, who: Person, r: dict[str, Any]) -> str:
+    m, code = await add_member(tx, who, r["name"], r["email"] or None, r["role"], False)
+    if r["team"]:
+        team = await tx.value("SELECT id FROM teams WHERE lower(name) = lower(:n)", n=r["team"])
+        team = team or await save_team(tx, who, None, r["team"], None, None)
+        await tx.run("UPDATE members SET team_id = :i WHERE id = :m", i=team, m=m["id"])
+    return code

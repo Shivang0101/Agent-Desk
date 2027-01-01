@@ -9,6 +9,9 @@ from fakes import says
 from app import examples
 from app.tools import ALL, BY_NAME
 
+# What a person tells an agent about themselves reaches every agent, whatever its limits are; none of these leaves the workspace.
+WITHOUT_ASKING = {"load_skill", "check_connections", "remember", "search_memory", "search_chats"}
+
 
 async def limit(w: World, who, agent, status: int = 200, **kw):
     r = await w.guard.put(f"/guard/agents/{agent['id']}/limits", json=kw, headers=who.approvals())
@@ -38,7 +41,7 @@ async def test_a_tool_that_is_not_on_the_list_is_out_of_sight_and_refused(world:
     world.models.script = [says("", pay), says("", ("notify_human", {"text": "hi"})), says("ok")]
     await world.chat(owner, agent, "pay them")
     names = {t["name"] for t in world.models.asked()[0].tools}
-    assert names == {"web_fetch", "save_to_list", "load_skill", "check_connections"}
+    assert names == {"web_fetch", "save_to_list"} | WITHOUT_ASKING
     assert all("may not use" in t for t in await told(world)) and len(await told(world)) == 2
     assert await world.waiting(owner) == [] and world.razorpay.payouts == {}
 
@@ -53,7 +56,7 @@ async def test_nobody_can_say_yes_to_what_the_limit_forbids(world: World, desk):
         headers=owner.approvals(),
     )
     await limit(world, owner, agent, tools=["read_list"])
-    world.models.script = [says("", draft), says("", ("remember", {"content": "x"})), says("ok")]
+    world.models.script = [says("", draft), says("", ("notify_human", {"text": "x"})), says("ok")]
     await world.chat(owner, agent, "go")
     assert ["may not use" in t for t in await told(world)] == [True, True]
 
@@ -62,7 +65,7 @@ async def test_an_empty_list_means_no_tool_and_no_list_means_all(world: World, d
     owner, agent = desk
     await limit(world, owner, agent, tools=[])
     await world.chat(owner, agent, "hi")
-    assert {t["name"] for t in world.models.asked()[-1].tools} == {"load_skill", "check_connections"}
+    assert {t["name"] for t in world.models.asked()[-1].tools} == WITHOUT_ASKING
     await limit(world, owner, agent)
     await world.chat(owner, agent, "hi")
     assert "web_fetch" in {t["name"] for t in world.models.asked()[-1].tools}
@@ -259,13 +262,13 @@ async def test_the_page_shows_all_limits_and_only_to_whom_they_concern(world: Wo
 
 def test_every_ready_agent_is_complete_and_asks_for_tools_that_exist():
     names = [a["name"] for a in examples.gallery()]
-    assert len(names) == len(set(names)) == 12
+    assert len(names) == len(set(names)) == 13
     for a in examples.gallery():
         assert {"name", "team", "does", "ask", "instructions", "limits"} <= set(a), a["name"]
-        assert set(a["limits"]["tools"]) <= set(BY_NAME), a["name"]
-        for tool in set(BY_NAME) - set(a["limits"]["tools"]) - {"load_skill"}:
+        assert {t for t in a["limits"]["tools"] if not t.startswith("mcp_")} <= set(BY_NAME), a["name"]
+        for tool in set(BY_NAME) - set(a["limits"]["tools"]) - {"load_skill", "ask_manager"}:
             assert tool not in a["instructions"], f"{a['name']} is told to use {tool}, which it may not"
-    assert [a["name"] for a in examples.gallery() if "pay_vendor" in a["limits"]["tools"]] == ["Ledger"]
+    assert [a["name"] for a in examples.gallery() if "pay_vendor" in a["limits"]["tools"]] == ["Finance", "Ledger"]
 
 
 async def test_adding_ready_agents(world: World):
@@ -281,13 +284,15 @@ async def test_adding_ready_agents(world: World):
     page = (await world.guard.get("/guard/limits", headers=owner.approvals())).json()
     got = {a["name"]: a for a in page["agents"]}
     for a in shown:
-        for k in ("tools", "sites", "ai_usd_a_day", "steps"):
+        for k in ("tools", "sites", "ai_usd_a_day", "steps", "asks"):
             assert got[a["name"]][k] == a["limits"].get(k), (a["name"], k)
     skills = {s["name"] for s in (await world.api.get("/v1/skills", headers=head)).json()}
-    assert skills == {"find-leads", "lead-profile", "collect-leads", "vendor-payment"}
+    assert skills == {"find-leads", "lead-profile", "collect-leads", "vendor-payment", "refund", "onboarding"}
     plans = (await world.api.get("/v1/schedules", headers=head)).json()
-    assert {p["name"] for p in plans} == {"Morning leads", "Monday news"} and not any(p["enabled"] for p in plans)
-    again = await world.api.post("/v1/agents/gallery/Writer", headers=head)
+    assert {p["name"] for p in plans} == {"Morning leads", "Monday news", "Weekly report"} and not any(
+        p["enabled"] for p in plans
+    )
+    again = await world.api.post("/v1/agents/gallery/Sales", headers=head)
     assert again.status_code == 409 and "already" in again.text
     assert (await world.api.post("/v1/agents/gallery/Nobody", headers=head)).status_code == 404
 
@@ -295,13 +300,13 @@ async def test_adding_ready_agents(world: World):
 async def test_who_may_add_a_ready_agent(world: World):
     owner = await world.workspace()
     plain = await world.add_member(owner, "member")
-    assert (await world.api.post("/v1/agents/gallery/Writer", headers=plain.everyday())).status_code == 403
+    assert (await world.api.post("/v1/agents/gallery/Sales", headers=plain.everyday())).status_code == 403
     assert (await world.api.get("/v1/agents/gallery", headers=plain.everyday())).status_code == 200
 
 
 async def test_a_ready_agent_works_and_stays_inside(world: World):
     owner = await world.workspace()
-    r = await world.api.post("/v1/agents/gallery/Recruiter", headers=owner.everyday())
+    r = await world.api.post("/v1/agents/gallery/People", headers=owner.everyday())
     world.models.script = [
         says("", ("web_fetch", {"url": "https://linkedin.example/ravi"})),
         says("Shown: Python."),

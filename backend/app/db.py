@@ -17,6 +17,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 from uuid import UUID
 
+from psycopg.errors import FeatureNotSupported
 from psycopg.types.json import Jsonb
 from sqlalchemy import URL, event, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
@@ -85,7 +86,16 @@ def make_engine(st: Settings) -> AsyncEngine:
     url = URL.create(
         "postgresql+psycopg", username=st.db_user, host=st.db_host, port=st.db_port, database=st.db_name
     )
-    args: dict[str, Any] = {"options": "-c statement_timeout=30000", "application_name": st.db_user}
+    args: dict[str, Any] = {
+        "options": "-c statement_timeout=30000",
+        "application_name": st.db_user,
+        # A database that vanishes says nothing. Without these, its connections look busy for half a minute after it is back.
+        "connect_timeout": 5,
+        "keepalives_idle": 5,
+        "keepalives_interval": 2,
+        "keepalives_count": 3,
+        "tcp_user_timeout": 8000,
+    }
     if st.db_ca_file:
         args |= {"sslmode": "verify-full", "sslrootcert": st.db_ca_file}
     engine = create_async_engine(
@@ -94,7 +104,9 @@ def make_engine(st: Settings) -> AsyncEngine:
         max_overflow=st.db_pool_size,
         pool_pre_ping=True,
         pool_recycle=900,
+        pool_timeout=8,  # seconds to wait for a free connection. Longer, and hundreds of people pile up in memory
         connect_args=args,
+        hide_parameters=True,  # an error in the log says which statement failed, and not what somebody wrote
     )
     password = (
         RdsToken(st)
@@ -106,6 +118,13 @@ def make_engine(st: Settings) -> AsyncEngine:
     def _password(dialect: Any, record: Any, cargs: Any, cparams: dict[str, Any]) -> None:
         if value := password():
             cparams["password"] = value
+
+    @event.listens_for(engine.sync_engine, "handle_error")
+    def _tables_changed(it: Any) -> None:
+        """While an update is under way, this version still runs and the tables have a new column already. Postgres then refuses the
+        plans that a connection has kept. New connections have none, so all of them are replaced; see `_changed` in web/http.py."""
+        if isinstance(it.original_exception, FeatureNotSupported) and "cached plan" in str(it.original_exception):
+            it.is_disconnect = True
 
     return engine
 

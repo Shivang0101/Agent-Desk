@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
-from app import limits
+from app import checks, limits
 from app.db import Row, Tx
 from app.sessions import Event, flagged, load
 
@@ -24,13 +24,13 @@ class Ctx:
     session: Row
     agent: Row
     tenant: Row
-    tainted: bool  # this session, or the one that started it, has read private data
+    tainted: bool  # this work, or any other in the same chain, has read private data
     limits: Row  # this agent's own; app/limits.py
 
     @property
     def stopped(self) -> bool:
         return (
-            self.agent["status"] != "active"
+            (self.agent["status"] != "active" and not self.session["options"].get("check"))  # a check does nothing
             or self.tenant["status"] != "active"
             or self.session["person_status"] != "active"
         )
@@ -60,8 +60,10 @@ async def load_ctx(tx: Tx, tenant_id: UUID, session_id: UUID) -> Ctx:
         raise UnknownSession(str(session_id))
     agent = await tx.one("SELECT * FROM agents WHERE id = :a", a=sess["agent_id"])
     tenant = await tx.one("SELECT * FROM tenants WHERE id = :t", t=tenant_id)
-    tainted = await tx.value("SELECT bool_or(tainted) FROM sessions WHERE root_id = :r", r=sess["root_id"])
+    # The whole chain, not only this session: what one agent read comes to the next one in a question or an answer.
+    tainted = await tx.value("SELECT bool_or(tainted) FROM sessions WHERE chain_id = :c", c=sess["chain_id"])
     assert agent and tenant
+    agent = await checks.as_checked(tx, sess, agent)
     return Ctx(tenant_id, sess, agent, tenant, bool(tainted), await limits.of(tx, sess["agent_id"]))
 
 

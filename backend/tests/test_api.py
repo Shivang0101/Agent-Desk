@@ -439,3 +439,42 @@ async def test_an_api_key_cannot_reach_the_guard(world: World):
     ).status_code == 401
     [row] = await world.rows("SELECT key_hash FROM api_keys WHERE tenant_id = :t", t=owner.tenant_id)
     assert key not in row["key_hash"]
+
+
+async def test_when_hundreds_look_at_once_some_come_back_and_nobody_who_sends_is_refused(
+    world: World, monkeypatch
+):
+    import asyncio
+
+    from app.web import http
+
+    monkeypatch.setattr(http, "LOOKING_AT_ONCE", 5)
+    owner = await world.workspace()
+    looks = [world.api.get("/v1/me", headers=owner.everyday()) for _ in range(30)]
+    sends = [
+        world.api.post("/v1/memories", json={"content": f"fact {n}"}, headers=owner.everyday()) for n in range(8)
+    ]
+    got = await asyncio.gather(*looks, *sends)
+    codes = [r.status_code for r in got[:30]]
+    assert set(codes) == {200, 503} and [r.status_code for r in got[30:]] == [201] * 8
+    refused = next(r for r in got if r.status_code == 503)
+    assert refused.headers["retry-after"] == "2" and "again" in refused.json()["detail"]
+    assert (
+        await world.api.get("/v1/me", headers=owner.everyday())
+    ).status_code == 200  # and then all is as before
+
+
+async def test_a_database_that_is_gone_is_said_in_one_sentence(world: World, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    from sqlalchemy.exc import TimeoutError as NoFreeConnection
+
+    owner = await world.workspace()
+    for gone in (OperationalError("SELECT secret", {}, Exception("host 10.0.0.5")), NoFreeConnection("QueuePool")):
+
+        def fail(*a, gone=gone):
+            raise gone
+
+        with monkeypatch.context() as m:
+            m.setattr(type(world.api_db), "_tx", fail)
+            r = await world.api.get("/v1/me", headers=owner.everyday())
+        assert r.status_code == 503 and "10.0.0.5" not in r.text and "secret" not in r.text

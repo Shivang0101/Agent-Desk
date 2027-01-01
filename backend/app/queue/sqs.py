@@ -18,11 +18,20 @@ class Message:
     attempts: int
 
 
+MANY = 10  # the most that SQS takes in one call
+
+
 class Queue(Protocol):
-    async def send(self, body: str, delay_s: int = 0) -> None: ...
+    async def send(self, messages: list[tuple[str, int]]) -> list[str | None]:
+        """Up to MANY of (body, seconds to wait). For each: None, or why it was not taken."""
+        ...
+
     async def receive(self, limit: int, wait_s: int) -> list[Message]: ...
     async def delete(self, m: Message) -> None: ...
     async def hide(self, m: Message, seconds: int) -> None: ...
+    async def born(self) -> str:
+        """When this queue was made. ElasticMQ keeps everything in memory, so after a restart it is another one, and empty."""
+        ...
 
 
 class SqsQueue:
@@ -36,8 +45,11 @@ class SqsQueue:
     async def _call(self, name: str, **kw: Any) -> Any:
         return await asyncio.to_thread(getattr(self._sqs, name), QueueUrl=self._url, **kw)
 
-    async def send(self, body: str, delay_s: int = 0) -> None:
-        await self._call("send_message", MessageBody=body, DelaySeconds=delay_s)
+    async def send(self, messages: list[tuple[str, int]]) -> list[str | None]:
+        entries = [{"Id": str(i), "MessageBody": b, "DelaySeconds": d} for i, (b, d) in enumerate(messages)]
+        got = await self._call("send_message_batch", Entries=entries)
+        wrong = {f["Id"]: str(f.get("Message") or f.get("Code") or "refused") for f in got.get("Failed", [])}
+        return [wrong.get(str(i)) for i in range(len(messages))]
 
     async def receive(self, limit: int, wait_s: int) -> list[Message]:
         got = await self._call(
@@ -57,3 +69,7 @@ class SqsQueue:
 
     async def hide(self, m: Message, seconds: int) -> None:
         await self._call("change_message_visibility", ReceiptHandle=m.receipt, VisibilityTimeout=seconds)
+
+    async def born(self) -> str:
+        got = await self._call("get_queue_attributes", AttributeNames=["CreatedTimestamp"])
+        return str(got.get("Attributes", {}).get("CreatedTimestamp", ""))

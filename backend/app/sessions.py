@@ -7,6 +7,7 @@ could not rebuild from here, which is why any worker can pick up a session after
 Event types, and the fields they carry:
   user_message      text, author                     a person wrote
   agent_message     text, from_agent, kind           another agent asked or answered
+                    (both, in a room: room, upto     what others said there since the last one, and until when)
   note              text                             given by the system: a task's goal, a schedule's prompt
   model_response    text, tool_calls, usage, served_by, raw
   tool_call         call_id, name, args              checked, about to be judged
@@ -175,8 +176,19 @@ async def close(tx: Tx, tenant_id: UUID, session_id: UUID, reason: str) -> None:
     await append(tx, tenant_id, session_id, [*results, ("stopped", {"reason": reason[:500]})])
 
 
-async def hand_back(tx: Tx, sess: Row, agent_name: str, text: str) -> str | None:
-    """Give a result to the session that is waiting for it, if one is. Returns who got it."""
+async def hand_back(tx: Tx, sess: Row, agent_name: str, text: str, problem: str | None = None) -> str | None:
+    """Give a result to whoever is waiting for it, if somebody is: another session, or the job that this was a step of.
+    `problem` says why it did not work. Returns who got it."""
+    if sess["options"].get("job_step"):
+        from app import jobs  # which builds on this module
+
+        await jobs.step_ended(tx, sess, text, problem)
+        return "job"
+    if sess["options"].get("check_result"):
+        from app import checks
+
+        await checks.answered(tx, sess, text, problem)
+        return "check"
     if sess["kind"] == "subagent":
         to, kind = sess["parent_id"], "helper_result"
         payload = {
@@ -316,6 +328,8 @@ class State:
 
 def _input(e: Event) -> Msg:
     p, when = e.payload, f"[{e.created_at:%a %d %b %Y %H:%M} UTC] " if e.created_at else ""
+    if p.get("room"):
+        when = f"(Said in this room since your last answer; only the message below it is for you.)\n{p['room']}\n\n{when}"
     if e.type == "user_message":
         return Msg(role="user", content=f"{when}{p.get('author') or 'Your human'}: {p['text']}")
     if e.type == "agent_message":
@@ -395,4 +409,8 @@ def fold(events: list[Event]) -> State:
 
 def flagged(events: list[Event]) -> bool:
     """Has anything this session read tried to give the agent orders?"""
-    return any(e.type == "tool_result" and looks_like_injection(e.payload.get("content", "")) for e in events)
+    return any(
+        (e.type == "tool_result" and looks_like_injection(e.payload.get("content", "")))
+        or (bool(e.payload.get("room")) and looks_like_injection(e.payload["room"]))
+        for e in events
+    )

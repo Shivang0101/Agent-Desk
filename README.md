@@ -1,6 +1,6 @@
 # Agent Desk
 
-AI agents that do office work for a small company, where nothing risky happens without a person.
+AI agents that do office work for a company, where nothing risky happens without a person.
 
 You give an agent instructions and connect it to your apps. It works in the background: researches,
 writes, prepares vendor payments, asks customers to pay. When it wants to do something that reaches the
@@ -34,6 +34,8 @@ flowchart TB
   db -. "outbox: a job is saved together<br/>with what caused it" .-> queue[[Queue]]
   queue --> worker["<b>worker</b><br/>runs the agents"]
   worker --> db
+  worker -. "each word as it is written" .-> live[["Valkey"]]
+  live -.-> api
   worker -->|"may I? then: do it"| guard
   worker --> models(["AI models: Claude, GPT, Gemini, Grok,<br/>Groq, NVIDIA or a local one"])
   guard --> outside(["Razorpay, Slack,<br/>connected apps, the web"])
@@ -97,7 +99,7 @@ flowchart TB
     caddy --> console & signin & api & guard
     api --> db & cache
     guard --> db & cache
-    worker --> guard & db & queue
+    worker --> guard & db & queue & cache
   end
   classDef money fill:#2f5d50,color:#fff,stroke:#2f5d50
   class guard money
@@ -158,14 +160,15 @@ once a day, not once an hour.
 
 ## Give each agent only what it needs
 
-**Agents, Ready agents** adds one of twelve with a press: Scout for research, Ledger for payments, Writer, Helper, Recruiter and more.
+**Agents, Ready agents** adds one with a press: Scout for research, Ledger for payments, Watcher, Buyer, or a whole company team (below).
 **Limits** then shows on one page what each may do, and lets an admin change it:
 
 | Limit | Example |
 |---|---|
-| Tools | *Recruiter* cannot open web pages, so an application cannot send it anywhere |
+| Tools | *People* cannot open web pages, so an application cannot send it anywhere |
 | Sites | *Watcher* may open three sites and nothing else |
-| AI money a day, steps a run | *Scribe* stops at $0.20 and 8 steps |
+| AI money a day, steps a run | *Knowledge* stops at $1.00 and 8 steps |
+| Always ask | *Engineering* asks a person before it writes anything to GitHub, whatever other rules say |
 | Money out | a limit per payment, day and month; every payment still asks a person |
 
 These are kept by the guard, not by the agent's instructions. To add an agent of your own to the ready ones, write it into
@@ -174,6 +177,59 @@ These are kept by the guard, not by the agent's instructions. To add an agent of
 Agents can also search the web, once you give the guard a free Tavily key: `TAVILY_API_KEY` in `.env`.
 
 A visitor can see all of this without an account: **Look around a sample company** on the front page.
+
+## Many people, one Agent Desk
+
+- **Joining.** An admin pastes a list, and everyone gets a link and chooses their own password.
+- **Private.** Your conversations, memory and lists are yours. A manager, an admin or the owner cannot open them; Postgres enforces it.
+- **One memory.** Tell one agent how you like things, and all of them know. You can read, correct and delete it, or switch it off.
+- **Managers.** What is not yours to decide goes to your manager, or to the stand-in while they are away. They see the question only.
+- **A fair turn.** Someone who starts a hundred tasks does not make everyone else wait, and nobody can use up everyone's AI money.
+
+### What the company knows and keeps
+
+- **Documents.** Upload policies and price lists. Agents answer from them and name the page, and a page that an agent did not really read is marked.
+- **Customers and tickets, tasks, leave.** People use them on pages and agents through tools, with the same rules. A task for yourself and the reason
+  for your leave stay with you.
+
+### Work that takes days, and rooms for several people
+
+- **Jobs.** "Onboard Meera on Monday" becomes a plan: steps for agents and for people, each with an owner, some of them waiting for a day or for each other.
+  You read the plan and start it. It runs for days and survives a restart in the middle without doing a step again. You can change, skip, repeat or stop it.
+- **Rooms.** Several people and agents in one chat, about one subject. Call an agent with `@Knowledge`. Only the people in a room can read it, not even an admin
+  from outside. A room can also be made open: then everyone finds it and may walk in. An agent that answers there sees what was said in the room and what everyone here may know, and none of the private things of whoever asked.
+- **Answers appear while they are written**, in chats, rooms and jobs.
+
+### Checks: a wrong answer happens once
+
+- **"This is wrong"** stands under every answer. Say what a right answer says, and it becomes a check for that agent.
+- **A changed agent has to pass.** New instructions or another AI model wait until every check of that agent is answered rightly. Until then the version before goes on
+  answering. If one fails, the change is held back, and you see each answer and why it was wrong.
+- **Nothing happens for real in a check.** The agent may look things up. A payment, a message or a saved note is only written down as "it would have".
+- You can use a version that did not pass, with a reason that stays in the history. And you can say that an answer was right after all, because the AI that compares can be wrong too.
+
+### A team of eight agents
+
+**Ready agents** adds them with one press. What needs a yes is kept by the guard, not by what the agent was told.
+
+| Agent | What it does | Who has to say yes |
+|---|---|---|
+| Front Desk | takes any request, asks the others, gives one answer; plans jobs | you, for the plan of a job; the agents it asks have their own rules |
+| Knowledge | answers from your documents and names the page | nobody; it only reads |
+| Support | reads tickets and writes the answers | you, for every answer |
+| Sales | looks after leads and writes to them | you, for every message; the manager, for a discount |
+| Finance | bills, payments, refunds | an approver, for every payment and refund |
+| People | questions about leave and joining; plans the first days of someone new | the manager, for leave; you, for a plan; it never judges an applicant |
+| Engineering | reads issues and code, proposes changes | you, for all that it writes in GitHub |
+| Operations | turns notes into tasks, reports and jobs | you, for each task that goes to a colleague and for a plan |
+
+A refund goes through four hands: Support reads the ticket, Finance finds the payment, an approver says yes, and Support writes the answer. Agent Desk has no mailbox:
+it keeps the approved answer, and you send it from your own mail.
+
+A test with made-up people and a pretend AI runs all of this at once, and kills parts of it in the middle: `local/crowd`.
+The page **About** plays a recording of the longest one, and [`results`](results) keeps what every run gave. Anyone may open the page, at `/about`.
+[What is not proved yet](docs/not-proved-yet.md) has the rest.
+
 
 ## Four things to try
 
@@ -214,10 +270,15 @@ On a public site the crash button is refused.
 | `console` | the website |
 | `infra` | a bigger cloud setup in OpenTofu; not in use |
 | `server` | the version for one small public server |
+| `local/crowd` | the crowd test |
+| `results` | what each crowd test gave. Nothing in it is overwritten |
 
 To understand the code, read in this order: `migrations/sql/0001_tables.sql`, `app/sessions.py`,
 `app/engine/engine.py`, `app/guard/service.py`, `app/guard/payments.py`. For the four things to try: `app/practice.py`,
 `app/guard/sources.py`, `app/guard/drills.py` and `migrations/sql/0005_practice.sql`. For the limits: `app/limits.py`.
+For documents and records: `app/documents.py`, `app/records.py`, `app/guard/desk.py` and `migrations/sql/0009_records.sql`.
+For jobs, rooms and live answers: `app/jobs.py`, `app/rooms.py`, `app/live.py` and `migrations/sql/0010_jobs_and_rooms.sql`.
+For the checks: `app/checks.py` and `migrations/sql/0011_checks.sql`.
 
 ## Read more
 

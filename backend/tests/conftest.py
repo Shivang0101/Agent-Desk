@@ -15,7 +15,7 @@ from fakes import FakeRazorpay, MemoryQueue, ScriptedModels
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from app import cli
+from app import checks, cli, jobs
 from app.api.app import create_app as api_app
 from app.db import Db, Row, make_engine
 from app.engine.guard_client import GuardClient
@@ -23,6 +23,7 @@ from app.guard import people
 from app.guard.app import create_app as guard_app
 from app.guard.connectors import LOCAL_SERVERS
 from app.guard.service import Guard
+from app.queue.leases import let_in
 from app.queue.outbox import relay
 from app.settings import Settings
 from app.web.auth import TokenVerifier
@@ -249,6 +250,14 @@ class World:
             got = await self.queue.receive(10, 0)
             for m in got:
                 await self.worker.handle(m)
+            if not sent and not got and await let_in(self.worker_db, self.worker.fair, most=20):
+                continue
+            if not sent and not got and await jobs.advance(self.worker_db, self.worker.live):
+                continue
+            if not sent and not got and await checks.judge(self.worker_db, self.models, 1):
+                continue
+            if not sent and not got and await checks.advance(self.worker_db, self.worker.live):
+                continue
             if not sent and not got:
                 if not len(self.queue):
                     return
@@ -298,6 +307,15 @@ async def world(dbs: dict[str, Db]) -> AsyncIterator[World]:
     LOCAL_SERVERS.clear()
     async with dbs["owner"].system() as tx:  # leave nothing queued for the next test
         await tx.run("DELETE FROM outbox")
+        await tx.run(
+            "UPDATE sessions SET status = 'cancelled', queued_at = NULL WHERE status IN ('running', 'waiting')"
+        )
+        await tx.run(
+            "UPDATE sessions SET lease_token = NULL, lease_until = NULL, queued_at = NULL WHERE lease_token IS NOT NULL OR queued_at IS NOT NULL"
+        )
+        await tx.run("UPDATE jobs SET state = 'cancelled' WHERE state = 'running'")
+        await tx.run("UPDATE check_runs SET state = 'stopped' WHERE state = 'running'")
+        await tx.run("DELETE FROM checks_due")
 
 
 @pytest.fixture(autouse=True)

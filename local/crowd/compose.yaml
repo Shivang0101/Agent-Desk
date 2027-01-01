@@ -1,0 +1,30 @@
+# On top of server/compose.yaml, for the crowd test only: a pretend AI, and one common limit for everything that would run
+# on the small server. crowd.sh makes the group `desk-crowd` and sets its memory and processor time.
+
+x-on-the-server: &on-the-server { cgroup_parent: /desk-crowd }
+x-pretend: &pretend
+  LOCAL_MODEL_URL: http://pretend-ai:9000/v1
+  MODEL_MAIN: local:pretend
+  MODEL_FAST: local:pretend
+  MODEL_REVIEW: local:pretend
+  WORKER_SLOTS: ${WORKER_SLOTS:-}
+
+services:
+  pretend-ai: # outside the limit, because a real one runs somewhere else
+    image: agent-desk-backend:${VERSION:?}
+    command: ["uvicorn", "pretend_ai:app", "--app-dir", "/crowd", "--host", "0.0.0.0", "--port", "9000", "--no-access-log"]
+    environment: { PAUSE_S: "${PAUSE_S:-2}" }
+    volumes: [".:/crowd:ro"]
+    ports: ["127.0.0.1:9000:9000"]
+    networks: [front, back]
+  caddy:
+    <<: *on-the-server
+    ports: !override ["127.0.0.1:8443:443"]
+  console: { <<: *on-the-server }
+  sign-in: { <<: *on-the-server }
+  api: { <<: *on-the-server }
+  guard: { <<: *on-the-server, environment: { <<: *pretend } }
+  worker: { <<: *on-the-server, environment: { <<: *pretend } }
+  postgres: { <<: *on-the-server }
+  cache: { <<: *on-the-server }
+  queue: { <<: *on-the-server }

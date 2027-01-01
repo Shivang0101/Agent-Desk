@@ -17,13 +17,14 @@ import asyncio
 import ipaddress
 import socket
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import httpcore
-import httpcore2
 import httpx
-import httpx2
+
+if TYPE_CHECKING:
+    import httpx2
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 Resolver = Callable[[str, int], Awaitable[list[str]]]
@@ -147,5 +148,8 @@ def guarded_mcp_client(
     *, allow_private: bool = False, resolver: Resolver = _resolve, **kwargs: Any
 ) -> httpx2.AsyncClient:
     """The same for the MCP library, which uses httpx2."""
+    import httpcore2
+    import httpx2
+
     kwargs.setdefault("timeout", httpx2.Timeout(30, read=120))
     return _client(httpx2, httpcore2, allow_private, resolver, **kwargs)

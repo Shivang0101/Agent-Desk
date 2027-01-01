@@ -8,7 +8,7 @@ import { api, useAction, useGet, type Row } from "@/lib/api";
 import { leaveDraft } from "@/lib/draft";
 import { cannot, reach, sentence } from "@/lib/tools";
 
-const KEYS = ["tools", "sites", "ai_usd_a_day", "steps"];
+const KEYS = ["tools", "sites", "ai_usd_a_day", "steps", "asks"];
 
 /** Agents that are ready to work, each with the smallest set of permissions that its job needs. */
 export default function Gallery() {
@@ -19,6 +19,7 @@ export default function Gallery() {
   const [team, setTeam] = useState("All");
   const [open, setOpen] = useState<string | null>(null);
   const admin = ["admin", "owner"].includes(me.data?.member.role);
+  const missing = ready.data?.filter((a) => a.company && !a.here) ?? [];
   const teams = ["All", ...new Set<string>(ready.data?.map((a) => a.team))];
   const tryIt = (id: string, ask: string) => {
     leaveDraft(`/chat/${id}`, "message", { message: ask });
@@ -27,6 +28,12 @@ export default function Gallery() {
   return (
     <Page title="Ready agents" sub="Add one with a press. Each comes with only the permissions its job needs. You can change everything afterwards.">
       <Err error={ready.error ?? error} />
+      {missing.length > 0 && (
+        <Card title="The company team">
+          <p>Eight agents that work together: Front Desk takes any request and gives the parts to Knowledge, Support, Sales, Finance, People, Engineering and Operations. People still say yes to every answer to a customer, discount, payment and refund.</p>
+          <Btn tone="primary" disabled={busy || !admin} title={admin ? undefined : "Only an admin can add agents for everyone"} onClick={() => run(async () => { await api("POST", "/v1/agents/company-team"); await ready.reload(); })}>{missing.length === 8 ? "Add all eight" : `Add the missing ${missing.length}`}</Btn>
+        </Card>
+      )}
       <div className="row" style={{ marginBottom: 14 }}>
         {teams.map((t) => <Btn key={t} tone={t === team ? "primary" : undefined} aria-pressed={t === team} onClick={() => setTeam(t)}>{t}</Btn>)}
       </div>
@@ -41,8 +48,9 @@ export default function Gallery() {
             <Card key={a.name} title={a.name} right={<Badge>{a.team}</Badge>}>
               <p>{a.does}</p>
               <dl className="facts">
-                <dt>Can</dt><dd>{now.tools === null ? "use every tool" : sentence(now.tools)}</dd>
+                <dt>Can</dt><dd>{now.tools === null ? "use every tool, except the company's documents and records" : sentence(now.tools)}</dd>
                 {no && <><dt>Cannot</dt><dd>{no}</dd></>}
+                {now.asks?.includes("mcp_*") && <><dt>Asks</dt><dd>before it changes anything in a connected app</dd></>}
                 {can("web_fetch") && <><dt>Web</dt><dd>{reach(now.sites)}</dd></>}
                 <dt>AI money</dt><dd>{now.ai_usd_a_day == null ? "shared with the others" : `up to $${now.ai_usd_a_day.toFixed(2)} a day`}{now.steps && `, ${now.steps} steps a run`}</dd>
                 {a.runs && <><dt>Schedule</dt><dd>{a.runs}, switched off until you turn it on</dd></>}

@@ -9,6 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
+from starlette.background import BackgroundTask
 
 from app import sessions
 from app.api.deps import Tr, Who, agent_for, need, thread_for
@@ -56,7 +57,7 @@ async def list_threads(tx: Tr, who: Who, agent_id: UUID | None = None) -> list[R
     return await tx.all(
         "SELECT t.id, t.agent_id, a.name AS agent, t.title, t.channel, t.surface, t.updated_at, "
         "EXISTS (SELECT 1 FROM sessions s WHERE s.thread_id = t.id AND s.status IN ('running', 'waiting')) AS busy "
-        "FROM threads t JOIN agents a ON a.id = t.agent_id WHERE t.created_by = :m AND (CAST(:a AS uuid) IS NULL OR t.agent_id = :a) "
+        "FROM threads t JOIN agents a ON a.id = t.agent_id WHERE NOT t.room AND t.created_by = :m AND (CAST(:a AS uuid) IS NULL OR t.agent_id = :a) "
         "ORDER BY t.updated_at DESC LIMIT 100",
         m=who.member_id,
         a=agent_id,
@@ -83,7 +84,7 @@ async def read_thread(thread_id: UUID, tx: Tr, who: Who, before: datetime | None
     """The newest 200 messages, or the 200 before a given time."""
     t = await thread_for(tx, who, thread_id)
     rows = await tx.all(
-        "SELECT m.id, m.author_kind, m.author_id, coalesce(a.name, p.display_name) AS author, m.content, m.session_id, m.created_at "
+        "SELECT m.id, m.author_kind, m.author_id, coalesce(a.name, p.display_name) AS author, m.content, m.session_id, m.sources, m.created_at "
         "FROM messages m LEFT JOIN agents a ON m.author_kind = 'agent' AND a.id = m.author_id "
         "LEFT JOIN members p ON m.author_kind = 'member' AND p.id = m.author_id WHERE m.thread_id = :th "
         "AND (CAST(:b AS timestamptz) IS NULL OR m.created_at < :b) ORDER BY m.created_at DESC LIMIT 200",
@@ -92,12 +93,17 @@ async def read_thread(thread_id: UUID, tx: Tr, who: Who, before: datetime | None
     )
     # What the page needs to show "working..." or "waiting for approval", with the last thing that happened.
     work = await tx.all(
-        "SELECT s.id, s.kind, s.status, s.title, (SELECT count(*) FROM approvals v WHERE v.session_id = s.id AND v.status = 'waiting' AND NOT call_closed(v.session_id, v.call_id)) "
-        "AS waiting_approvals, (SELECT e.payload->>'name' FROM events e WHERE e.session_id = s.id AND e.type = 'tool_call' "
+        "SELECT s.id, s.kind, s.status, s.title, (SELECT count(*) FROM approvals v JOIN sessions x ON x.id = v.session_id WHERE x.root_id = s.root_id "
+        "AND v.status = 'waiting' AND NOT call_closed(v.session_id, v.call_id)) AS waiting_approvals, "
+        # the agents that were given a part and are still at it
+        "(SELECT coalesce(jsonb_agg(jsonb_build_object('agent', ha.name, 'status', h.status) ORDER BY h.created_at), '[]') FROM sessions h "
+        "JOIN agents ha ON ha.id = h.agent_id WHERE h.root_id = s.root_id AND h.id <> s.id AND h.options ? 'asked_by' "
+        "AND h.status IN ('running', 'waiting')) AS helpers, (SELECT e.payload->>'name' FROM events e WHERE e.session_id = s.id AND e.type = 'tool_call' "
         "ORDER BY e.seq DESC LIMIT 1) AS last_tool, "
         # which AI is being asked, unless something happened since then
         "CASE WHEN s.status = 'running' AND s.doing_since >= (SELECT max(e.created_at) FROM events e WHERE e.session_id = s.id) "
         "THEN s.doing END AS doing, extract(epoch FROM now() - s.doing_since)::int AS doing_s, "
+        "CASE WHEN s.status = 'running' AND s.lease_token IS NULL THEN waiting_before(s.id) END AS before_you, "
         + STOPPED
         + " AS stopped FROM sessions s JOIN agents a ON a.id = s.agent_id WHERE s.thread_id = :th AND s.requested_by = :m "
         "AND s.status IN ('running', 'waiting') ORDER BY s.created_at",
@@ -121,7 +127,11 @@ async def post_message(thread_id: UUID, b: MessageIn, request: Request, tx: Tr, 
         msg, session_id = await sessions.say(tx, who, agent, b.text, t, name)
         return {**msg, "session_id": session_id, "author": name}
 
-    return await once(tx, who, request, work)
+    out = await once(tx, who, request, work)
+    out.background = BackgroundTask(
+        request.app.state.live.look, thread_id
+    )  # for the same chat, open somewhere else
+    return out
 
 
 @router.post("/tasks", status_code=201)
@@ -145,8 +155,11 @@ def _short(v: Any) -> Any:
 
 def _can_retry(s: Row, st: sessions.State) -> bool:
     """Background work that did not finish. In a conversation, people just write again."""
-    return s["kind"] in ("task", "scheduled") and (
-        s["status"] in ("failed", "cancelled") or (s["status"] == "done" and bool(st.stopped))
+    return (
+        s["kind"] in ("task", "scheduled")
+        and not s["options"].get("job_step")
+        and not s["options"].get("check")
+        and (s["status"] in ("failed", "cancelled") or (s["status"] == "done" and bool(st.stopped)))
     )
 
 
@@ -175,7 +188,7 @@ async def list_sessions(
     return await tx.all(
         "SELECT s.id, s.agent_id, a.name AS agent, s.kind, s.status, coalesce(s.title, t.title) AS title, s.thread_id, s.created_at, s.updated_at, "
         "(SELECT coalesce(sum(u.cost_usd), 0) FROM usage_events u WHERE u.session_id = s.id)::float AS cost_usd "
-        "FROM sessions s JOIN agents a ON a.id = s.agent_id LEFT JOIN threads t ON t.id = s.thread_id WHERE s.requested_by = :m AND s.kind <> 'subagent' "
+        "FROM sessions s JOIN agents a ON a.id = s.agent_id LEFT JOIN threads t ON t.id = s.thread_id WHERE s.requested_by = :m AND s.kind <> 'subagent' AND NOT s.options ? 'check' "
         "AND (CAST(:a AS uuid) IS NULL OR s.agent_id = :a) AND (CAST(:k AS text) IS NULL OR s.kind = :k) "
         "AND (CAST(:s AS text) IS NULL OR s.status = :s) ORDER BY s.updated_at DESC LIMIT 100",
         m=who.member_id,
@@ -198,6 +211,11 @@ async def get_session(session_id: UUID, tx: Tr, who: Who) -> dict[str, Any]:
     assert spent
     events = await sessions.load(tx, session_id)
     st = sessions.fold(events)
+    # The log holds only which memories an agent was given. What they say is looked up now, so a deleted one is gone here too.
+    known = {
+        str(m["id"]): m["content"]
+        for m in await tx.all("SELECT id, content FROM memories WHERE member_id = :m", m=who.member_id)
+    }
     shown = [
         {
             "seq": e.seq,
@@ -228,6 +246,9 @@ async def get_session(session_id: UUID, tx: Tr, who: Who) -> dict[str, Any]:
         "stopped": s["stopped"],
         "left_out": max(0, len(events) - SHOWN),
         "events": shown,
+        "memories": {
+            i: known.get(i) for e in shown if e.get("given") for i in e["given"].get("memories", []) if i in known
+        },
     }
 
 

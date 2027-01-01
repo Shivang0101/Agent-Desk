@@ -1,5 +1,112 @@
 # What changed
 
+## 0.13
+
+A wrong answer happens once, and everybody can see how all of this was tested.
+
+**New**
+
+- **Checks.** "This is wrong" under an answer turns it into a question that every later version of that agent has to answer rightly. From people who look after
+  the agent it counts at once, from others they decide first. A right answer is described in words, which a second AI compares, or by words and tools, which need no AI.
+- **A changed agent has to pass its checks.** New instructions or models wait, and the version before goes on answering. An agent without checks changes at once, as before.
+- **A check does nothing for real.** Not even an approval can come out of one; the database refuses it.
+- Checks also run after a skill or a limit that they depend on has changed. An admin can let them run every night or after every update. That costs AI, so it is off.
+- **About** shows what was tested: every result of every version, and a recording of 200 made-up people at work for 40 minutes that you can play. It needs no sign-in.
+- **`results`** keeps what each crowd test gave. A new run never overwrites an old one.
+
+**Changed**
+
+- The crowd test can go on for as long as you like, and then kills every part of the server in turn.
+- When the queue is restarted, the work that was in it goes on within seconds. Before, those answers came ten minutes late.
+- The cost of the day is added up before every step of an agent. That got slower with every answer, until a busy server had little else to do. It takes 9 milliseconds now with 46,000
+  steps in a day, where it took 370 with 17,000.
+- Letting waiting work in could let in more than there was room for, when two workers looked at the same moment. It cannot now.
+
+**To update:** merge to `main`; the server follows by itself. The database only gets additions, so `desk back` works. Going back means that changes count at once again; the
+checks are kept.
+
+## 0.12
+
+Work that takes days, and rooms where several people and agents talk.
+
+**New**
+
+- **Jobs.** An agent, or you by hand, turns a big request into steps with owners. Steps can wait for each other or for a day. You approve the plan before anything starts.
+  Agents do their steps by themselves, people press *Done* on theirs. A job goes on after a restart and does no step twice. When a step fails, the job waits for you: try
+  again, change it, skip it or stop.
+- **Rooms.** Several people and agents in one chat. `@Name` calls an agent, and an agent can call another one a few times in a row. Only the people in the room can read it. An open
+  room can be walked into by any colleague.
+- **Live answers.** Words appear while the AI writes them. When an AI breaks off in the middle and another one takes over, the unfinished text is replaced, not continued.
+- Front Desk, People and Operations can plan jobs.
+
+**Changed**
+
+- In a room, agents have no tools that read private things: memory, earlier chats, your own lists, tasks and leave.
+- Someone who leaves the company hands their jobs and rooms to their manager, and their open steps are shown as failed instead of waiting for ever.
+- The worker reads and writes Valkey as well. If Valkey is down, answers still arrive, in one piece as before.
+- Work goes to the queue ten pieces at a time. One at a time held up a crowd.
+- The api and the guard need 23 MB less memory each while no app is connected.
+- A version that still runs while an update changes the tables says "try again" instead of failing.
+
+**To update:** merge to `main`; the server follows by itself. The database only gets additions, so `desk back` works. Going back hides jobs and rooms, and keeps them.
+
+## 0.11
+
+What a company knows and keeps, and a team of agents that works with it.
+
+**New**
+
+- **Documents.** An admin uploads policies, price lists and guides (PDF, Word, Excel, CSV, Markdown, text). Agents answer from them and name the page, and a
+  press on the name opens it. When an agent names a page that it did not read, the answer says so.
+- **Customers, tickets, tasks and leave**, for people and agents alike. A task that you give yourself is seen by you alone, and so is the reason for your leave,
+  apart from who decides about it.
+- **Eight agents for a company**, added together under *Ready agents*: Front Desk, Knowledge, Support, Sales, Finance, People, Engineering and Operations.
+- **Front Desk asks the others.** It hands out the parts of a request, waits for them and gives one answer. The chat shows who is helping.
+- **What always asks a person**, kept by the guard: an answer to a customer, a message, a task for a colleague, a payment, a refund, and everything that Engineering
+  writes in a connected app such as GitHub. A discount and leave ask the manager. No rule and no earlier yes skips these.
+- **A checker** reads the risky ones first and writes what it noticed on the request. It only advises. A discount or refund that a letter promises and nobody
+  approved is found without an AI, by comparing.
+- An admin can say how many days of leave everyone has in a year.
+
+**Changed**
+
+- Work that has read text from outside stays marked when another agent goes on with it.
+- While a manager is on approved leave, the stand-in answers.
+- The ready agents Writer, Helper, Collector, Recruiter, Scribe, Inspector and Guide are no longer offered. Those that you added stay as they are.
+- Errors of the database no longer write private text into the log.
+
+**To update:** merge to `main`; the server follows by itself. The database only gets additions, so `desk back` works.
+
+## 0.10
+
+For a company with many people.
+
+**New**
+
+- **Invite a whole list.** Paste names from a spreadsheet, check them, and get a link for each person. They choose their own password with it, and can change it later.
+- **Teams with a manager and a stand-in.** Agents can ask your manager for you, and a rule can send any tool to the manager. While the manager is away, the
+  stand-in answers; without one, an admin.
+- **One memory for each person**, shared by all agents that work for you. Read it, correct it, add to it or switch it off on the page *You*. After an agent has
+  read text from outside, it has to ask before it remembers something.
+- **Agents can look in your own earlier conversations.**
+- **What the AI was given.** The record of a piece of work shows, for each answer, how much went in, what was left out to save room, and which memories.
+- **A fair turn.** One person's hundred tasks no longer keep everybody waiting. The chat says how many are before you.
+- **A share of the AI money for each person**, 20 percent of the day unless an admin changes it.
+- **A crowd test** with a pretend AI: `local/crowd`.
+
+**Changed**
+
+- **Colleagues are kept apart by the database, not only by the pages.** Two gaps are closed: admins could read the full text of requests that waited for other
+  people, and the instructions in everyone's schedules. Payments stay visible to approvers and admins.
+- A long conversation is shortened to what a provider takes, instead of being refused. When no AI is free to write a summary, work goes on without one.
+- A worker does 24 things at once instead of 8, and a new agent 10 instead of 3. Agents that still had 3 now have 10.
+- An agent is paused for odd behaviour when it happens with one person several times, not when many people each meet one odd page.
+- The sign-in page holds less memory, and an office of 200 can come in from one address.
+- When the database is gone for a moment, pages say nothing and look again. Before, 200 waiting people could fill the server's memory.
+- A long conversation goes to a provider that can take all of it, when there is one, before one that cannot.
+
+**To update:** merge to `main`; the server follows by itself. The database only gets additions, so `desk back` works.
+
 ## 0.9.1
 
 **Fixed**

@@ -42,9 +42,10 @@ export async function api<T = any>(method: string, path: string, body?: unknown,
   if (!t) return signIn(kind);
   const headers: Record<string, string> = { authorization: `Bearer ${t}` };
   if (workspace.get()) headers["x-workspace"] = workspace.get();
-  if (body !== undefined) headers["content-type"] = "application/json";
+  const file = body instanceof Blob; // a document goes as it is
+  if (body !== undefined) headers["content-type"] = file ? "application/octet-stream" : "application/json";
   if (idempotencyKey) headers["idempotency-key"] = idempotencyKey;
-  const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }).catch(() => {
+  const res = await fetch(path, { method, headers, body: body === undefined ? undefined : file ? body : JSON.stringify(body) }).catch(() => {
     throw new ApiError("The server cannot be reached. Check your connection and try again.", 0);
   });
   if (res.status === 401 && !justSignedIn(kind)) return signIn(kind);
@@ -68,6 +69,7 @@ export function useGet<T = any>(path: string | null, everyMs = 0) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const latest = useRef(0);
+  const missed = useRef(0);
   const reload = useCallback(async () => {
     if (!path) return;
     const mine = ++latest.current;
@@ -76,11 +78,15 @@ export function useGet<T = any>(path: string | null, everyMs = 0) {
       if (mine === latest.current) {
         setData(d); // an older, slower answer never replaces a newer one
         setError(null);
+        missed.current = 0;
       }
     } catch (e) {
-      if (mine === latest.current) setError((e as Error).message);
+      if (mine !== latest.current) return;
+      // The server was busy for a moment, and the page looks again by itself: nothing to say yet.
+      const passing = everyMs > 0 && e instanceof ApiError && (e.status === 0 || e.status >= 500) && ++missed.current < 3;
+      if (!passing) setError((e as Error).message);
     }
-  }, [path]);
+  }, [path, everyMs]);
   useEffect(() => setData(null), [path]); // never show one conversation under another one's name
   useEffect(() => {
     void reload();

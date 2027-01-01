@@ -340,13 +340,13 @@ async def test_a_schedule_made_before_someone_joined_follows_their_clock(world: 
 async def test_the_ready_agents_page_shows_the_limits_an_agent_has_now(world: World):
     owner = await world.workspace()
     old = await world.agent(owner, "Scout")  # one from before there were limits
-    await world.api.post("/v1/agents/gallery/Recruiter", headers=owner.everyday())
+    await world.api.post("/v1/agents/gallery/People", headers=owner.everyday())
 
     async def ready(name: str) -> dict:
         r = await world.api.get("/v1/agents/gallery", headers=owner.everyday())
         return next(a for a in r.json() if a["name"] == name)
 
-    scout, recruiter = await ready("Scout"), await ready("Recruiter")
+    scout, recruiter = await ready("Scout"), await ready("People")
     assert scout["here"] == old["id"] and scout["limits_now"]["tools"] is None
     assert recruiter["limits_now"]["tools"] == recruiter["limits"]["tools"]
     assert (await ready("Ledger"))["limits_now"] is None

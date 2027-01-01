@@ -46,12 +46,57 @@ costs, and what happens on failure. *Cost:* new provider features are added by h
 ### A model without a known price is charged at the highest price
 Otherwise a new model looks free, and the daily limit never stops it.
 
-### Asking every second and a half, not streaming
-The console asks for news. *Instead:* a live stream, which needs long connections, a message bus between servers, and
-care at every deploy. *Cost:* answers appear in one piece, up to one and a half seconds late.
+### Private from admins too
+An admin runs the workspace and still cannot open a colleague's conversation. People ask an assistant things that they would not ask with the boss
+looking on, and an assistant that knows them is only useful if they tell it things. *Instead:* admins read everything, as in many company tools. *Cost:* an
+admin who looks into a problem sees that something happened, not what was said, and has to ask the person.
 
-### Valkey for rate limits, and only that
-Several servers must share one count. If Valkey is down, each server counts for itself: looser limits, no outage.
+### Documents are cut up in our own database
+Words first, meaning when there is a key, and both lists put together by rank. *Instead:* a search service, or sending whole files to a model that takes them. The first is one more thing to run in 1 GB, and
+the second costs the whole file for each question and works with some providers only. *Cost:* tables and pictures lose their layout, and scans cannot be read.
+
+### A page name is checked, not trusted
+Models invent sources that look right. What was read is in the events, so comparing is cheap and needs no second model. *Cost:* it proves that the page was read, not that the answer is right.
+
+### Agents get the company's records by name only
+An agent without limits may use every ordinary tool, but none that reads customers or tickets. Otherwise an update would have opened them to every agent that people had made before. *Cost:* an admin has to
+name the tools once.
+
+### The checker advises and never decides
+A second model that may refuse gets blamed or switched off, and one that may approve is one more thing to fool. *Cost:* one more question to the AI for each risky request, and people may lean on it.
+
+### Approved answers wait for a person to send them
+There is no mailbox in Agent Desk. *Instead:* connecting one, which makes every mistake reach a customer at once. *Cost:* one more press, and the ticket says "sent" only because somebody said so.
+
+### Waiting for a turn in the database, not in the queue
+SQS can keep groups apart, but not say "two at a time for each person, more when nobody waits". So the queue only wakes workers, and Postgres decides who is
+next. *Cost:* one more query each time a piece of work starts and ends.
+
+### Live words that nobody depends on
+Words are sent to the page while the AI writes them, and thrown away. The saved message is the answer. *Instead:* saving each piece, so that a page could pick up where it stopped, which would write to the database
+hundreds of times for one answer. *Cost:* somebody who opens the page in the middle sees the text from the next third of a second on, and an update of the site breaks the stream for a moment. The page then asks every second and a half, as it did before 0.12.
+
+### Jobs in Postgres, not in a workflow engine
+Temporal and its like do this for a living. They are one more server to run, and this one has 1 GB. The agents' sessions already survive a crash, because they are replayed from events, so a job only has to start them in the right
+order. *Cost:* steps cannot loop or branch, and a job has at most 30 of them.
+
+### A change waits for its checks
+Instructions are changed quickly, and what they break is seen days later by somebody else. *Instead:* change at once and warn afterwards, which is what most tools do. *Cost:* a change takes a
+minute or more, and each check asks an AI two to six times. An agent without checks changes at once.
+
+### Two of three, and a person above it
+An AI that is right nine times out of ten would fail one honest change in ten if one wrong answer were enough. *Instead:* one try, or a score with a limit. *Cost:* an answer that is wrong one time in
+three can still pass. And the AI that compares makes mistakes, so words that have to be in an answer are looked up without it, and a person can overrule it, with their name beside it.
+
+### A check never acts
+*Instead:* a second workspace with copies of everything, where agents may do as they like. It would show more, and would have to be kept like the real one. *Cost:* a check sees that an agent would ask
+for a payment, not what it does after the payment was made.
+
+### An agent in a room knows less than in a chat
+It could be told to keep private things to itself. Models do not do that reliably, so it does not get them. *Cost:* "how many days of leave do I have?" is not answered in a room; ask it in your own chat.
+
+### Valkey for what may be lost
+It counts for the rate limits, because several servers must share one count, and it passes on live words. Nothing that must not be lost is in it. If it is down, each server counts for itself and answers come in one piece: no outage.
 Valkey is the open-source continuation of Redis, and the smaller machine on AWS costs less with it.
 
 ### Next.js for the console

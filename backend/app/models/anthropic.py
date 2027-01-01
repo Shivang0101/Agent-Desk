@@ -12,12 +12,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 import httpx
 
 from app.domain import Msg, ToolCall
-from app.models.types import ChatRequest, ChatResponse, ProviderError, Usage, post_json
+from app.models.types import ChatRequest, ChatResponse, ProviderError, Usage, post_json, stream_json
 
 API_VERSION = "2023-06-01"
 
@@ -87,17 +88,58 @@ async def complete(
     }
     if req.tools:
         body["tools"] = req.tools
-    data = await post_json(
-        http,
-        f"{conf['base_url']}/v1/messages",
-        json=body,
-        timeout=timeout,
-        headers={"x-api-key": key, "anthropic-version": API_VERSION},
-    )
+    where = {
+        "url": f"{conf['base_url']}/v1/messages",
+        "timeout": timeout,
+        "headers": {"x-api-key": key, "anthropic-version": API_VERSION},
+    }
     try:
+        if req.on_text:
+            data = await _collect(stream_json(http, json=body | {"stream": True}, **where), req.on_text)
+        else:
+            data = await post_json(http, json=body, **where)
         return _read(data, prefix)
-    except (AttributeError, KeyError, TypeError, ValueError) as e:
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError) as e:
         raise ProviderError(f"an answer in an unknown shape ({type(e).__name__})") from e
+
+
+async def _collect(
+    pieces: AsyncIterator[dict[str, Any] | None], on_text: Callable[[str], Awaitable[None]]
+) -> dict[str, Any]:
+    """The blocks exactly as they would have come in one: the reasoning goes back to Claude later, and must not differ."""
+    content: list[dict[str, Any]] = []
+    partial: dict[int, str] = {}  # the arguments of a tool, which come as pieces of JSON
+    out: dict[str, Any] = {"content": content, "usage": {}, "stop_reason": None}
+    async for p in pieces:
+        if p and "whole" in p:
+            return p["whole"]
+        match (p or {}).get("type"):
+            case "message_start":
+                out["usage"] |= p["message"].get("usage") or {}
+            case "content_block_start":
+                content.append(dict(p["content_block"]))
+                partial[p["index"]] = ""
+            case "content_block_delta":
+                block, d = content[p["index"]], p["delta"]
+                match d.get("type"):
+                    case "text_delta":
+                        block["text"] = block.get("text", "") + d["text"]
+                        await on_text("\n".join(b["text"] for b in content if b.get("type") == "text"))
+                    case "thinking_delta":
+                        block["thinking"] = block.get("thinking", "") + d["thinking"]
+                    case "signature_delta":
+                        block["signature"] = d["signature"]
+                    case "input_json_delta":
+                        partial[p["index"]] += d["partial_json"]
+            case "content_block_stop":
+                if content[p["index"]].get("type") == "tool_use":
+                    content[p["index"]]["input"] = json.loads(partial[p["index"]] or "{}")
+            case "message_delta":
+                out["stop_reason"] = (p.get("delta") or {}).get("stop_reason") or out["stop_reason"]
+                out["usage"] |= {k: v for k, v in (p.get("usage") or {}).items() if v is not None}
+            case "message_stop":
+                return out
+    raise ProviderError("the answer broke off", temporary=True)
 
 
 def _read(data: dict[str, Any], prefix: str) -> ChatResponse:

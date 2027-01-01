@@ -36,6 +36,7 @@ class Decision:
     effect: Effect
     source: str  # which rule layer decided; shown to people
     reason: str = ""
+    by_manager: bool = False  # who is asked
 
 
 def stricter(a: Decision, b: Decision) -> Decision:
@@ -45,8 +46,9 @@ def stricter(a: Decision, b: Decision) -> Decision:
 def _strictest(rules: list[Row], source: str) -> Decision | None:
     if not rules:
         return None
-    r = max(rules, key=lambda r: STRICTNESS[Effect(r["effect"])])
-    return Decision(Effect(r["effect"]), source, r["note"] or f"a rule about '{r['tool_pattern']}'")
+    r = max(rules, key=lambda r: (STRICTNESS[Effect(r["effect"])], r["by_manager"]))
+    why = r["note"] or f"a rule about '{r['tool_pattern']}'"
+    return Decision(Effect(r["effect"]), source, why, r["by_manager"] and r["effect"] == "ask")
 
 
 def _matching(rules: list[Row], tool: str, risk: Risk, agent_id: UUID, member_id: UUID) -> list[Row]:

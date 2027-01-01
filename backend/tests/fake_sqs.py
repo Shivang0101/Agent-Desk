@@ -17,6 +17,7 @@ class Store:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.messages: list[dict[str, Any]] = []
+        self.made = str(int(time.time()))
 
 
 def handler(store: Store) -> type[BaseHTTPRequestHandler]:
@@ -32,6 +33,12 @@ def handler(store: Store) -> type[BaseHTTPRequestHandler]:
             self.send_header("content-length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+
+        def GetQueueAttributes(self, q: dict[str, Any]) -> dict[str, Any]:
+            return {"Attributes": {"CreatedTimestamp": store.made}}
+
+        def SendMessageBatch(self, q: dict[str, Any]) -> dict[str, Any]:
+            return {"Successful": [{"Id": e["Id"], **self.SendMessage(e)} for e in q["Entries"]], "Failed": []}
 
         def SendMessage(self, q: dict[str, Any]) -> dict[str, Any]:
             import hashlib

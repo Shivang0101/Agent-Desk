@@ -123,6 +123,7 @@ services:
       <<: [*db, *models]
       DB_USER: app_worker
       DB_PASSWORD: local-worker
+      CACHE_URL: redis://cache:6379/0 # carries answers to the pages while they are written
       CRASH_BUTTON: "true"
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:?run "make setup" first}
       GUARD_INTERNAL_URL: http://guard:8000

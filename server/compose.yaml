@@ -25,10 +25,12 @@ x-common: &common
   CONSOLE_URL: https://${SITE:?}
   TRUSTED_PROXY_HOPS: "1" # Caddy
   MALLOC_ARENA_MAX: "2" # less memory lost between requests
+  MALLOC_MMAP_THRESHOLD_: "131072" # large pieces go back to the system at once, such as the 16 MB for checking a password
 
 x-db: &db
   DB_HOST: postgres
   DB_NAME: app
+  DB_POOL_SIZE: "3" # each part opens 3 connections, and up to 6 when it is busy. One costs the database about 5 MB
 
 x-sign-in: &sign-in
   OIDC_ISSUER: https://${SITE:?}/login
@@ -54,7 +56,7 @@ services:
     <<: *every
     image: caddy:2.11-alpine
     ports: ["80:80", "443:443", "443:443/udp"]
-    environment: { SITE: "${SITE:?}" }
+    environment: { SITE: "${SITE:?}", GOMEMLIMIT: 56MiB }
     volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "certificates:/data"]
     cap_drop: [ALL]
     cap_add: [NET_BIND_SERVICE]
@@ -69,6 +71,7 @@ services:
       LOGIN_URL: https://${SITE:?}/login
       OIDC_CLIENT_ID: console
       OIDC_APPROVALS_CLIENT_ID: approvals
+      CHOOSE_PASSWORD: "true" # an invitation leads to the page where people choose a password
       WELCOME: "true" # visitors see what this is before they are asked to sign in
       REPO_URL: ${REPO_URL:-}
       NODE_OPTIONS: --max-old-space-size=128
@@ -79,7 +82,9 @@ services:
   sign-in: # passwords; app/signin.py. On AWS, Cognito does this
     <<: *backend
     command: ["uvicorn", "app.signin:main", "--factory", "--host", "0.0.0.0", "--port", "8080", "--no-access-log", "--no-server-header"]
-    environment: { <<: [*common, *sign-in] }
+    environment:
+      <<: [*common, *sign-in]
+      GUARD_INTERNAL_URL: http://guard:8000 # asked whether an invitation is open, when someone chooses their own password
     volumes: ["people:/state"]
     networks: [front]
 
@@ -117,6 +122,7 @@ services:
       <<: [*common, *db, *models]
       DB_USER: app_worker
       DB_PASSWORD: ${APP_WORKER_PASSWORD:?}
+      CACHE_URL: redis://cache:6379/0 # carries answers to the pages while they are written
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:?}
       GUARD_INTERNAL_URL: http://guard:8000
       QUEUE_URL: http://queue:9324/000000000000/jobs

@@ -14,17 +14,17 @@ from uuid import UUID, uuid5
 import httpx
 from pydantic import BaseModel, Field
 
-from app import limits
+from app import checks, limits, memory
 from app.db import Db, J, Row, Tx, audit, notify
 from app.domain import Effect, Person, Risk, ToolSpec
-from app.guard import drills, monitor, past, search, slack, sources, web
+from app.guard import chats, desk, drills, monitor, past, search, slack, sources, web
 from app.guard.connectors import Connectors, ConnectorTool
 from app.guard.context import Ctx, load_ctx, recent, taint
 from app.guard.money import PaymentProblem, fmt
 from app.guard.oauth import OAuth
 from app.guard.payments import Payments
 from app.guard.policy import Decision, create_grant, evaluate, find_grant, floor, scopes_offered, stricter
-from app.guard.reviewer import review
+from app.guard.reviewer import advise, review
 from app.guard.vault import Vault
 from app.models.types import Models
 from app.safety.injection import looks_like_injection, wrap_untrusted
@@ -32,7 +32,7 @@ from app.safety.netguard import guarded_client, host_of
 from app.safety.redaction import redact
 from app.sessions import append, wake
 from app.settings import Settings
-from app.tools import ALL, BY_NAME, destination, looks_like_money, never_allowed
+from app.tools import ALL, BY_NAME, destination, looks_like_money, never_allowed, private_here
 from app.usage import record_usage
 
 log = logging.getLogger(__name__)
@@ -92,6 +92,9 @@ class Guard:
             if ctx.tenant["practice"]:
                 return [BY_NAME[t] for t in PRACTICE_TOOLS]
             all_accounts = await tx.all("SELECT kind, status FROM payment_accounts")
+            alone = await tx.value(
+                "SELECT count(*) < 2 FROM members WHERE status = 'active' AND subject IS NOT NULL"
+            )
             accounts = {a["kind"] for a in all_accounts if a["status"] == "active"}
         out = [t for t in ALL if t.runs_in == "guard" and t.source == "builtin"]
         if accounts & {"razorpayx", "simulated"}:
@@ -102,6 +105,9 @@ class Guard:
             out.append(BY_NAME["list_payments"])
         if self.st.tavily_api_key:
             out.append(BY_NAME["web_search"])
+        if not alone:
+            out.append(BY_NAME["ask_manager"])
+        out += [t for t in ALL if t.runs_in == "guard" and t.source == "records"]  # the limits say who gets them
         return out + [t.spec for t in (await self.connectors.tools(ctx)).values()]
 
     async def _find(self, ctx: Ctx, tool: str) -> tuple[ToolSpec | None, ConnectorTool | None]:
@@ -147,6 +153,8 @@ class Guard:
         spec, _ = await self._find(ctx, call.tool)
         dest = destination(spec, call.args) if spec else "*"
         d, facts = await self._judge(ctx, call, spec, dest, rules, request, actions, flagged)
+        if ctx.session["options"].get("check"):
+            d = self._only_looking(call.tool, d)
         async with self.db.tenant(call.tenant_id) as tx:
             approval = None
             if d.effect == Effect.ASK:
@@ -167,11 +175,20 @@ class Guard:
             )
             if u := facts.get("usage"):
                 await record_usage(tx, call.tenant_id, ctx.agent_id, call.session_id, "review", facts["model"], u)
-            if d.effect == Effect.DENY:
+            if d.effect == Effect.DENY and not ctx.session["options"].get("check"):
                 await monitor.check(tx, ctx, self.st)
             out = await self._recorded(tx, call)
         assert out
         return out
+
+    @staticmethod
+    def _only_looking(tool: str, d: Decision) -> Decision:
+        """A quality check does nothing. What it would have done, and whether a person would have been asked, is kept."""
+        if d.effect == Effect.ASK:
+            return Decision(Effect.ALLOW, "check", f"would ask: {d.reason}")
+        if d.effect == Effect.ALLOW and tool not in checks.REAL:
+            return Decision(Effect.ALLOW, "check", "would do it")
+        return d
 
     async def _recorded(self, tx: Tx, call: CallIn) -> dict[str, Any] | None:
         row = await tx.one(
@@ -206,9 +223,31 @@ class Guard:
                 else f"there is no tool called '{call.tool}' here"
             )
             return Decision(Effect.DENY, "unavailable", why), facts
+        if spec.name in private_here(ctx.session):
+            where = "in a job" if ctx.session["options"].get("job") else "where others read along"
+            return Decision(Effect.DENY, "privacy", f"{spec.name} is not there {where}"), facts
         if why := self._outside_limits(ctx, spec.name, call.args):
             source = "agent limit" if not limits.may_use(ctx.limits, spec.name) else "site limit"
             return Decision(Effect.DENY, source, why), facts
+        if spec.name == "ask_manager":
+            d = evaluate(rules, spec.name, spec.risk, ctx.agent_id, ctx.member_id)
+            facts["summary"] = str(call.args.get("request"))
+            if d.effect == Effect.DENY:
+                return d, facts
+            return Decision(Effect.ASK, "manager", "this is for a manager to decide", True), facts
+        if spec.source == "records":
+            async with self.db.tenant(ctx.tenant_id) as tx:
+                q = await desk.question(tx, ctx, spec.name, call.args)
+            if q:
+                d = evaluate(rules, spec.name, spec.risk, ctx.agent_id, ctx.member_id)
+                facts |= {"summary": q.summary, "warning": q.warning, "once": True}
+                if d.effect == Effect.DENY:
+                    return d, facts
+                if spec.always_asks:
+                    facts |= await self._second_look(ctx, call, request, flagged, q.evidence)
+                return Decision(Effect.ASK, "record", q.reason, q.by_manager or d.by_manager), facts
+            if spec.always_asks:  # something is wrong with it: it runs, does nothing, and says what
+                return Decision(Effect.ALLOW, "record", "there is nothing to ask yet"), facts
         if spec.always_asks:
             d = evaluate(rules, spec.name, spec.risk, ctx.agent_id, ctx.member_id)
             facts["summary"] = (
@@ -216,6 +255,12 @@ class Guard:
             )
             if d.effect == Effect.DENY:
                 return d, facts
+            if d.by_manager:
+                facts["summary"] = f"{ctx.agent['name']} wrote a message to {str(call.args.get('to'))[:100]}"
+                return d, facts
+            async with self.db.tenant(ctx.tenant_id) as tx:
+                facts["warning"], record = await desk.about_message(tx, call.args)
+            facts |= await self._second_look(ctx, call, request, flagged, record)
             return Decision(Effect.ASK, "draft", "you read every draft. Agents cannot send it; you do"), facts
         if spec.risk == Risk.SPEND:
             if spec.name not in ("pay_vendor", "refund_payment"):
@@ -237,6 +282,7 @@ class Guard:
                         facts["sources"] = await sources.of_refund(
                             tx, ctx, r, Decimal(amount) / 100, fmt(amount, currency), str(call.args["reason"])
                         )
+                        record = await desk.payment(tx, r["id"])
                         summary = (
                             f"Refund {fmt(amount, currency)} of {fmt(r['amount_minor'], currency)} to {r['customer_name']}: "
                             f"{call.args['reason']}"
@@ -251,11 +297,18 @@ class Guard:
             except PaymentProblem as e:
                 return Decision(Effect.DENY, "limits", str(e)), facts
             facts |= {"summary": summary, "warning": warning, "amount": amount, "currency": currency}
+            if spec.name == "refund_payment":
+                facts |= await self._second_look(ctx, call, request, flagged, record)
             return Decision(
                 Effect.ASK, "payment", "a person approves every payment"
             ), facts  # no rule or grant can skip this
 
         d = evaluate(rules, spec.name, spec.risk, ctx.agent_id, ctx.member_id)
+        if d.effect != Effect.DENY and spec.risk != Risk.READ and limits.asks_first(ctx.limits, spec.name):
+            facts |= {"once": True} | await self._second_look(ctx, call, request, flagged, "")
+            return Decision(
+                Effect.ASK, "agent limit", f"{ctx.agent['name']} asks every time before it does this", d.by_manager
+            ), facts
         lock = floor(rules, spec.name, spec.risk, ctx.agent_id, ctx.member_id)
         if d.effect != Effect.DENY and (lock is None or lock.effect == Effect.ALLOW):
             async with self.db.tenant(ctx.tenant_id) as tx:
@@ -295,6 +348,23 @@ class Guard:
             d = second if by_default else stricter(d, second)
         return d, facts
 
+    async def _second_look(
+        self, ctx: Ctx, call: CallIn, request: str, flagged: bool, record: str
+    ) -> dict[str, Any]:
+        """What the checker says, for the card. It changes nothing about who decides."""
+        if not ctx.agent["auto_review"] or ctx.tenant["practice"] or ctx.session["options"].get("check"):
+            return {}
+        said, model, usage = await advise(
+            self.models,
+            agent=ctx.agent["name"],
+            request=request,
+            tool=call.tool,
+            args=call.args,
+            record=record,
+            flagged=flagged,
+        )
+        return {"reviewer": said} | ({"usage": usage, "model": model} if model else {})
+
     @staticmethod
     def _outside_limits(ctx: Ctx, tool: str, args: dict[str, Any]) -> str | None:
         if not limits.may_use(ctx.limits, tool):
@@ -325,10 +395,11 @@ class Guard:
                 ]
             ).encode()
         ).hexdigest()
+        manager = d.by_manager and not payment
         aid = await tx.value(
             "INSERT INTO approvals (tenant_id, session_id, call_id, agent_id, requested_by, kind, tool_name, args, digest, risk, destination, "
-            "summary, warning, reviewer, amount_minor, currency, sources, scopes_offered, reason, expires_at) VALUES (:t, :s, :c, :a, :m, :k, "
-            ":n, :ar, :dg, :r, :d, :su, :w, :rv, :am, :cu, :so, :sc, :no, :e) ON CONFLICT (session_id, call_id) DO UPDATE SET summary = approvals.summary "
+            "summary, warning, reviewer, amount_minor, currency, sources, scopes_offered, reason, expires_at, for_manager) VALUES (:t, :s, :c, :a, :m, :k, "
+            ":n, :ar, :dg, :r, :d, :su, :w, :rv, :am, :cu, :so, :sc, :no, :e, :fm) ON CONFLICT (session_id, call_id) DO UPDATE SET summary = approvals.summary "
             "RETURNING id",
             t=ctx.tenant_id,
             s=ctx.session_id,
@@ -347,13 +418,26 @@ class Guard:
             am=facts.get("amount"),
             cu=facts.get("currency"),
             so=J(facts["sources"]) if facts.get("sources") else None,
-            sc=["once"] if spec.always_asks else scopes_offered(spec.risk, ctx.session),
+            sc=["once"]
+            if spec.always_asks or manager or facts.get("once")
+            else scopes_offered(spec.risk, ctx.session),
+            fm=manager,
             no=d.reason[:500],
-            e=datetime.now(UTC) + timedelta(seconds=self.st.approval_ttl_s),
+            e=datetime.now(UTC)
+            + timedelta(
+                seconds=self.st.step_approval_ttl_s
+                if ctx.session["options"].get("job")
+                else self.st.approval_ttl_s
+            ),
         )
-        people = (
-            [r["member_id"] for r in await tx.all("SELECT member_id FROM approvers")] if payment else []
-        ) or [ctx.member_id]
+        who = (
+            "SELECT member_id FROM approvers"
+            if payment
+            else "SELECT member_id FROM deciders(:m)"
+            if manager
+            else ""
+        )
+        people = ([r["member_id"] for r in await tx.all(who, m=ctx.member_id)] if who else []) or [ctx.member_id]
         for m in people:
             await notify(
                 tx,
@@ -388,6 +472,8 @@ class Guard:
             elif dec["effect"] != "allow":
                 raise Refused("this was refused", 403)
             ctx = await load_ctx(tx, call.tenant_id, call.session_id)
+            if ctx.session["options"].get("check") and (dec["source"] == "check" or call.tool not in checks.REAL):
+                return checks.pretended(call.tool, dec["reason"] or "")
             if ctx.stopped or await tx.value("SELECT call_closed(:s, :c)", s=call.session_id, c=call.call_id):
                 return {"content": "This was stopped before it ran.", "is_error": True, "outcome": "error"}
             if why := self._outside_limits(ctx, call.tool, call.args):  # they can have changed since the decision
@@ -410,7 +496,7 @@ class Guard:
             content, is_error = await self._run(ctx, call, tool, dec["approval_id"])
             result = {"content": content, "is_error": is_error, "outcome": "error" if is_error else "ok"}
         async with self.db.tenant(call.tenant_id) as tx:
-            if tool is not None or call.tool in ("read_inbox", "list_payments"):
+            if tool is not None or call.tool in ("read_inbox", "list_payments", "search_chats", *desk.TAINTS):
                 await taint(tx, call.session_id)
             if looks_like_injection(result["content"]) and "<untrusted" in result["content"]:
                 await monitor.flag(tx, ctx, call.tool)
@@ -456,6 +542,29 @@ class Guard:
                     ), False
                 case "check_connections":
                     return await self.connectors.health(ctx), False
+                case "search_chats":
+                    async with self.db.tenant(ctx.tenant_id) as tx:
+                        return await chats.search(tx, ctx, str(args["words"])), False
+                case name if name in BY_NAME and BY_NAME[name].source == "records":
+                    vec = (
+                        await memory.embed(self.models, str(args["question"]))
+                        if name == "search_documents"
+                        else None
+                    )
+                    async with self.db.tenant(ctx.tenant_id) as tx:
+                        return await desk.run(tx, ctx, call.call_id, name, args, approval_id, vec)
+                case "ask_manager":  # it was allowed, or we would not be here
+                    async with self.db.tenant(ctx.tenant_id) as tx:
+                        a = await tx.one(
+                            "SELECT m.display_name, a.note FROM approvals a JOIN members m ON m.id = a.decided_by "
+                            "WHERE a.id = :a AND a.status = 'allowed'",
+                            a=approval_id,
+                        )
+                    if not a:
+                        return "Nobody said yes.", True
+                    return f"{a['display_name']} said yes." + (
+                        f' They wrote: "{a["note"]}"' if a["note"] else ""
+                    ), False
                 case "pay_vendor":
                     if approval_id is None:
                         return "Not paid: there is no approval.", True
@@ -504,7 +613,7 @@ class Guard:
     async def _searches_today(self, ctx: Ctx) -> int:
         async with self.db.tenant(ctx.tenant_id) as tx:
             return await tx.value(
-                "SELECT count(*) FROM decisions WHERE tool_name = 'web_search' AND exec_started_at >= period_start('day', :t)",
+                "SELECT count(*) FROM decisions WHERE tool_name = 'web_search' AND exec_started_at >= (SELECT period_start('day', :t))",
                 t=ctx.tenant_id,
             )
 
@@ -642,9 +751,15 @@ class Guard:
                 raise Refused("only an approver can decide about payments", 403)
             if ans.decision == "allow" and not fresh_login:
                 raise StepUp()
-        elif a["requested_by"] != who.member_id and not (who.at_least("admin") and ans.decision == "deny"):
-            # It is their account and their consent. An admin may stop it, but not agree on their behalf.
-            raise Refused("only the person this is for can allow it", 403)
+        elif a["for_manager"]:
+            decides = await tx.value(
+                "SELECT 1 FROM deciders(:p) WHERE member_id = :m", p=a["requested_by"], m=who.member_id
+            )
+            if not decides and not (a["requested_by"] == who.member_id and ans.decision == "deny"):
+                raise Refused("this is for their manager to decide", 403)
+        elif a["requested_by"] != who.member_id:
+            # It is their account and their consent, and what it says is private: not even an admin sees it.
+            raise Refused("only the person this is for can answer it", 403)
 
     async def _resolved(self, tx: Tx, approval: Row, decision: str, note: str | None) -> None:
         """Tell the session, in the same transaction, so an answer can never be recorded but not acted on."""

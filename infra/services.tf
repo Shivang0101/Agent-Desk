@@ -45,7 +45,7 @@ locals {
   }
   model_keys = { for p in var.model_providers : "${upper(p)}_API_KEY" => local.secret["${p}-api-key"] }
   python     = ["python", "-m", "app.cli"]
-  uvicorn    = ["uvicorn", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header"]
+  uvicorn    = ["uvicorn", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header", "--timeout-graceful-shutdown", "5"]
 
   services = {
     console = {
@@ -74,7 +74,7 @@ locals {
       environment = merge(local.database, {
         DB_USER = "app_worker", QUEUE_URL = aws_sqs_queue.jobs.url, GUARD_INTERNAL_URL = "http://guard.${aws_service_discovery_private_dns_namespace.main.name}:8000"
       })
-      secrets = merge({ INTERNAL_TOKEN = local.secret["internal-token"] }, local.model_keys)
+      secrets = merge({ CACHE_URL = local.secret["cache-url"], INTERNAL_TOKEN = local.secret["internal-token"] }, local.model_keys)
     }
     # ---- run by hand or by a deploy, then gone
     database-roles = {
@@ -112,7 +112,7 @@ module "service" {
   environment   = each.value.environment
   secrets       = each.value.secrets
   database_user = each.value.database_user == null ? null : "arn:aws:rds-db:${var.region}:${local.account}:dbuser:${aws_db_instance.main.resource_id}/${each.value.database_user}"
-  permissions   = each.key == "worker" ? { queue = { actions = ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"], resource = aws_sqs_queue.jobs.arn } } : {}
+  permissions   = each.key == "worker" ? { queue = { actions = ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes"], resource = aws_sqs_queue.jobs.arn } } : {}
 
   service = contains(local.one_off, each.key) ? null : {
     cluster_arn       = aws_ecs_cluster.main.arn

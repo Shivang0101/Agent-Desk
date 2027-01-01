@@ -1,6 +1,6 @@
 [project]
 name = "agent-desk-backend"
-version = "0.9.1"
+version = "0.13.0"
 description = "AI agents that do work for a small company, with a separate service that approves actions and moves money."
 requires-python = ">=3.13"
 dependencies = [
@@ -23,6 +23,7 @@ dependencies = [
   "boto3>=1.45",
   "opentelemetry-sdk>=1.46",
   "opentelemetry-exporter-otlp-proto-http>=1.46",
+  "pypdf>=6",
 ]
 
 [dependency-groups]

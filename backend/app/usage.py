@@ -7,6 +7,7 @@ from uuid import UUID
 
 from app.db import Tx, notify
 from app.models.types import Usage
+from app.settings import Settings
 
 
 async def record_usage(
@@ -28,12 +29,31 @@ async def record_usage(
     )
 
 
+async def allowance(tx: Tx, member_id: UUID, st: Settings) -> dict[str, float] | None:
+    """What this person may use of today's AI money, and has used: their own amount, or the one for everybody, or a fixed
+    share of the workspace's. None for someone who is alone, because then there is nobody to share with."""
+    row = await tx.one(
+        "SELECT coalesce(m.ai_usd_a_day, t.person_ai_usd_a_day, coalesce(t.daily_cost_limit_usd, CAST(:d AS numeric)) * CAST(:share AS numeric))::float AS most, "
+        "coalesce((SELECT sum(u.cost_usd) FROM usage_events u WHERE u.member_id = m.id AND u.created_at >= (SELECT period_start('day', t.id))), 0)::float AS used, "
+        "m.ai_usd_a_day IS NOT NULL OR t.person_ai_usd_a_day IS NOT NULL AS chosen, "
+        "(SELECT count(*) FROM members x WHERE x.tenant_id = t.id AND x.status = 'active') AS people "
+        "FROM members m JOIN tenants t ON t.id = m.tenant_id WHERE m.id = :m",
+        d=st.daily_cost_limit_usd,
+        share=st.person_share,
+        m=member_id,
+    )
+    if not row or (row["people"] < 2 and not row["chosen"]):
+        return None
+    return {"most": row["most"], "used": row["used"]}
+
+
 async def day_budget(tx: Tx, tenant_id: UUID, usual: float) -> bool:
     """Is there AI budget left today, on the workspace's own clock? Admins are told once a day when four
     fifths are gone, while there is still time to raise it, and once when it is all gone."""
     row = await tx.one(
         "SELECT coalesce(t.daily_cost_limit_usd, CAST(:d AS numeric)) AS cap, period_start('day', t.id) AS today, "
-        "coalesce((SELECT sum(cost_usd) FROM usage_events WHERE tenant_id = t.id AND created_at >= period_start('day', t.id)), 0) AS spent "
+        # In a SELECT of its own, so that it is worked out once. Without that Postgres did it again for every row of the day.
+        "coalesce((SELECT sum(cost_usd) FROM usage_events WHERE tenant_id = t.id AND created_at >= (SELECT period_start('day', t.id))), 0) AS spent "
         "FROM tenants t WHERE t.id = :t",
         t=tenant_id,
         d=usual,

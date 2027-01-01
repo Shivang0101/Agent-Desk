@@ -6,13 +6,16 @@ import httpx
 import pytest
 from conftest import World, settings
 from fakes import says
+from fastapi import FastAPI
 from pydantic import SecretStr
 
+from app.db import Db, make_engine
 from app.domain import Msg
 from app.models import router
 from app.models.router import AllModelsFailed, ModelRouter
 from app.models.types import ChatRequest
 from app.queue import leases
+from app.web.http import setup
 
 ASK = ChatRequest(system="s", messages=[Msg(role="user", content="hi")])
 
@@ -553,3 +556,33 @@ def test_an_untouched_env_file_starts_with_any_one_key(monkeypatch):
             assert any(p == provider for p, _ in router._chain(job, None)), (provider, job)
         monkeypatch.setenv(f"{provider.upper()}_API_KEY", "")
     assert parse_chain(Settings().model_main)
+
+
+# ------------------------------------------------------------------ an update under way
+
+
+async def test_a_new_column_does_not_break_the_version_that_still_runs(world: World):
+    """During an update the old version answers for some seconds on the new tables. Its connections have kept plans for the old ones."""
+    db = Db(make_engine(settings("worker", db_pool_size=2)))
+    app = FastAPI()
+    setup(app)
+
+    @app.get("/look")
+    async def look() -> list[dict]:
+        async with db.system() as tx:
+            return await tx.all("SELECT * FROM changes_soon")
+
+    await world.run_sql("CREATE TABLE changes_soon (a int)")
+    await world.run_sql("GRANT SELECT ON changes_soon TO app_worker")
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://desk.test") as c:
+            for _ in range(8):  # after five times a connection keeps the plan
+                assert (await c.get("/look")).status_code == 200
+            await world.run_sql("ALTER TABLE changes_soon ADD COLUMN b int")
+            first = await c.get("/look")
+            assert (first.status_code, first.headers["retry-after"]) == (503, "1")
+            for _ in range(8):
+                assert (await c.get("/look")).status_code == 200
+    finally:
+        await world.run_sql("DROP TABLE changes_soon")
+        await db.close()

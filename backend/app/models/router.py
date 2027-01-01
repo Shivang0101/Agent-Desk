@@ -93,6 +93,7 @@ def _advice(last: dict[str, ProviderError]) -> str:
 class ModelRouter:
     def __init__(self, st: Settings, http: httpx.AsyncClient | None = None) -> None:
         self.st, self.http = st, http or httpx.AsyncClient()
+        self.whole: set[str] = set()  # models that refused to send an answer piece by piece
         self.rests: dict[str, tuple[float, int]] = {}  # model: (until when, how often it failed in a row)
 
     def _key(self, provider: str) -> str:
@@ -137,10 +138,19 @@ class ModelRouter:
         last: dict[str, ProviderError] = {}
         until = time.monotonic() + min(self.st.model_timeout_s, req.within_s or self.st.model_timeout_s)
         failed: str | None = None
+        cut: dict[int | None, bool] = {}  # by room: whether something has to be left out
+
+        def tight(pair: tuple[str, str]) -> bool:
+            room = self._conf(pair[0]).get("room")
+            if req.fit and room not in cut:
+                cut[room] = bool(req.fit(req, room)[1]["left_out"])
+            return cut.get(room, False)
+
         for attempt in range(1, ROUNDS + 1):
             busy: list[tuple[str, str]] = []
             waits: list[float] = []
-            for provider, model in sorted(chain, key=self._resting):  # keeps the order among the rested
+            # Keeps the order among the rested, except that a model that can take the whole conversation goes before one that cannot.
+            for provider, model in sorted(chain, key=lambda pair: (self._resting(pair), tight(pair))):
                 name = f"{provider}:{model}"
                 if (left := until - time.monotonic()) <= 0:
                     break
@@ -150,6 +160,8 @@ class ModelRouter:
                     resp = await self._ask(task, provider, model, req, attempt, left)
                 except ProviderError as e:
                     log.warning("model call failed", extra={"model": name, "error": str(e)[:300]})
+                    if req.on_text:
+                        await req.on_text("")  # the next one starts from the beginning
                     failures.append(f"{name}: {e}")
                     last[name], failed = e, name
                     self._rest(name, e)
@@ -204,25 +216,45 @@ class ModelRouter:
         left: float | None = None,
     ) -> ChatResponse:
         name, conf, key = f"{provider}:{model}", self._conf(provider), self._key(provider)
+        given = None
+        if req.fit:  # what fits this model; see engine/context.py
+            req, given = req.fit(req, conf.get("room"))
         extra = load("models.yaml")["models"].get(name, {}).get("extra", {})
         most = left if left is not None else float(self.st.model_timeout_s)
         timeout = min(most, conf.get("timeout_s", most) * attempt)
+
+        async def once(req: ChatRequest) -> ChatResponse:
+            with span("model", model=name, task=task):
+                if conf["kind"] == "anthropic":
+                    return await anthropic.complete(self.http, conf, key, model, req, timeout, extra)
+                return await openai_compat.complete(self.http, provider, conf, key, model, req, timeout, extra)
+
+        in_one = req.model_copy(update={"on_text": None})
         try:
             # The whole answer in this time: httpx alone would start counting again with every byte.
             async with asyncio.timeout(timeout):
-                with span("model", model=name, task=task):
-                    if conf["kind"] == "anthropic":
-                        resp = await anthropic.complete(self.http, conf, key, model, req, timeout, extra)
-                    else:
-                        resp = await openai_compat.complete(
-                            self.http, provider, conf, key, model, req, timeout, extra
-                        )
+                try:
+                    resp = await once(in_one if name in self.whole else req)
+                except ProviderError as e:
+                    if e.status not in (400, 422) or not req.on_text or name in self.whole:
+                        raise
+                    resp = await once(in_one)  # it may not know how to send pieces. If this works, that was it
+                    self.whole.add(name)
         except TimeoutError:
             raise ProviderError(f"no answer within {timeout:.0f} seconds", temporary=True) from None
+        if req.on_text and not (
+            resp.usage.tokens_in or resp.usage.tokens_out
+        ):  # never $0 because a number was missing
+            asked = (
+                len(req.system)
+                + sum(len(m.content) + len(str(m.tool_calls)) for m in req.messages)
+                + len(str(req.tools))
+            )
+            resp.usage = Usage(tokens_in=asked // 3 + 1, tokens_out=len(resp.text + str(resp.tool_calls)) // 3 + 1)
         resp.usage.cost_usd, resp.usage.price_known = price(provider, model, resp.usage)
         if not resp.usage.price_known:
             log.warning("no price for this model; charging the highest known price", extra={"model": name})
-        resp.served_by = name
+        resp.served_by, resp.given = name, given
         return resp
 
     def _no_key(self, names: str) -> str:
@@ -234,8 +266,17 @@ class ModelRouter:
             )
         return f"I have no key for any AI model yet. Put one in .env ({names}) and start me again."
 
-    async def embed(self, text: str) -> list[float] | None:
-        if not self.st.embedding_model:
+    async def embed_many(self, texts: list[str]) -> tuple[list[list[float]], str] | None:
+        """(the vectors, which model made them), from the first model in the list that has a key. Always the same one, not
+        the next when it fails: vectors of two models cannot be compared."""
+        if self.st.embedding_model.strip().lower() in ("", "none"):
             return None
-        provider, model = parse_chain(self.st.embedding_model)[0]
-        return await openai_compat.embed(self.http, self._conf(provider), self._key(provider), model, text)
+        for provider, model in parse_chain(self.st.embedding_model):
+            if self._usable(provider):
+                v = await openai_compat.embed(self.http, self._conf(provider), self._key(provider), model, texts)
+                return v, f"{provider}:{model}"
+        return None
+
+    async def embed(self, text: str) -> tuple[list[float], str] | None:
+        got = await self.embed_many([text])
+        return (got[0][0], got[1]) if got else None

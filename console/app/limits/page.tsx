@@ -6,8 +6,9 @@ import { Badge, Btn, Card, Empty, Err, Loading, Page } from "@/components/ui";
 import { api, money, useAction, useGet, type Row } from "@/lib/api";
 import { cannot, reach, sentence, words } from "@/lib/tools";
 
-const covers = (list: string[] | null, tool: string) =>
-  list === null || list.some((p) => (p.includes("*") ? new RegExp(`^${p.split("*").map((x) => x.replace(/[^\w-]/g, "")).join(".*")}$`).test(tool) : p === tool));
+/** Customers and other records are opened to an agent by name, and never by "every tool" or a *. */
+const covers = (list: string[] | null, tool: string, records = false) =>
+  records ? Boolean(list?.includes(tool)) : list === null || list.some((p) => (p.includes("*") ? new RegExp(`^${p.split("*").map((x) => x.replace(/[^\w-]/g, "")).join(".*")}$`).test(tool) : p === tool));
 
 /** What each agent may do at most. The guard keeps these; the AI is not asked. */
 export default function Limits() {
@@ -43,15 +44,15 @@ export default function Limits() {
 const amounts = (m: Row) => `${money(m.per_payment_minor, m.currency)} a payment, ${money(m.daily_minor, m.currency)} a day, ${money(m.monthly_minor, m.currency)} a month`;
 
 function Agent({ a, p, onEdit }: { a: Row; p: Row; onEdit: () => void }) {
-  const names: string[] = p.tools.map((t: Row) => t.name);
-  const can = names.filter((t) => covers(a.tools, t)), no = cannot((t) => covers(a.tools, t));
+  const can = p.tools.filter((t: Row) => covers(a.tools, t.name, t.records)).map((t: Row) => t.name), no = cannot((t) => covers(a.tools, t));
   const own = p.money?.filter((m: Row) => m.agent_id === a.id) ?? [];
   const cap = a.ai_usd_a_day ?? p.workspace.ai_usd_a_day;
   return (
     <Card title={a.name} right={<Badge>{a.status}</Badge>}>
       <dl className="facts">
-        <dt>Can</dt><dd>{a.tools === null ? "use every tool" : sentence(can) || "answer from your written procedures, and nothing else"}</dd>
+        <dt>Can</dt><dd>{a.tools === null ? "use every tool, except the company's documents and records" : sentence(can) || "answer from your written procedures, and nothing else"}</dd>
         {no && <><dt>Cannot</dt><dd>{no}</dd></>}
+        {a.asks && <><dt>Asks</dt><dd>every time before it uses {a.asks.map((t: string) => (t.startsWith("mcp_") ? "a connected app to change something" : words(t))).filter((t: string, i: number, all: string[]) => all.indexOf(t) === i).join(", ")}</dd></>}
         {covers(a.tools, "web_fetch") && <><dt>Web</dt><dd>{reach(a.sites)}</dd></>}
         {covers(a.tools, "pay_vendor") && <><dt>Money out</dt>
         <dd>{p.money === null ? "with a person's yes" : own.length ? `${own.map(amounts).join(". ")}, with a person's yes` : "the limit for all agents, with a person's yes"}</dd></>}
@@ -75,7 +76,7 @@ function Agent({ a, p, onEdit }: { a: Row; p: Row; onEdit: () => void }) {
 function Edit({ a, p, onDone }: { a: Row; p: Row; onDone: () => void }) {
   const names: string[] = p.tools.map((t: Row) => t.name);
   const [every, setEvery] = useKept("every", a.tools === null);
-  const [picked, setPicked] = useKept("tools", names.filter((t) => covers(a.tools, t)));
+  const [picked, setPicked] = useKept("tools", p.tools.filter((t: Row) => covers(a.tools, t.name, t.records)).map((t: Row) => t.name as string));
   const tools = new Set(picked);
   const more: string[] = (a.tools ?? []).filter((t: string) => !names.includes(t)); // tools of connected apps, by name or with *
   const [apps, setApps] = useKept("apps", more.join(", "));
@@ -83,6 +84,7 @@ function Edit({ a, p, onDone }: { a: Row; p: Row; onDone: () => void }) {
   const [sites, setSites] = useKept("sites", (a.sites ?? []).join("\n"));
   const [ai, setAi] = useKept("ai", a.ai_usd_a_day?.toString() ?? "");
   const [steps, setSteps] = useKept("steps", a.steps?.toString() ?? "");
+  const [asks, setAsks] = useKept("asks", (a.asks ?? []).join(", "));
   const { busy, error, run } = useAction();
   const split = (s: string) => s.split(/[\s,]+/).filter(Boolean);
   const save = () => run(async () => {
@@ -91,12 +93,13 @@ function Edit({ a, p, onDone }: { a: Row; p: Row; onDone: () => void }) {
       sites: web === "any" ? null : split(sites),
       ai_usd_a_day: ai === "" ? null : Number(ai),
       steps: steps === "" ? null : Number(steps),
+      asks: split(asks).length ? split(asks) : null,
     });
     onDone();
   });
   return (
     <Card title={a.name} right={<Btn onClick={onDone}>Close</Btn>}>
-      <label className="check"><input type="checkbox" checked={every} onChange={(e) => setEvery(e.target.checked)} /><span>It may use every tool</span></label>
+      <label className="check"><input type="checkbox" checked={every} onChange={(e) => setEvery(e.target.checked)} /><span>It may use every tool, except the company&apos;s documents and records</span></label>
       {!every && (
         <fieldset className="tools">
           <legend>It may</legend>
@@ -123,6 +126,8 @@ function Edit({ a, p, onDone }: { a: Row; p: Row; onDone: () => void }) {
         <label className="field"><span>AI money a day, in US dollars</span><input type="number" min="0.01" step="0.01" value={ai} placeholder="shared with the others" onChange={(e) => setAi(e.target.value)} /></label>
         <label className="field"><span>Steps in one run</span><input type="number" min="1" max={p.workspace.steps} value={steps} placeholder={String(p.workspace.steps)} onChange={(e) => setSteps(e.target.value)} /></label>
       </div>
+      <label className="field"><span>Asks a person every time</span><input value={asks} placeholder="mcp_*" onChange={(e) => setAsks(e.target.value)} />
+        <small className="muted">Names of tools with commas. No rule and no earlier yes skips it. mcp_* stands for everything that changes something in a connected app. Payments, answers to customers and drafts always ask, also without this.</small></label>
       <p className="muted">How much it may pay is set under <Link href="/payments">Payments</Link>. Changes count from its next step.</p>
       <Err error={error} />
       <div className="row" style={{ marginTop: 10 }}><Btn tone="primary" disabled={busy} onClick={save}>Save</Btn></div>

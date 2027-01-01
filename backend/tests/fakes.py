@@ -38,6 +38,8 @@ class ScriptedModels:
     ) -> None:
         self.script: list[Any] = list(script)
         self.verdict = verdict
+        self.remark = ""  # what the checker says, when a test wants to see it
+        self.judge: Any = "right"  # what the AI says that compares the answer to a quality check
         self.seen: list[tuple[str, ChatRequest]] = []
 
     def then(self, *more: Any) -> None:
@@ -45,6 +47,13 @@ class ScriptedModels:
 
     async def complete(self, task: str, req: ChatRequest, overrides: Any = None) -> ChatResponse:
         self.seen.append((task, req))
+        if task == "review" and self.remark and "You check work of an AI agent" in req.system:
+            return says(json.dumps({"verdict": "fine", "reason": self.remark}))
+        if task == "review" and "You compare an answer" in req.system:
+            said = self.judge(json.loads(req.messages[0].content)) if callable(self.judge) else self.judge
+            if isinstance(said, Exception):
+                raise said
+            return says(said if said.startswith("raw:") else json.dumps({"verdict": said, "reason": "scripted"}))
         if task == "review":
             return says(json.dumps({"verdict": self.verdict, "reason": "scripted"}))
         if task == "fast":
@@ -56,9 +65,16 @@ class ScriptedModels:
         )
         if isinstance(step, Exception):
             raise step
-        return step(req) if callable(step) else step
+        out = step(req) if callable(step) else step
+        if req.on_text and out.text:  # as a real one does: half of it, and then all of it
+            await req.on_text(out.text[: len(out.text) // 2])
+            await req.on_text(out.text)
+        return out
 
     async def embed(self, text: str) -> None:
+        return None
+
+    async def embed_many(self, texts: list[str]) -> None:
         return None
 
     def asked(self, task: str = "main") -> list[ChatRequest]:
@@ -218,12 +234,22 @@ class MemoryQueue:
         self._out: dict[str, tuple[float, str, int]] = {}
         self._ids = itertools.count()
         self.shift = 0.0
+        self.made = 1
+
+    async def born(self) -> str:
+        return str(self.made)
+
+    def restart(self) -> None:
+        """Everything in it is gone."""
+        self._heap, self._out, self.made = [], {}, self.made + 1
 
     def now(self) -> float:
         return time.monotonic() + self.shift
 
-    async def send(self, body: str, delay_s: int = 0) -> None:
-        heapq.heappush(self._heap, (self.now() + delay_s, next(self._ids), body, 0))
+    async def send(self, messages: list[tuple[str, int]]) -> list[str | None]:
+        for body, delay_s in messages:
+            heapq.heappush(self._heap, (self.now() + delay_s, next(self._ids), body, 0))
+        return [None] * len(messages)
 
     async def receive(self, limit: int, wait_s: int) -> list[Message]:
         for receipt, (until, body, n) in list(self._out.items()):

@@ -31,16 +31,16 @@ export function justSignedIn(kind: Kind): boolean {
 const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 const random = () => b64(crypto.getRandomValues(new Uint8Array(32)));
 
-/** Leave for the sign-in page. With `again` it asks for the password also when the person is still signed in, and says these
- * words when they are back. */
-export async function signIn(kind: Kind, back = location.pathname + location.search, again?: { card?: string; text: string }): Promise<never> {
+type AgainNote = { card?: string; text: string };
+
+/** What the sign-in page is told, and what this tab remembers until the person is back. */
+async function prepare(kind: Kind, back: string, again?: AgainNote): Promise<URLSearchParams> {
   const c = config();
-  keepDraft();
   const state = random();
   const verifier = random();
   sessionStorage.setItem(`signin.${state}`, JSON.stringify({ kind, verifier, back, again }));
   const challenge = b64(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
-  const q = new URLSearchParams({
+  return new URLSearchParams({
     response_type: "code",
     client_id: kind === "everyday" ? c.clientId : c.approvalsClientId,
     redirect_uri: `${location.origin}/signin`,
@@ -49,9 +49,31 @@ export async function signIn(kind: Kind, back = location.pathname + location.sea
     code_challenge: challenge,
     code_challenge_method: "S256",
   });
+}
+
+/** Leave for the sign-in page. With `again` it asks for the password also when the person is still signed in, and says these
+ * words when they are back. */
+export async function signIn(kind: Kind, back = location.pathname + location.search, again?: AgainNote): Promise<never> {
+  keepDraft();
+  const q = await prepare(kind, back, again);
   if (again) q.set("prompt", "login");
-  location.assign(`${c.loginUrl}/oauth2/authorize?${q}`);
+  location.assign(`${config().loginUrl}/oauth2/authorize?${q}`);
   return new Promise<never>(() => {}); // the page is going away
+}
+
+/** Leave for the page where someone with an invitation chooses a password. A form, because the invitation must not be in an
+ * address: those end up in histories and logs. */
+export async function choosePassword(invitation: string): Promise<never> {
+  const form = document.createElement("form");
+  form.method = "post";
+  form.action = `${config().loginUrl}/choose`;
+  for (const [name, value] of [...(await prepare("approvals", "/join")), ["invitation", invitation]]) {
+    const field = Object.assign(document.createElement("input"), { type: "hidden", name, value });
+    form.append(field);
+  }
+  document.body.append(form);
+  form.submit();
+  return new Promise<never>(() => {});
 }
 
 /** Back from the sign-in page: swap the one-time code for a token. Returns where the person was. */

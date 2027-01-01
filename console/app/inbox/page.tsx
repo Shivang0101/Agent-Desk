@@ -2,6 +2,7 @@
 import Link from "@/components/link";
 import { useEffect, useState } from "react";
 import { Approval } from "@/components/approval";
+import { LeaveToDecide } from "@/components/leave";
 import { Text } from "@/components/text";
 import { Badge, Btn, Card, Empty, Err, Page, Table } from "@/components/ui";
 import { api, useGet, when, type Row } from "@/lib/api";
@@ -29,6 +30,7 @@ export default function Inbox() {
         </section>
       )}
       {waiting.data?.map((a) => <Approval key={a.id} a={a} onDone={(said) => { setTest(said.test ?? null); void waiting.reload(); void answered.reload(); }} />)}
+      <LeaveToDecide />
       {waiting.data?.length === 0 && <Empty>Nothing is waiting for you.</Empty>}
       <Card title="Messages">
         {others.length === 0 && <Empty>No messages yet.</Empty>}

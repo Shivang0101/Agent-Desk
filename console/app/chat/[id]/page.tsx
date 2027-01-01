@@ -1,10 +1,13 @@
 "use client";
 import Link from "@/components/link";
 import { use, useEffect, useRef, useState } from "react";
+import { BeingWritten, Composer, From, team } from "@/components/chat";
+import { asked, Wrong } from "@/components/checks";
 import { Text } from "@/components/text";
 import { Btn, Card, Empty, Err, Loading } from "@/components/ui";
 import { takeDraft } from "@/lib/draft";
 import { api, useAction, useGet, type Row } from "@/lib/api";
+import { useLive } from "@/lib/live";
 
 export default function Chat({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -13,7 +16,12 @@ export default function Chat({ params }: { params: Promise<{ id: string }> }) {
   const [chosen, setChosen] = useState<string | null | undefined>(undefined); // undefined: not chosen, null: a new one
   const thread = chosen === undefined ? threads.data?.[0]?.id ?? null : chosen;
   const [working, setWorking] = useState(false);
-  const view = useGet<Row>(thread ? `/v1/threads/${thread}/messages` : null, working ? 1500 : 8000);
+  const [line, setLine] = useState(false); // others are first: looking less often leaves the server more for them
+  const look = useRef<() => Promise<unknown>>(async () => null);
+  const live = useLive(thread ? `/v1/threads/${thread}/live` : null, () => look.current());
+  // While the line is open the server says when there is something new, and looking by itself is only the second belt.
+  const view = useGet<Row>(thread ? `/v1/threads/${thread}/messages` : null, live.on ? (working ? 5000 : 30_000) : line ? 4000 : working ? 1500 : 8000);
+  look.current = view.reload;
   const shown = thread ? view.data : null;
   const [older, setOlder] = useState<Row[]>([]);
   const [more, setMore] = useState(true);
@@ -27,14 +35,18 @@ export default function Chat({ params }: { params: Promise<{ id: string }> }) {
   useEffect(() => {
     const t = new URLSearchParams(location.search).get("thread"); // so that a reload, or signing in again, comes back here
     if (t) setChosen(t === "new" ? null : t);
-    setText(takeDraft("message").message ?? "");
+    const kept = takeDraft("message").message;
+    if (kept) setText(kept); // and otherwise leave alone what a quick person has typed already
   }, []);
   useEffect(() => { setOlder([]); setMore(true); }, [thread]);
-  useEffect(() => setWorking(Boolean(shown?.work.length)), [shown]);
+  useEffect(() => {
+    setWorking(Boolean(shown?.work.length));
+    setLine(Boolean(shown?.work.length) && shown!.work.every((w: Row) => w.before_you > 3));
+  }, [shown]);
   useEffect(() => void threads.reload(), [working]); // the list says "working" too
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: "smooth" });
-  }, [shown?.messages.length]);
+  }, [shown?.messages.length, live.writing.length]);
 
   const open = (t: string | null) => {
     setChosen(t);
@@ -66,7 +78,7 @@ export default function Chat({ params }: { params: Promise<{ id: string }> }) {
       <header className="page-head">
         <div>
           <h1>{agent.data?.name ?? "..."}</h1>
-          <p className="muted">Only you can see these conversations. Your own connected accounts are used here.</p>
+          <p className="muted">Only you can see these conversations. Colleagues, managers and admins cannot open them here.</p>
         </div>
         <Link className="btn" href={`/agents/${id}`}>Settings</Link>
       </header>
@@ -81,38 +93,26 @@ export default function Chat({ params }: { params: Promise<{ id: string }> }) {
               <div key={m.id} className={`msg ${m.author_kind === "member" ? "me" : ""}`}>
                 <div className="who">{m.author}{m.author_kind === "agent" && m.session_id && <> · <Link href={`/work/${m.session_id}`}>how it got there</Link></>}</div>
                 {m.author_kind === "member" ? m.content : <Text>{m.content}</Text>}
+                <From of={m.sources} />
+                {m.author_kind === "agent" && <Wrong agent={{ id: m.author_id, name: m.author }} question={asked(messages, m)} answer={m.content} />}
               </div>
             ))}
-            {shown?.work.map((w: Row) => (
+            <BeingWritten of={live.writing} />
+            {shown?.work.filter((w: Row) => !live.writing.some((x) => x.s === w.id)).map((w: Row) => (
               <p key={w.id} className="muted">
                 {w.stopped === "all" ? <>All agents are stopped, so this waits. An admin can <Link href="/admin">start them again</Link>.</>
                   : w.stopped === "agent" ? <>{agent.data?.name ?? "This agent"} is paused, so this waits. Resume it under <Link href={`/agents/${id}`}>Settings</Link>.</>
-                  : w.waiting_approvals > 0 ? <Link href="/inbox">Waiting for an approval. Open the inbox</Link> : w.doing ? <>{w.doing}{w.doing_s > 5 && `, ${w.doing_s} s`}...</> : <>Working{w.last_tool && ` (${w.last_tool})`}...</>}{" "}
+                  : w.helpers?.length && !w.waiting_approvals ? <>Working{team(w)}...</>
+                  : w.waiting_approvals > 0 ? <><Link href="/inbox">Waiting for an approval. Open the inbox</Link>{team(w)}</> : w.doing ? <>{w.doing}{w.doing_s > 5 && `, ${w.doing_s} s`}...</> : w.before_you > 0 ? <>Many people are asking right now. {w.before_you === 1 ? "One is" : `${w.before_you} are`} before you, and your turn comes by itself.</> : <>Working{w.last_tool && ` (${w.last_tool})`}...</>}{" "}
                 <Link href={`/work/${w.id}`}>Details</Link>
               </p>
             ))}
             <div ref={end} />
           </div>
-          <div className="composer" data-draft="message">
-            <textarea
-              name="message"
-              value={text}
-              rows={2}
-              style={{ minHeight: 44 }}
-              placeholder="Message (Enter to send, Shift+Enter for a new line)"
-              onChange={(e) => {
-                setText(e.target.value);
-                attempt.current = crypto.randomUUID(); // another text is another message
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  if (!busy) void send();
-                }
-              }}
-            />
-            <Btn tone="primary" disabled={busy} onClick={send}>Send</Btn>
-          </div>
+          <Composer text={text} busy={busy} send={send} onText={(t) => {
+            setText(t);
+            attempt.current = crypto.randomUUID(); // another text is another message
+          }} />
         </div>
         <Card title="Conversations" right={<Btn onClick={() => open(null)}>New</Btn>}>
           {threads.data?.map((t) => (
