@@ -22,6 +22,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     welcome: process.env.WELCOME === "true",
     choosePassword: process.env.CHOOSE_PASSWORD === "true",
     repoUrl: process.env.REPO_URL ?? "",
+    author: { name: process.env.AUTHOR_NAME ?? "", github: process.env.AUTHOR_GITHUB ?? "", linkedin: process.env.AUTHOR_LINKEDIN ?? "" },
   };
   return (
     <html lang="en">

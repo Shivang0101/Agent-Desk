@@ -10,8 +10,8 @@ second list and say how it was shown.
 - **A crowd on the real server.** The crowd test below ran on a machine here, with the server's own setup and limits. The real server has had
   single visitors only, and its processor is another one.
 - **A crowd with a real AI.** The test's AI always answers after about two seconds. A free key would stop such a crowd within minutes.
-- **The company agents with a real AI.** What the eight may do, and what waits for a yes, is tested with scripted answers. How well Front Desk splits a request, Support writes, or
-  the checker notices a bad answer was not measured with a real model. What they are sent stayed under 6,000 tokens in the crowd test, and a free key takes about 8,000 a minute.
+- **How good the company agents are with a real AI.** All eight did one job each on the live site, on 2 January 2027, with Gemini and Groq on free keys and a made-up shop. That shows that they work, not how
+  often they are right; `desk score` measures that, and the page About shows what it found. In the first round a small model left out that delivery was free. With three at once, the free limits were reached and weaker models answered.
 - **Live answers from real AI providers.** The way each kind of provider sends words is tested with answers in the shape of their documentation, not with real keys. If one refuses to
   stream, the answer comes in one piece, which is tested too.
 - **How good a real AI's plans are.** The tests use scripted plans. Whether *Front Desk* chooses sensible steps, owners and days was not measured. Read the plan before you start it.
@@ -24,7 +24,7 @@ second list and say how it was shown.
 - **How well a real AI judges an answer.** The checks were tested with scripted verdicts. How often a real one calls a right answer wrong was not measured. Words that have to be in an answer
   need no AI, so use them for numbers and dates.
 - **Checks of longer talks.** A check is one question. What goes wrong in the fifth message of a chat, or because of somebody's memory, cannot be checked yet.
-- **The pages of 0.10 to 0.13 in a real browser.** Every new page was pressed through by a script that has no screen. How they look on a phone was not seen.
+- **The pages on a real phone.** All were seen in Chrome on a computer on 2 January 2027, also squeezed to the width of a phone. Nobody has held a phone with them yet.
 - **Memories found by their meaning.** The search was tested with made-up vectors, not with Gemini's or OpenAI's. Without them, words are compared.
 - **Razorpay.** Tested against a stand-in written from their documentation, not with real test keys. That
   includes refunds and their webhooks.
@@ -44,6 +44,8 @@ second list and say how it was shown.
   little: the same email can go another way the next time.
 - **Whether the fake requests make people more careful.** They work as built. Nobody was tested with them.
 - **The new screens on Windows.** Version 0.3 ran there. The two workers of 0.6 were tried in Docker on Linux only.
+- **Gmail, Drive and Calendar.** Which tools are offered and how the sign-in is asked are tested against a stand-in. Nobody has signed in at Google with it yet.
+- **Two-step sign-in with a real app.** The codes match the standard's own example. No phone app has been connected to the live site yet.
 - **Slack and connected apps.** Tested against stand-ins.
 - **Load on the real server.** Nothing was measured there. The numbers below are from a machine here.
 

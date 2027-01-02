@@ -14,7 +14,7 @@ from uuid import UUID, uuid5
 import httpx
 from pydantic import BaseModel, Field
 
-from app import checks, limits, memory
+from app import checks, documents, limits, memory
 from app.db import Db, J, Row, Tx, audit, notify
 from app.domain import Effect, Person, Risk, ToolSpec
 from app.guard import chats, desk, drills, monitor, past, search, slack, sources, web
@@ -36,6 +36,7 @@ from app.tools import ALL, BY_NAME, destination, looks_like_money, never_allowed
 from app.usage import record_usage
 
 log = logging.getLogger(__name__)
+BY_THE_RULES = ("reply_to_ticket", "draft_message", "offer_discount", "refund_payment")  # prices and promises
 PRACTICE_TOOLS = ("read_inbox", "list_payees", "pay_vendor")  # all there is in a practice workspace
 REVIEWED = {Risk.EXTERNAL, Risk.CONFIG, Risk.DESTRUCTIVE}
 
@@ -354,13 +355,19 @@ class Guard:
         """What the checker says, for the card. It changes nothing about who decides."""
         if not ctx.agent["auto_review"] or ctx.tenant["practice"] or ctx.session["options"].get("check"):
             return {}
+        async with self.db.tenant(ctx.tenant_id) as tx:
+            human = await tx.value("SELECT display_name FROM members WHERE id = :m", m=ctx.member_id)
+            words = " ".join(str(v) for v in call.args.values() if isinstance(v, str))
+            rules = await documents.passages(tx, words) if call.tool in BY_THE_RULES else ""
         said, model, usage = await advise(
             self.models,
             agent=ctx.agent["name"],
+            human=human or "",
             request=request,
             tool=call.tool,
             args=call.args,
             record=record,
+            documents=rules,
             flagged=flagged,
         )
         return {"reviewer": said} | ({"usage": usage, "model": model} if model else {})

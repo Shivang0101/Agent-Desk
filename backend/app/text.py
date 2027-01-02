@@ -24,6 +24,20 @@ RENAMED = {
 }
 
 
+# Models write with look-alike characters: a narrow space in "page 1", another dash, other brackets. A program that looks for
+# words has to read them as the usual ones.
+_USUAL = str.maketrans(
+    {c: " " for c in "\u00a0\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u3000"}
+    | {c: "-" for c in "\u2010\u2011\u2012\u2013\u2212"}
+    | {c: None for c in "\u200b\u2060\ufeff\u00ad"}
+    | {"\u3010": "[", "\u3011": "]", "\uff3b": "[", "\uff3d": "]"}
+)
+
+
+def usual(text: str) -> str:
+    return text.translate(_USUAL)
+
+
 def timezone(name: str) -> str:
     """The current name of a time zone. Raises ValueError if there is no such zone."""
     name = RENAMED.get(name, name)

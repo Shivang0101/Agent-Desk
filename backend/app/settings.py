@@ -77,6 +77,10 @@ class Settings(BaseSettings):
     # ---- api only
     slack_signing_secret: SecretStr | None = None
 
+    # ---- guard only: the site's own app in the Google Cloud console, for Gmail, Drive and Calendar (docs/google.md)
+    google_client_id: str = ""
+    google_client_secret: SecretStr | None = None
+
     # ---- worker and guard: model providers
     anthropic_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
@@ -98,8 +102,8 @@ class Settings(BaseSettings):
         "nvidia:nvidia/nemotron-3-ultra-550b-a55b, nvidia:z-ai/glm-5.3-flash"
     )
     # Smaller jobs. When none of these can answer, the models for the main job are used.
-    model_fast: str = "anthropic:claude-haiku-5-5, openai:gpt-6-luna"
-    model_review: str = "anthropic:claude-haiku-5-5, openai:gpt-6-luna"
+    model_fast: str = "anthropic:claude-haiku-5-5, openai:gpt-6-luna, gemini:gemini-3.5-flash-lite"
+    model_review: str = "anthropic:claude-haiku-5-5, openai:gpt-6-luna, gemini:gemini-3.5-flash-lite"
     # Finds memories by meaning. The first one with a key is used; without any, words are compared. "none" switches it off.
     embedding_model: str = "gemini:gemini-embedding-2, openai:text-embedding-3-small"
     model_timeout_s: int = 300
@@ -168,6 +172,7 @@ class Settings(BaseSettings):
             "MASTER_KEY": self.master_key,
             "KMS_KEY_ID": self.kms_key_id,
             "TAVILY_API_KEY": self.tavily_api_key,
+            "GOOGLE_CLIENT_SECRET": self.google_client_secret,
         }
         if service != "guard":
             wrong += [

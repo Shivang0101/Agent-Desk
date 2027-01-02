@@ -54,6 +54,9 @@ APP_OWNER_PASSWORD=$(secret)
 APP_API_PASSWORD=$(secret)
 APP_WORKER_PASSWORD=$(secret)
 APP_GUARD_PASSWORD=$(secret)
+# Gmail, Drive and Calendar (docs/google.md): desk key GOOGLE_CLIENT_ID, desk key GOOGLE_CLIENT_SECRET
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
 # AI keys: enter them with "desk key NAME"
 ANTHROPIC_API_KEY=
 OPENAI_API_KEY=
@@ -68,7 +71,7 @@ ROBBERY_MODEL=groq:openai/gpt-oss-120b
 ROBBERY_SPARE_MODELS=groq:openai/gpt-oss-20b
 ROBBERY_GAME=true
 APP_NAME=Agent Desk
-# Shown to visitors as "Read the code". Leave it empty while the repository is private
+# Shown to visitors as "Read the code". Empty: the repository that this came from
 REPO_URL=
 T
   chown "$user:$user" "$env"

@@ -5,6 +5,7 @@ python -m app.cli migrate            bring the tables up to date (runs as app_ow
 python -m app.cli create-workspace   make a workspace and print the first person's invitation
 python -m app.cli wait               wait until everything answers, and say what does not
 python -m app.cli check-ai           ask each AI model that is set up one tiny question
+python -m app.cli score              ask the fixed set of questions, and keep how many were answered rightly (app/score.py)
 """
 
 from __future__ import annotations
@@ -192,6 +193,35 @@ def check_ai() -> None:
     else:
         typer.echo("\nNo AI model answered, so agents cannot work yet. Check the keys and MODEL_ lines in .env.")
         raise typer.Exit(1)
+
+
+@cli.command()
+def score() -> None:
+    """Ask a made-up company's agents the fixed set of questions with the real AI, and keep what came out. The site has to be
+    running, because its worker answers."""
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from app import score as measure
+    from app.db import Db
+
+    async def go() -> dict[str, Any]:
+        url, args = owner_url()
+        db = Db(create_async_engine(url, connect_args=args))
+        try:
+            return await measure.run(db, typer.echo)
+        finally:
+            await db.close()
+
+    typer.echo("This asks the questions one after another. It takes some minutes.\n")
+    try:
+        r = asyncio.run(go())
+    except measure.NoScore as e:
+        typer.echo(f"\nNo score: {e}")
+        raise typer.Exit(1) from None
+    typer.echo(
+        f"\n{r['right']} of {r['answered']} answered rightly. Answered by: {', '.join(r['models'])}."
+        "\nIt is on the page About now, with every answer, also the wrong ones."
+    )
 
 
 if __name__ == "__main__":

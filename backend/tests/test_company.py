@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
-from conftest import World
+from conftest import World, signer
 from fakes import says
 from sqlalchemy.exc import ProgrammingError
 
@@ -692,3 +692,64 @@ async def test_odd_pages_of_many_people_do_not_stop_an_agent_for_all(world: Worl
     assert {await read(who) for who in (olive, ada, mira, sam, ravi)} == {"active"}
     assert await read(ravi) == "active"
     assert await read(ravi) == "paused"
+
+
+# ------------------------------------------------------------------ a link for a lost password
+
+
+async def link(w: World, by, whom):
+    return await w.guard.post(f"/guard/members/{whom.id}/password-link", headers=by.approvals())
+
+
+async def test_who_may_make_a_password_link_and_what_it_can_do(world: World):
+    olive, ada, mira, sam, ravi = await company(world)
+    for by, whom in ((ravi, sam), (ada, ada), (ada, olive)):
+        assert (await link(world, by, whom)).status_code in (403, 409)
+    r = await link(world, ada, ravi)
+    assert r.status_code == 201, r.text
+    code = r.json()["link"].split("#")[1]
+    said = (await world.guard.post("/guard/invitations/look", json={"code": code})).json()
+    assert said["resets"] == ravi.subject and said["name"] == "Ravi"
+    told = await world.rows("SELECT body FROM notifications WHERE member_id = :m AND kind = 'alert'", m=ravi.id)
+    assert "set a new password for you" in told[0]["body"]
+    # it makes nobody else a member
+    r = await world.guard.post(
+        "/guard/join",
+        json={"code": code},
+        headers={"authorization": f"Bearer {signer.token('somebody-else', 'approvals')}"},
+    )
+    assert r.status_code == 404
+    assert (await world.guard.post("/guard/invitations/spend", json={"code": code})).status_code == 200
+    assert (await world.guard.post("/guard/invitations/spend", json={"code": code})).status_code == 404
+    assert (await world.guard.post("/guard/invitations/look", json={"code": code})).status_code == 404
+
+
+async def test_an_invitation_cannot_be_spent_as_a_password_link(world: World):
+    olive = await world.workspace()
+    r = await world.guard.post("/guard/members", json={"display_name": "Meera"}, headers=olive.approvals())
+    code = r.json()["join_link"].split("#")[1]
+    assert (await world.guard.post("/guard/invitations/spend", json={"code": code})).status_code == 404
+    assert (await world.guard.post("/guard/invitations/look", json={"code": code})).status_code == 200
+
+
+async def test_an_approvers_password_is_safe_from_other_admins(world: World):
+    olive, ada, mira, *_ = await company(world)
+    r = await world.guard.patch(f"/guard/members/{mira.id}", json={"approver": True}, headers=olive.approvals())
+    assert r.status_code == 200, r.text
+    assert (await link(world, ada, mira)).status_code == 403
+    assert (await link(world, olive, mira)).status_code == 201
+
+
+async def test_a_sign_in_of_two_workspaces_cannot_be_reset_by_one_of_them(world: World):
+    olive = await world.workspace()
+    ravi = await world.add_member(olive, name="Ravi")
+    other = await world.workspace("Elsewhere")
+    r = await world.guard.post("/guard/members", json={"display_name": "Ravi"}, headers=other.approvals())
+    code = r.json()["join_link"].split("#")[1]
+    r = await world.guard.post(
+        "/guard/join",
+        json={"code": code},
+        headers={"authorization": f"Bearer {signer.token(ravi.subject, 'approvals')}"},
+    )
+    assert r.status_code == 200, r.text
+    assert (await link(world, olive, ravi)).status_code == 409

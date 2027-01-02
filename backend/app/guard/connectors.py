@@ -17,6 +17,7 @@ from uuid import UUID
 
 from app.db import Db, Row, Tx
 from app.domain import Risk, ToolSpec
+from app.guard import google
 from app.guard.context import Ctx
 from app.guard.oauth import Ended, OAuth
 from app.safety.injection import wrap_untrusted
@@ -40,6 +41,7 @@ CATALOG: list[dict[str, Any]] = [
     },
     {"key": "notion", "name": "Notion", "mcp_url": "https://mcp.notion.com/mcp", "auth": "oauth", "note": ""},
     {"key": "linear", "name": "Linear", "mcp_url": "https://mcp.linear.app/mcp", "auth": "oauth", "note": ""},
+    *({"key": a.key, "name": a.name, "mcp_url": a.mcp_url, "auth": "oauth", "note": a.note} for a in google.APPS),
 ]
 
 LOCAL_SERVERS: dict[str, Any] = {}  # tests register in-process MCP servers here, by address
@@ -124,6 +126,7 @@ class Connectors:
             usable = [(link, install) for link in links if (install := (await self.install_for(tx, ctx, link))[0])]
         out: dict[str, ConnectorTool] = {}
         for link, install in usable:
+            app = google.of(install["mcp_url"])
             try:
                 listed = await self._list(install)
             except Exception as e:  # noqa: BLE001 - one broken app must not stop the agent
@@ -135,10 +138,15 @@ class Connectors:
             for t in listed:
                 if link["tool_allowlist"] and t.name not in link["tool_allowlist"]:
                     continue
+                if app and t.name not in app.reads | app.drafts:
+                    continue  # reading and drafting only, whatever the server lists: app/guard/google.py
                 hints = getattr(t, "annotations", None)
-                risk = connector_risk(
-                    t.name, getattr(hints, "read_only_hint", None), getattr(hints, "destructive_hint", None)
-                )
+                if app:  # what each of these does is written down here; the server's own word is not needed
+                    risk = Risk.READ if t.name in app.reads else Risk.EXTERNAL
+                else:
+                    risk = connector_risk(
+                        t.name, getattr(hints, "read_only_hint", None), getattr(hints, "destructive_hint", None)
+                    )
                 name = connector_tool_name(link["connector_key"], t.name)
                 schema = t.input_schema
                 if not isinstance(schema, dict) or not isinstance(schema.get("properties", {}), dict):

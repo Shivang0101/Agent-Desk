@@ -73,7 +73,11 @@ services:
       OIDC_APPROVALS_CLIENT_ID: approvals
       CHOOSE_PASSWORD: "true" # an invitation leads to the page where people choose a password
       WELCOME: "true" # visitors see what this is before they are asked to sign in
-      REPO_URL: ${REPO_URL:-}
+      REPO_URL: ${REPO_URL:-https://github.com/Shivang0101/Agent-Desk}
+      # Shown on the front page. To use this as your own, set these in /opt/agent-desk/.env.
+      AUTHOR_NAME: ${AUTHOR_NAME:-Shivang Maurya}
+      AUTHOR_GITHUB: ${AUTHOR_GITHUB:-https://github.com/Shivang0101}
+      AUTHOR_LINKEDIN: ${AUTHOR_LINKEDIN:-https://linkedin.com/in/shivang-maurya-746a19322}
       NODE_OPTIONS: --max-old-space-size=128
     cap_drop: [ALL]
     mem_limit: 256m
@@ -112,6 +116,8 @@ services:
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:?}
       GUARD_PUBLIC_URL: https://${SITE:?}
       TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
     depends_on: { postgres: { condition: service_healthy } }
     networks: [front, back]
 

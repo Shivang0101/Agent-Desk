@@ -286,6 +286,7 @@ For the checks: `app/checks.py` and `migrations/sql/0011_checks.sql`.
 - [Why it is built this way](docs/decisions.md): each main choice, what else was possible, and what it costs
 - [Security](docs/security.md): what is protected from whom, and what is not
 - [Payments](docs/payments.md): paying vendors, getting paid, and never doing either twice
+- [Gmail, Drive and Calendar](docs/google.md): read and draft only, and the steps to connect them
 - [Putting it online on a small Azure server](docs/server.md): steps, cost, updates and backups
 - [What is not proved yet](docs/not-proved-yet.md)
 - [What changed](CHANGELOG.md)

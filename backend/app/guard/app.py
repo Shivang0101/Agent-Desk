@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field, SecretStr, field_validator
 from app import limits
 from app.db import Db, Row, Tx, audit, make_engine
 from app.domain import Person
-from app.guard import desk, drills, people
+from app.guard import desk, drills, google, people
 from app.guard.connectors import CATALOG
 from app.guard.money import PaymentProblem, currency_of, fmt, to_minor
 from app.guard.oauth import OAuthError
@@ -453,6 +453,35 @@ async def look_at_invitation(b: LookIn, g: G) -> dict[str, str]:
         return await people.look(tx, b.code)
 
 
+@arriving.post("/invitations/spend")
+async def spend_password_link(b: LookIn, g: G) -> dict[str, bool]:
+    """A password link is used up when the new password is saved. The code in it is the secret."""
+    async with g.db.system() as tx:
+        await people.password_chosen(tx, b.code)
+    return {"ok": True}
+
+
+@router.post("/members/{member_id}/password-link", status_code=201)
+async def password_link(member_id: UUID, g: G, who: Admin) -> dict[str, str]:
+    async with (
+        g.db.system() as tx
+    ):  # a password opens every workspace of that sign-in, so this looks at all of them
+        elsewhere = await tx.value(
+            "SELECT 1 FROM members m JOIN members o ON o.subject = m.subject AND o.id <> m.id AND o.status = 'active' "
+            "WHERE m.id = :m AND m.tenant_id = :t",
+            m=member_id,
+            t=who.tenant_id,
+        )
+    if elsewhere:
+        raise HTTPException(
+            409,
+            "this sign-in also belongs to another workspace, so only whoever runs the server can reset it",
+        )
+    async with g.db.tenant(who.tenant_id) as tx:
+        code = await people.password_link(tx, who, member_id)
+    return {"link": f"{g.st.console_url.rstrip('/')}/join#{code}"}
+
+
 @router.post("/members/list", status_code=201)
 async def add_many(b: ListIn, g: G, who: Admin) -> dict[str, Any]:
     """A whole list of people at once, as pasted from a spreadsheet. All of them or, if one line is wrong, nobody."""
@@ -583,7 +612,9 @@ async def connectors(g: G, who: Who) -> dict[str, Any]:
             INSTALL + "WHERE kind = 'workspace' OR owner_member_id = :m ORDER BY label", m=who.member_id
         )
         links = await tx.all("SELECT * FROM agent_connectors ORDER BY connector_key")
-    return {"catalog": CATALOG, "installs": installs, "agent_connectors": links}
+    google_ready = bool(g.st.google_client_id and g.st.google_client_secret)
+    catalog = [x | {"ready": google_ready or not google.of(x["mcp_url"])} for x in CATALOG]
+    return {"catalog": catalog, "installs": installs, "agent_connectors": links}
 
 
 @router.post("/connectors", status_code=201)

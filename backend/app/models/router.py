@@ -10,7 +10,7 @@ remembered in memory only; after a restart everything is tried again.
 
 Free models are often slow or silent instead of busy. Each provider has a time after which the next one is
 asked (`timeout_s` in models.yaml). When a slow one is asked again it gets more time, so that a long answer
-still gets through when there is nobody else.
+still gets through when there is nobody else, and so does one that has begun to write.
 """
 
 from __future__ import annotations
@@ -31,8 +31,12 @@ from app.web.telemetry import span
 
 log = logging.getLogger(__name__)
 ROUNDS = 3  # how often a provider that is only busy is asked again
-REST_S, LONGEST_REST_S = 30, 900  # doubles each time the same model fails again
+REST_S, SILENT_REST_S, LONGEST_REST_S = 30, 120, 900  # doubles each time the same model fails again
 pause = asyncio.sleep
+
+
+class Silent(ProviderError):
+    """It did not say that it is busy. It said nothing."""
 
 
 class AllModelsFailed(Exception):
@@ -117,7 +121,10 @@ class ModelRouter:
             self.rests[name] = (time.monotonic() + LONGEST_REST_S, 0)
         elif e.temporary:
             times = self.rests.get(name, (0.0, 0))[1]
-            rest = max(e.wait_s or 0, min(REST_S * 2**times, LONGEST_REST_S))
+            first = (
+                SILENT_REST_S if isinstance(e, Silent) else REST_S
+            )  # finding out again costs the most time there
+            rest = max(e.wait_s or 0, min(first * 2**times, LONGEST_REST_S))
             self.rests[name] = (time.monotonic() + rest, times + 1)
         # Anything else was about this one question, for example too long for this model.
 
@@ -150,10 +157,13 @@ class ModelRouter:
             busy: list[tuple[str, str]] = []
             waits: list[float] = []
             # Keeps the order among the rested, except that a model that can take the whole conversation goes before one that cannot.
-            for provider, model in sorted(chain, key=lambda pair: (self._resting(pair), tight(pair))):
+            line = sorted(chain, key=lambda pair: (self._resting(pair), tight(pair)))
+            for i, (provider, model) in enumerate(line):
                 name = f"{provider}:{model}"
                 if (left := until - time.monotonic()) <= 0:
                     break
+                if req.within_s and i < len(line) - 1:
+                    left /= 2  # or a silent one uses up all the time, and nobody asks the next
                 if req.on_try:
                     await req.on_try(name, failed)
                 try:
@@ -232,16 +242,26 @@ class ModelRouter:
         in_one = req.model_copy(update={"on_text": None})
         try:
             # The whole answer in this time: httpx alone would start counting again with every byte.
-            async with asyncio.timeout(timeout):
+            async with asyncio.timeout(timeout) as clock:
+                now = asyncio.get_running_loop().time
+                latest = now() + most
+
+                async def heard(text: str) -> None:
+                    """An answer that is being written may take longer than one that has not begun."""
+                    if text:
+                        clock.reschedule(max(clock.when() or 0, min(now() + timeout, latest)))
+                    await req.on_text(text)  # type: ignore[misc]
+
                 try:
-                    resp = await once(in_one if name in self.whole else req)
+                    piecewise = req.model_copy(update={"on_text": heard}) if req.on_text else req
+                    resp = await once(in_one if name in self.whole else piecewise)
                 except ProviderError as e:
                     if e.status not in (400, 422) or not req.on_text or name in self.whole:
                         raise
                     resp = await once(in_one)  # it may not know how to send pieces. If this works, that was it
                     self.whole.add(name)
         except TimeoutError:
-            raise ProviderError(f"no answer within {timeout:.0f} seconds", temporary=True) from None
+            raise Silent(f"no answer within {timeout:.0f} seconds", temporary=True) from None
         if req.on_text and not (
             resp.usage.tokens_in or resp.usage.tokens_out
         ):  # never $0 because a number was missing

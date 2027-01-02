@@ -6,7 +6,7 @@ import re
 from typing import Any
 from uuid import UUID, uuid5
 
-from app import checks, lists, memory
+from app import checks, honest, lists, memory
 from app.db import Db, Row, Tx, notify
 from app.domain import ToolResult
 from app.models.types import Models
@@ -31,6 +31,9 @@ class Builtins:
                     return await self._load_skill(tx, args)
                 case "remember":
                     new_id, old = uuid5(sess["id"], call_id), str(args.get("instead_of") or "")
+                    seen = await honest.look(tx, sess)
+                    if seen.unopened and seen.invented(args["content"]):
+                        return ToolResult(content=seen.refusal(), is_error=True)
                     return ToolResult(
                         content=await memory.remember(tx, sess, agent, new_id, args["content"], old, vec)
                     )
@@ -45,6 +48,11 @@ class Builtins:
                                 tx, sess["requested_by"], args["list"], args.get("limit") or 100
                             )
                         else:
+                            seen = await honest.look(tx, sess)
+                            if seen.unopened and seen.unfounded(
+                                v for r in args["rows"] for v in [r.get("key"), *(r.get("data") or {}).values()]
+                            ):
+                                return ToolResult(content=seen.refusal(), is_error=True)
                             text = await lists.save(tx, sess, agent["id"], call_id, args["list"], args["rows"])
                     except lists.ListProblem as e:
                         return ToolResult(content=f"Not done: {e}.", is_error=True)

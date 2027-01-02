@@ -51,6 +51,8 @@ export default function Connectors() {
             <Btn key={x.name} tone={picked?.name === x.name ? "primary" : undefined} onClick={() => setPicked(x)}>{x.name}</Btn>
           ))}
         </div>
+        {picked?.note && picked.auth === "oauth" && <p className="muted" style={{ marginBottom: 8 }}>{picked.note}</p>}
+        {picked?.ready === false && <p className="warning">Not set up on this site yet: it needs an app of its own in the Google Cloud console. The steps are in docs/google.md.</p>}
         {picked && (
           <Form
             key={picked.name}

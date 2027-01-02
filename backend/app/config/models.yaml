@@ -15,7 +15,7 @@
 providers:
   anthropic: { kind: anthropic, base_url: https://api.anthropic.com, timeout_s: 150 }
   openai: { kind: openai_compat, base_url: https://api.openai.com/v1, max_tokens_param: max_completion_tokens, timeout_s: 150 }
-  gemini: { kind: openai_compat, base_url: https://generativelanguage.googleapis.com/v1beta/openai, timeout_s: 40 }
+  gemini: { kind: openai_compat, base_url: https://generativelanguage.googleapis.com/v1beta/openai, timeout_s: 20 }
   xai: { kind: openai_compat, base_url: https://api.x.ai/v1, timeout_s: 90 }
   openrouter: { kind: openai_compat, base_url: https://openrouter.ai/api/v1, timeout_s: 90 }
   # Groq's free limit for these models is 8000 tokens a minute, and it counts the answer we allow for as well.
