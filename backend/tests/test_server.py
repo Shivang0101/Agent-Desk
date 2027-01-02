@@ -123,10 +123,16 @@ def door(site: Site, monkeypatch: pytest.MonkeyPatch) -> Site:
     """The same, next to a guard that knows one open invitation."""
     monkeypatch.setenv("GUARD_INTERNAL_URL", "http://guard:8000")
     site.open, site.seen = {"code-1": "Meera Nair", "code-2": "Meera Nair"}, []
+    site.resets = {}  # code of a password link: the sign-in that it is for
 
     def guard(request: httpx.Request) -> httpx.Response:
         site.seen.append(request)
-        name = site.open.get(json.loads(request.content)["code"])
+        code = json.loads(request.content)["code"]
+        if request.url.path == "/guard/invitations/spend":
+            return httpx.Response(200 if site.resets.pop(code, None) else 404, json={})
+        if code in site.resets:
+            return httpx.Response(200, json={"name": "Meera", "workspace": "Banyan", "resets": site.resets[code]})
+        name = site.open.get(code)
         return (
             httpx.Response(200, json={"name": name, "workspace": "Banyan"})
             if name
@@ -360,3 +366,126 @@ def test_the_server_files_agree_with_the_code():
     assert [n for n, k in keys.items() if "MASTER_KEY" in k] == ["guard"]
     assert [n for n, k in keys.items() if "INTERNAL_TOKEN" in k] == ["guard", "worker"]
     assert not [n for n in ("caddy", "console", "sign-in") if "back" in services[n]["networks"]]
+
+
+# ------------------------------------------------------------------ two-step sign-in
+
+
+def number(secret: str, ahead: int = 0) -> str:
+    return signin.number_at(secret, int(time.time()) // 30 + ahead)
+
+
+def hidden(page: str, name: str) -> str:
+    return re.search(rf'name="{name}" value="([^"]*)"', page)[1]
+
+
+async def turn_on(site: Site, password: str) -> tuple[str, list[str]]:
+    """Signed in already. Returns the key in the app and the spare codes."""
+    page = (await site.ask("GET", "/two-step")).text
+    secret = re.search(r"secret=([A-Z2-7]+)", page)[1]
+    assert (await site.ask("GET", "/two-step")).text == page  # the same key when loaded again
+    r = await site.ask("POST", "/two-step", data={"password": password, "number": number(secret)})
+    assert "is on" in r.text, r.text
+    return secret, re.findall(r"<code>([a-z0-9]{5}-[a-z0-9]{5})</code>", r.text)
+
+
+async def test_the_standard_codes_are_right():
+    key = base64.b32encode(b"12345678901234567890").decode()  # the example of RFC 6238
+    assert signin.number_at(key, 59 // 30) == "287082" and signin.number_at(key, 1111111109 // 30) == "081804"
+
+
+async def test_with_a_second_step_the_password_alone_is_not_enough(site: Site):
+    password = site.people.add("Olive")
+    await site.enter("olive", password)
+    other = site.jar
+    secret, spare = await turn_on(site, password)
+    assert len(spare) == 10 and spare[0] not in (site.folder / "people.json").read_text()
+    mine, site.jar = site.jar, other  # the other computer, signed in before
+    assert "<form" in (await site.ask("GET", "/oauth2/authorize", params=Q)).text
+    site.jar = mine
+    assert (await site.ask("GET", "/oauth2/authorize", params=Q)).status_code == 303
+
+    site.jar = ""
+    page = await site.enter("olive", password)
+    assert page.status_code == 200 and not site.jar and "6 digits" in page.text
+    again = Q | {"pending": hidden(page.text, "pending")}
+    wrong = await site.ask("POST", "/oauth2/authorize", data=again | {"number": "000000"})
+    assert wrong.status_code == 401 and not site.jar
+    r = await site.ask("POST", "/oauth2/authorize", data=again | {"number": number(secret, 1)})
+    assert r.status_code == 303 and site.jar
+    verifier(site).verify(await site.token(r))
+    for used in (number(secret, 1), spare[0]):  # a code works once
+        site.jar = ""
+        got = await site.ask("POST", "/oauth2/authorize", data=again | {"number": used})
+        assert got.status_code == (303 if used == spare[0] else 401), used
+    got = await site.ask("POST", "/oauth2/authorize", data=again | {"number": spare[0]})
+    assert got.status_code == 401
+
+
+async def test_a_pending_code_is_no_sign_in_and_guesses_are_limited(site: Site):
+    password = site.people.add("Olive")
+    await site.enter("olive", password)
+    await turn_on(site, password)
+    site.jar = ""
+    pending = hidden((await site.enter("olive", password)).text, "pending")
+    site.jar = f"{signin.COOKIE}={pending}"
+    assert "<form" in (await site.ask("GET", "/oauth2/authorize", params=Q)).text
+    site.jar = ""
+    said = [
+        (await site.ask("POST", "/oauth2/authorize", data=Q | {"pending": pending, "number": "000000"})).text
+        for _ in range(signin.Password.NUMBER.burst + 1)
+    ]
+    assert "Too many tries" in said[-1]
+
+
+async def test_turning_it_off_needs_the_password_and_a_code(site: Site):
+    password = site.people.add("Olive")
+    await site.enter("olive", password)
+    _, spare = await turn_on(site, password)
+    for bad in ({"password": "wrong", "number": spare[0]}, {"password": password, "number": "000000"}):
+        await site.ask("POST", "/two-step", data=bad)
+        assert "second" in site.people.all()["olive"]
+    r = await site.ask("POST", "/two-step", data={"password": password, "number": spare[1]})
+    assert "is off" in r.text and "second" not in site.people.all()["olive"]
+
+
+async def test_the_server_command_keeps_and_removes_the_second_step(site: Site):
+    password = site.people.add("Olive")
+    await site.enter("olive", password)
+    await turn_on(site, password)
+    assert signin.command(["add", "Olive"]) == 0 and "second" in site.people.all()["olive"]
+    assert signin.command(["two-step-off", "olive"]) == 0 and "second" not in site.people.all()["olive"]
+    assert signin.command(["two-step-off", "olive"]) == 1
+
+
+# ------------------------------------------------------------------ a link for a lost password
+
+
+async def test_a_password_link_works_once_and_keeps_the_person(door: Site):
+    await choose(door)
+    before = door.people.all()["meera"]
+    door.resets["link-1"] = before["id"]
+    door.jar = ""
+    form = await door.ask("POST", "/choose", data=Q | {"client_id": "console", "invitation": "link-1"})
+    assert "Choose a new password" in form.text and 'name="number"' not in form.text
+    new = "seven quiet rivers under snow"
+    r = await choose(door, code="link-1", name="somebody else", password=new)
+    assert r.status_code == 303
+    after = door.people.all()["meera"]
+    assert after["id"] == before["id"] and after["salt"] != before["salt"] and len(door.people.all()) == 1
+    assert (await door.enter("meera", new)).status_code == 303
+    assert (await door.enter("meera", GOOD_ONE)).status_code == 401
+    assert "not valid any more" in (await choose(door, code="link-1", password=new)).text
+
+
+async def test_a_password_link_does_not_get_past_the_second_step(door: Site):
+    await choose(door)
+    secret, spare = await turn_on(door, GOOD_ONE)
+    kept = door.people.all()["meera"]
+    door.resets["link-1"], door.jar = kept["id"], ""
+    new = "seven quiet rivers under snow"
+    r = await choose(door, code="link-1", password=new, number="000000")
+    assert r.status_code == 400 and not door.jar and door.people.all()["meera"]["hash"] == kept["hash"]
+    assert "link-1" in door.resets  # a wrong code does not use the link up
+    r = await choose(door, code="link-1", password=new, number=spare[0])
+    assert r.status_code == 303 and door.people.all()["meera"]["second"]["secret"] == secret

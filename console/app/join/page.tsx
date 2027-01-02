@@ -8,7 +8,7 @@ import { useConfig } from "@/lib/config";
 /** An invitation. The code is after the # in the link, which browsers never send to a server. */
 export default function Join() {
   const { appName, choosePassword: own } = useConfig();
-  const [who, setWho] = useState<{ name: string; workspace: string } | null>(null);
+  const [who, setWho] = useState<{ name: string; workspace: string; resets?: string } | null>(null);
   const [code, setCode] = useState<string | null>(null);
   const { busy, error, run } = useAction();
   const once = useRef(false);
@@ -35,6 +35,19 @@ export default function Join() {
       void fetch("/guard/invitations/look", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: c }) })
         .then(async (r) => r.ok && setWho(await r.json())).catch(() => {});
   });
+  if (who?.resets && code) {
+    // Not an invitation: somebody lost their password, and an admin made them this link.
+    return (
+      <main className="narrow">
+        <h1>A new password for {who.name}</h1>
+        <p className="muted">It works once. Afterwards sign in with your name and the new password.</p>
+        <div className="row" style={{ marginTop: 14 }}>
+          <Btn tone="primary" disabled={busy} onClick={() => run(() => { sessionStorage.removeItem("join"); return choosePassword(code, "/"); })}>Choose a new password</Btn>
+        </div>
+        <Err error={error} />
+      </main>
+    );
+  }
   return (
     <main className="narrow">
       <h1>{who ? `Welcome, ${who.name}` : `Join ${appName}`}</h1>

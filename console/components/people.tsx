@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { api, useAction, when, type Row } from "@/lib/api";
 import { ask } from "@/lib/ask";
+import { useConfig } from "@/lib/config";
 import { Btn, Card, Err, Form, Table } from "./ui";
 
 const ROLES: [string, string][] = [["member", "Member"], ["viewer", "Viewer (looks only)"], ["admin", "Admin"], ["owner", "Owner"]];
@@ -11,6 +12,7 @@ type Lists = { people: Row[] | null; teams: Row[] | null; reload: () => Promise<
 export function People({ people, teams, reload }: Lists) {
   const { busy, error, run } = useAction();
   const [link, setLink] = useState<string | null>(null);
+  const { choosePassword: ownPasswords } = useConfig();
   const change = (id: string, b: Row) => run(async () => { await api("PATCH", `/guard/members/${id}`, b); await reload(); });
   return (
     <Card title={`People${people ? ` (${people.length})` : ""}`}>
@@ -25,7 +27,7 @@ export function People({ people, teams, reload }: Lists) {
           <input key={`u${m.ai_usd_a_day}`} type="number" min="0.01" step="0.01" style={{ width: 90 }} aria-label={`AI a day for ${m.display_name}, US dollars`} placeholder="as usual" defaultValue={m.ai_usd_a_day ?? ""} disabled={busy}
             onBlur={(e) => { const v = e.target.value ? Number(e.target.value) : null; if (v !== (m.ai_usd_a_day ?? null)) void change(m.id, { ai_usd_a_day: v }); }} />,
           <input key="a" type="checkbox" aria-label={`${m.display_name} approves payments`} checked={m.approver} disabled={busy} onChange={(e) => change(m.id, { approver: e.target.checked })} />,
-          m.joined ? "Yes" : <Btn key="i" disabled={busy} onClick={() => run(async () => setLink((await api("POST", `/guard/members/${m.id}/invite`)).join_link))}>New link</Btn>,
+          m.joined ? <span key="j">Yes{ownPasswords && <> <button className="quiet" disabled={busy} onClick={async () => (await ask({ title: `Reset the password of ${m.display_name}?`, text: "You get a link to send them. Whoever opens it can set their password, so send it to them alone. They are told, and the history keeps it.", yes: "Make the link" })) && run(async () => setLink((await api("POST", `/guard/members/${m.id}/password-link`)).link))}>Reset password</button></>}</span> : <Btn key="i" disabled={busy} onClick={() => run(async () => setLink((await api("POST", `/guard/members/${m.id}/invite`)).join_link))}>New link</Btn>,
           <Btn key="d" tone="danger" disabled={busy} onClick={async () => (await ask({ title: `Remove ${m.display_name}?`, text: "They can no longer sign in to this workspace.", yes: "Remove", danger: true })) && run(async () => { await api("DELETE", `/guard/members/${m.id}`); await reload(); })}>Remove</Btn>,
         ])}
       />

@@ -16,7 +16,7 @@ from typing import Any
 from uuid import UUID
 
 from app import jobs, rooms
-from app.db import Row, Tx, audit
+from app.db import Row, Tx, audit, notify
 from app.domain import ROLE_RANK, Person
 from app.guard.service import Refused
 from app.schedules import next_run
@@ -81,7 +81,7 @@ async def join(tx: Tx, code: str, subject: str, zone: str = "UTC") -> Row:
     if not await tx.value("SELECT 1 FROM pg_timezone_names WHERE name = :z", z=zone):
         zone = "UTC"
     inv = await tx.one(
-        "UPDATE invites SET used_at = now() WHERE code_hash = :h AND used_at IS NULL AND expires_at > now() RETURNING *",
+        "UPDATE invites SET used_at = now() WHERE code_hash = :h AND used_at IS NULL AND expires_at > now() AND resets IS NULL RETURNING *",
         h=code_hash(code),
     )
     if not inv:
@@ -186,16 +186,59 @@ async def set_approver(tx: Tx, who: Person, member_id: UUID, on: bool, removing:
     await audit(tx, who.tenant_id, who.member_id, "approver.added" if on else "approver.removed", member_id)
 
 
+async def password_link(tx: Tx, who: Person, member_id: UUID) -> str:
+    """A link for somebody who lost their password. Whoever has it can choose that password, and so sign in as them and read
+    what is theirs. So: only for people below whoever asks, the person is told, the history keeps it, and a second step of
+    theirs is asked for all the same."""
+    m = await tx.one("SELECT * FROM members WHERE id = :m AND status = 'active'", m=member_id)
+    if not m:
+        raise Refused("there is no such member", 404)
+    if member_id == who.member_id:
+        raise Refused("change your own password on the page You")
+    _may_give(who, m["role"])
+    if not m["subject"]:
+        raise Refused("they have not joined yet; make them a new invitation instead")
+    if await is_approver(tx, member_id) and not (who.at_least("owner") and await is_approver(tx, who.member_id)):
+        raise Refused("this person approves payments: only an owner who approves payments too can do this", 403)
+    code = await invite(tx, who.tenant_id, member_id, False, who.member_id)
+    await tx.run("UPDATE invites SET resets = :s WHERE code_hash = :h", s=m["subject"], h=code_hash(code))
+    asker = await tx.value("SELECT display_name FROM members WHERE id = :m", m=who.member_id)
+    await notify(
+        tx,
+        who.tenant_id,
+        member_id,
+        "alert",
+        f"{asker} made a link to set a new password for you. If you did not ask for it, tell an owner.",
+    )
+    await audit(tx, who.tenant_id, who.member_id, "member.password_link", member_id)
+    return code
+
+
+async def password_chosen(tx: Tx, code: str) -> None:
+    """Uses up a password link, once. The sign-in page asks before it saves the new password."""
+    inv = await tx.one(
+        "UPDATE invites i SET used_at = now() FROM members m WHERE i.code_hash = :h AND i.used_at IS NULL AND i.expires_at > now() "
+        "AND i.resets IS NOT NULL AND m.id = i.member_id AND m.status = 'active' AND m.subject = i.resets "
+        "RETURNING i.tenant_id, i.member_id",
+        h=code_hash(code),
+    )
+    if not inv:
+        raise Refused("this link is not valid any more; ask for a new one", 404)
+    await audit(tx, inv["tenant_id"], inv["member_id"], "member.password_chosen", inv["member_id"])
+
+
 async def look(tx: Tx, code: str) -> dict[str, str]:
     """The name in an open invitation, for the page where someone chooses a password. It does not use the invitation up."""
     row = await tx.one(
-        "SELECT m.display_name, t.name FROM invites i JOIN members m ON m.id = i.member_id JOIN tenants t ON t.id = i.tenant_id "
-        "WHERE i.code_hash = :h AND i.used_at IS NULL AND i.expires_at > now() AND m.status = 'active' AND m.subject IS NULL",
+        "SELECT m.display_name, t.name, i.resets FROM invites i JOIN members m ON m.id = i.member_id JOIN tenants t ON t.id = i.tenant_id "
+        "WHERE i.code_hash = :h AND i.used_at IS NULL AND i.expires_at > now() AND m.status = 'active' "
+        "AND m.subject IS NOT DISTINCT FROM i.resets",  # an invitation: nobody yet. A password link: still the same sign-in
         h=code_hash(code),
     )
     if not row:
         raise Refused("this invitation is not valid any more; ask for a new one", 404)
-    return {"name": row["display_name"], "workspace": row["name"]}
+    said = {"name": row["display_name"], "workspace": row["name"]}
+    return said | ({"resets": row["resets"]} if row["resets"] else {})
 
 
 # ------------------------------------------------------------------ teams

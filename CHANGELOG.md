@@ -24,6 +24,15 @@
   has. The page **About** then shows how many were answered rightly, which AI answered, and every answer, the wrong ones first.
   Where the command never ran, the page says that it was not measured.
 
+**Safer sign-in, on the small server**
+
+- **Two-step sign-in**, for whoever turns it on (page **You**): a code from an authenticator app after the password, and ten
+  spare codes. `desk two-step-off NAME` for somebody who lost both.
+- **Reset password** on the page **Admin**: a link that lets a person choose a new one. Admins can make it for members, owners
+  for anyone; for somebody who approves payments, only an owner who does too. The person is told, the history keeps it, and a
+  second step of theirs is still asked. Whoever holds the link can set the password, so it goes to that person only.
+- **The down alert is on** as soon as the server is connected to GitHub. Set the variable `WATCH` to `off` to stop it.
+
 ## 0.13.1
 
 What the first day with a real AI showed. All eight agents were tried on the live site, with a made-up shop.

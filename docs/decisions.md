@@ -129,9 +129,10 @@ nobody visits. *Cost:* one machine, so when it is down, the site is down. That i
 
 ### A sign-in page of our own, only on the small server
 It speaks the same protocol as Cognito, so the api and the guard check tokens in the same way everywhere. It is about 200 lines, and
-small because it does little: no sign-up, no reset by email, and passwords that the program makes. *Instead:* Keycloak, which needs
-more memory than the rest of the server, or an outside service, which is one more account. *Cost:* sign-in code of our own is risky;
-no second factor yet. On AWS, Cognito does this.
+small because it does little: no sign-up and no mail, a second step for whoever wants one, and a link from an admin for a lost
+password. *Instead:* Keycloak, which needs
+more memory than the rest of the server, or an outside service, which is one more account. *Cost:* sign-in code of our own is risky,
+and a password link is only as safe as the admin who makes it. On AWS, Cognito does this.
 
 ### GitHub sends versions to the server, over SSH
 The server cannot build the images in 1 GB, so GitHub builds them after the checks and sends them. *Instead:* a registry that the server
