@@ -11,7 +11,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app import practice
+from app import practice, score
 from app.api.deps import Who, need
 from app.db import Tx
 from app.web.http import caller_address
@@ -50,6 +50,12 @@ async def switched_on(request: Request, tx: Anyone) -> dict[str, Any]:
         "crash": st.crash_button,
         "score": await practice.score(tx) if st.robbery_game else None,
     }
+
+
+@router.get("/answers")
+async def answers(tx: Anyone) -> dict[str, Any]:
+    """How often a real AI answered the fixed questions rightly (app/score.py). About a made-up company, for anyone."""
+    return {"score": await score.newest(tx)}
 
 
 @router.post("/robberies", status_code=201)

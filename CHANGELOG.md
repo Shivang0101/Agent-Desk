@@ -18,6 +18,12 @@
 - An answer that did name a page could still say that it named none, because some models write a narrow space in "page 1". Fixed,
   also for marks that are taken out of messages to customers.
 
+**A score with a real AI**
+
+- `desk score` on the server asks the eight agents a fixed set of questions about a made-up company, with the AI that the server
+  has. The page **About** then shows how many were answered rightly, which AI answered, and every answer, the wrong ones first.
+  Where the command never ran, the page says that it was not measured.
+
 ## 0.13.1
 
 What the first day with a real AI showed. All eight agents were tried on the live site, with a made-up shop.
