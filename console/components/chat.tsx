@@ -49,11 +49,13 @@ export const team = (w: Row) => (w.helpers?.length ? ` (${w.helpers.map((h: Row)
 /** The pages that an answer names. The program looked up that the agent read them; the AI is not asked. */
 export function From({ of }: { of?: Row | null }) {
   if (!of) return null;
+  const named: Row[] = of.named ?? [], unread: Row[] = of.unread ?? [];
   return (
     <div className="from">
-      {of.named.length > 0 && <p>From {of.named.map((s: Row, i: number) => <span key={i}>{i > 0 && ", "}{s.id ? <Link href={`/documents/${s.id}?page=${s.page}`}>{s.title}, page {s.page}</Link> : `${s.title}, page ${s.page}`}</span>)}</p>}
-      {of.unread.length > 0 && <p className="warning">It also names {of.unread.map((s: Row) => `${s.title}, page ${s.page}`).join(" and ")}, which it did not read. Do not rely on that part.</p>}
-      {!of.named.length && !of.unread.length && <p className="muted">It looked in the documents and names no page. Ask it where this is written.</p>}
+      {of.unopened && <p className="warning">It did not open {of.unopened.join(" and ")}. Nothing here was read from there.</p>}
+      {named.length > 0 && <p>From {named.map((s: Row, i: number) => <span key={i}>{i > 0 && ", "}{s.id ? <Link href={`/documents/${s.id}?page=${s.page}`}>{s.title}, page {s.page}</Link> : `${s.title}, page ${s.page}`}</span>)}</p>}
+      {unread.length > 0 && <p className="warning">It also names {unread.map((s: Row) => `${s.title}, page ${s.page}`).join(" and ")}, which it did not read. Do not rely on that part.</p>}
+      {of.named && !named.length && !unread.length && <p className="muted">It looked in the documents and names no page. Ask it where this is written.</p>}
     </div>
   );
 }

@@ -2,6 +2,25 @@
 
 Each entry: the choice, the reason, what else was possible, and what it costs.
 
+## What broke in the first long test
+
+The longest crowd test runs 200 made-up people for 40 minutes on a copy with a pretend AI, and kills one part of the server after
+another. The first run failed. Both faults are repaired, and the same test passed after that: nothing lost, nothing paid twice. The
+numbers of both runs are kept in [`results`](../results).
+
+### A queue that was killed forgot its work
+28 answers came more than ten minutes late. The queue keeps its messages in memory, so after it was killed and started again it was
+empty, and the slow safety net only noticed after ten minutes. *Repair:* the worker sees that the queue is a new one and at once
+wakes again whatever nobody had begun. Waking something twice does no harm. *Lesson:* the database says what has to be done; the
+queue may only speed it up.
+
+### Adding up the day's cost got slower with every answer
+At 17,000 recorded AI calls one step took 372 ms, work piled up, the memory filled, and the api was stopped four times. The day's start was
+worked out again for every row. *Repair:* work it out once, and give the sum an index that holds all it needs: 9 ms at 46,000 rows.
+*Lesson:* a short test does not find what grows.
+
+## The choices
+
 ### A separate guard service
 Agents read things strangers wrote. Sooner or later one will be talked into asking for something bad, so the part
 that decides must not be the part that can be talked to. The guard is a small service with its own database role, its
@@ -103,27 +122,6 @@ Valkey is the open-source continuation of Redis, and the smaller machine on AWS 
 The most common choice for this kind of site. Pages here do little on the server, on purpose: tokens stay in the
 browser and go straight to the api and the guard.
 
-### ECS Fargate, not Kubernetes
-Four containers need to be kept running, updated without a gap, and rolled back when unhealthy. ECS does that with
-nothing to operate. Kubernetes adds a control plane, its own networking and its own permissions, for problems this
-does not have.
-
-### One AWS account, one environment, no NAT gateway
-Containers sit in public subnets with firewall rules that let in only the load balancer. A NAT gateway gives the same
-protection plus one fixed outgoing address, for about 30 dollars a month more; `use_nat_gateway = true` turns it on. A
-second account for testing is the first thing to add when other people depend on this.
-
-### CloudFront without a domain
-Browsers allow the sign-in code only on https, and CloudFront gives a free https address. That is its only job for now.
-
-### OpenTofu, in flat files
-Everything on AWS is in `infra/*.tf`, one file per topic, with one module for the thing that repeats (a service). The
-open-source fork of Terraform, same language. *Instead:* many small modules, better for several teams, harder to read.
-
-### GitHub deploys versions, a person changes infrastructure
-The GitHub role can push an image, run the migration and update a service. It cannot create anything or touch
-permissions. Changes to `infra/` are applied from a laptop, after reading the plan. *Cost:* one manual step.
-
 ### One small server for the public link, next to the AWS setup
 A link on a resume has to stay up all year, and 86 dollars a month is a lot for that. The same images run on one server with
 Docker Compose. *Instead:* Vercel or a free container host. They have no place for a worker that runs all the time, or stop it when
@@ -180,7 +178,32 @@ agent says it may not.
 A mark is one forgotten `WHERE` away from paying a fake. In a table of their own, there is nothing to pay. *Cost:* the Inbox joins
 two lists, and a test compares their shapes so that a fake cannot be told by a missing field.
 
+## The bigger setup on AWS
+
+Written and checked, never run on a real account. What runs today is the one small server.
+
+### ECS Fargate
+Four containers need to be kept running, updated without a gap, and rolled back when unhealthy. ECS does that with
+nothing to operate. *Instead:* a cluster of our own, which adds a control plane, its own networking and its own permissions,
+for problems this does not have.
+
+### One AWS account, one environment, no NAT gateway
+Containers sit in public subnets with firewall rules that let in only the load balancer. A NAT gateway gives the same
+protection plus one fixed outgoing address, for about 30 dollars a month more; `use_nat_gateway = true` turns it on. A
+second account for testing is the first thing to add when other people depend on this.
+
+### CloudFront without a domain
+Browsers allow the sign-in code only on https, and CloudFront gives a free https address. That is its only job for now.
+
+### OpenTofu, in flat files
+Everything on AWS is in `infra/*.tf`, one file per topic, with one module for the thing that repeats (a service). The
+open-source fork of Terraform, same language. *Instead:* many small modules, better for several teams, harder to read.
+
+### GitHub deploys versions, a person changes infrastructure
+The GitHub role can push an image, run the migration and update a service. It cannot create anything or touch
+permissions. Changes to `infra/` are applied from a laptop, after reading the plan. *Cost:* one manual step.
+
 ## Left out, on purpose
 
-Kubernetes, several AWS accounts, a second region, a web firewall and gradual rollouts (later, when there is traffic to
+Several AWS accounts, a second region, a web firewall and gradual rollouts (later, when there is traffic to
 protect), email, WhatsApp and Teams, voice, client libraries, and computers for agents to use.

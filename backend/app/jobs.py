@@ -441,7 +441,7 @@ async def _over(tx: Tx, job: Row, s: Row, ok: bool, result: str, problem: str, b
         )
     if job["room_id"]:
         text = (
-            f"Step {s['number']} of '{job['title']}' is done: {s['title']}."
+            f"Step {s['number']} of '{job['title']}' is done: {s['title'].rstrip('.')}{'' if s['title'].endswith(('?', '!')) else '.'}"
             if ok
             else f"Step {s['number']} of '{job['title']}' is not done: {s['title']}. {problem}"
         )

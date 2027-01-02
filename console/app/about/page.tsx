@@ -1,5 +1,6 @@
 "use client";
 import Link from "@/components/link";
+import { Measured } from "@/components/measured";
 import { useEffect, useState } from "react";
 import { Replay, type Recording } from "@/components/replay";
 import { Card, Loading, Page, Table } from "@/components/ui";
@@ -34,7 +35,8 @@ export default function About() {
         </>
       }
     >
-      <p className="notice">Everything here was measured on a <b>test copy</b> with made-up people and a <b>pretend AI</b> that answers after about two seconds. It is not the live site, and a real AI can be slower.</p>
+      <Measured />
+      <p className="notice">Everything below was measured on a <b>test copy</b> with made-up people and a <b>pretend AI</b> that answers after about two seconds. It is not the live site, and a real AI can be slower.</p>
       {!all && <Loading />}
       {last && (
         <Card title={`${last.people} people at work for ${last.minutes} minutes`}>
@@ -82,7 +84,7 @@ export default function About() {
       <Card title="Not proved yet">
         <ul className="plan">
           <li>A crowd on the real server, and a crowd with a real AI.</li>
-          <li>How often a real AI answers rightly, and how well a second one judges it.</li>
+          <li>How well the second AI judges an answer. Where words cannot decide, its verdict is taken.</li>
           <li>Payments with real money. Only practice accounts were used.</li>
         </ul>
         {repoUrl.startsWith("https://") && <p className="muted">The whole list, and every raw result, are <a href={repoUrl}>in the code</a>: docs/not-proved-yet.md and results/.</p>}

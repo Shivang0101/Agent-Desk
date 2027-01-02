@@ -10,6 +10,7 @@ usage() {
 Usage: desk COMMAND
   status                    which version runs, and whether everything answers
   check                     ask each AI model one tiny question
+  score                     ask the agents a fixed set of questions with the real AI, and show the result on the page About
   key NAME                  enter or change a key, for example: desk key GROQ_API_KEY
                             TAVILY_API_KEY lets agents search the web, BACKUP_URL sends each night's backup to another place
   person NAME               add someone who can sign in, or give them a new password
@@ -275,6 +276,7 @@ shift || true
 case $command in
   status) status ;;
   check) compose exec -T worker python -m app.cli check-ai ;;
+  score) compose run --rm migrate python -m app.cli score ;;
   key) key "${1:-?}" ;;
   person) compose exec -T sign-in python -m app.signin add "${1:?a name}" ;;
   remove-person) compose exec -T sign-in python -m app.signin remove "${1:?a name}" ;;

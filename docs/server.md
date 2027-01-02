@@ -79,6 +79,13 @@ scp -r -i "$HOME\my-desk_key.pem" azureuser@my-desk.centralindia.cloudapp.azure.
 
 - **Stop paying:** delete the server's resource group in the Azure portal. That also deletes the backups on it.
 
+## The score
+
+`desk score` asks a made-up company's agents the questions in `backend/app/config/score.yaml`, one after another, with your AI
+keys, and puts the result on the page **About**: how many were right, which AI answered, and every answer. It takes some minutes
+and uses a share of the free AI limits, so run it when nobody is working. A run in which more than one question in ten got no answer
+is not kept. The made-up workspace is deleted afterwards.
+
 ## Inviting people
 
 **Admin**, **Invite many people**: paste a list with one person on each line, with name, mail, team and role. Only the name is needed. You get a link for each
