@@ -14,7 +14,15 @@ from app import documents, schedules
 from app.guard.web import html_to_text
 from app.text import timezone
 
-PUBLIC = {"/healthz", "/readyz", "/v1/webhooks/slack", "/mcp", "/guard/invitations/look"}
+PUBLIC = {
+    "/healthz",
+    "/readyz",
+    "/v1/webhooks/slack",
+    "/mcp",
+    "/guard/invitations/look",
+    "/guard/invitations/spend",
+}
+# The two under invitations need no sign-in: the long code in the link is the secret (test_company.py has their rules).
 
 
 def app_of(client):
