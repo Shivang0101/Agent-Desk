@@ -232,6 +232,13 @@ async def test_a_document_cannot_name_another_one_as_its_source(world: World):
     assert s["named"] == [] and s["unread"] == [{"title": "Leave policy", "page": 9}]
 
 
+async def test_signs_without_a_word_find_nothing_and_break_nothing(world: World):
+    olive = await world.workspace()
+    for q in ("?!", "a b", "..."):
+        r = await world.api.get("/v1/documents/search", params={"q": q}, headers=olive.everyday())
+        assert (r.status_code, r.json()) == (200, [])
+
+
 async def test_reading_a_page_and_not_finding_anything(world: World):
     olive = await world.workspace()
     agents = await team(world, olive)

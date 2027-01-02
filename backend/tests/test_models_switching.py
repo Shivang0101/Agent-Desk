@@ -245,6 +245,45 @@ async def test_a_silent_model_is_left_for_the_next_one(monkeypatch):
     ]
 
 
+async def test_a_silent_model_leaves_time_for_the_next_and_rests_longer(monkeypatch):
+    """Live, the checker had 40 seconds and the first model used them all, so nobody had looked."""
+
+    async def hangs(req):
+        if "googleapis" in req.url.host:
+            await asyncio.sleep(30)
+        return httpx.Response(200, json=openai_says("hello"))
+
+    r, _ = models(hangs, monkeypatch, gemini=1, groq=1)
+    got = await r.complete("review", ASK.model_copy(update={"within_s": 0.4}))
+    assert got.served_by.startswith("groq:")
+    left = r.rests["gemini:gemini-3.8-flash"][0] - time.monotonic()
+    assert left > router.REST_S + 60  # a busy one would be asked again sooner
+
+
+async def test_an_answer_that_is_being_written_may_go_on(monkeypatch):
+    monkeypatch.setitem(router.load("models.yaml")["providers"]["groq"], "timeout_s", 0.2)
+
+    async def writes():
+        for i in range(8):
+            yield f"data: {json.dumps({'choices': [{'delta': {'content': f'{i} '}}]})}\n\n".encode()
+            await asyncio.sleep(0.08)
+        yield b"data: [DONE]\n\n"
+
+    r, _ = models(
+        lambda req: httpx.Response(200, content=writes(), headers={"content-type": "text/event-stream"}),
+        monkeypatch,
+        groq=1,
+    )
+
+    async def on_text(t):
+        pass
+
+    got = await r.complete(
+        "main", ASK.model_copy(update={"on_text": on_text}), {"main": "groq:openai/gpt-oss-120b"}
+    )
+    assert got.text == "0 1 2 3 4 5 6 7" and not got.failovers
+
+
 async def test_a_slow_model_gets_more_time_when_there_is_no_other(monkeypatch):
     monkeypatch.setitem(router.load("models.yaml")["providers"]["groq"], "timeout_s", 0.2)
 

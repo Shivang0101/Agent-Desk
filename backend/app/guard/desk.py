@@ -95,6 +95,15 @@ async def promises(tx: Tx, text: str, customer: Row | None, request_id: UUID | N
     return " ".join(dict.fromkeys(said)) or None
 
 
+async def offers(tx: Tx, customer_id: UUID) -> str:
+    """The discounts that a manager has approved for this customer, one in a line."""
+    rows = await tx.all(
+        "SELECT percent::float AS percent, what, until FROM discounts WHERE customer_id = :c AND until >= current_date",
+        c=customer_id,
+    )
+    return "\n".join(f"Approved discount: {o['percent']:g}% for {o['what']}, until {o['until']}." for o in rows)
+
+
 async def about_message(tx: Tx, args: dict[str, Any]) -> tuple[str | None, str]:
     """(a warning, what is on record) for a message to somebody outside."""
     try:
@@ -102,7 +111,9 @@ async def about_message(tx: Tx, args: dict[str, Any]) -> tuple[str | None, str]:
     except RecordProblem:
         c = None
     record = (
-        f"{c['name']} is a {c['stage']} since {c['created_at']:%d %b %Y}. Notes: {c['notes'][:500]}" if c else ""
+        f"{c['name']} is a {c['stage']} since {c['created_at']:%d %b %Y}. Notes: {c['notes'][:500]}\n{await offers(tx, c['id'])}"
+        if c
+        else ""
     )
     return await promises(tx, str(args.get("text") or ""), c, None), record
 
@@ -133,7 +144,9 @@ async def _question(tx: Tx, ctx: Ctx, tool: str, args: dict[str, Any]) -> Questi
                 "you read every reply before a customer gets it",
                 warning=await promises(tx, text, who, t["request_id"]),
                 evidence=f"Ticket {t['number']}, {t['subject']}. The customer wrote last: {last[:1500]}\n"
-                + await payment(tx, t["request_id"]),
+                + await payment(tx, t["request_id"])
+                + "\n"
+                + await offers(tx, t["customer_id"]),
             )
         case "offer_discount":
             c = await records.customer(tx, args["customer"])
@@ -451,16 +464,14 @@ async def _ticket(tx: Tx, number: int) -> str:
     history = await records.ticket_messages(tx, t["id"])
     who = {"customer": t["customer"], "reply": "We", "note": "Note for colleagues", "change": "Change"}
     lines = [f"[{m['created_at']:%d %b %Y %H:%M}] {who[m['kind']]}: {m['text'][:3000]}" for m in history[-25:]]
-    offers = await tx.all(
-        "SELECT percent::float AS percent, what, until FROM discounts WHERE customer_id = :c AND until >= current_date",
-        c=t["customer_id"],
-    )
     facts = [
         f"Ticket {t['number']}: {t['status']}, {t['priority']} priority, {t['assignee'] or 'nobody has it'}. Customer id {t['customer_id']}.",
         await payment(tx, t["request_id"]),
-        *(f"Approved discount: {o['percent']:g}% for {o['what']}, until {o['until']}." for o in offers),
+        await offers(tx, t["customer_id"]),
     ]
-    return wrap_untrusted(f"ticket {number}", "\n".join([*facts, f"Subject: {t['subject']}", *lines]))
+    return wrap_untrusted(
+        f"ticket {number}", "\n".join([*(f for f in facts if f), f"Subject: {t['subject']}", *lines])
+    )
 
 
 async def _discount(tx: Tx, ctx: Ctx, args: dict[str, Any], by: Actor, new_id: UUID) -> str:

@@ -1,5 +1,6 @@
 """The company's documents and records, the team of eight agents, and who says yes to what."""
 
+import json
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -194,6 +195,26 @@ async def test_handing_out_ends_somewhere(world: World):
         assert words in results(world)
 
 
+async def test_a_colleague_who_says_nothing_is_not_quoted(world: World):
+    """Live, an agent answered with the sign for silence, and Front Desk read it out."""
+    olive, *_ = await company(world)
+    agents = await team(world, olive)
+
+    def each(req):
+        if "You are Sales" in req.system:
+            assert "NO_REPLY" not in req.system
+            return says("NO_REPLY")
+        if req.messages[-1].role == "tool":
+            return says(req.messages[-1].content[-200:])
+        assert "NO_REPLY" in req.system
+        return says("", ("ask_team", {"parts": [{"agent": "Sales", "message": "a draft"}]}))
+
+    world.models.script = [each]
+    thread = await world.chat(olive, agents["Front Desk"], "go")
+    [said] = await world.replies(olive, thread)
+    assert "(no result)" in said and "NO_REPLY" not in said
+
+
 # ------------------------------------------------------------------ customers and tickets
 
 
@@ -255,6 +276,27 @@ async def test_a_new_mail_address_from_an_agent_waits_for_a_person(world: World)
     await world.answer(olive, a, "deny")
     now = (await world.api.get(f"/v1/customers/{c['id']}", headers=olive.everyday())).json()
     assert now["email"] == "nila@example.com"
+
+
+async def test_the_checker_sees_the_rules_and_who_me_is(world: World):
+    """Live, it said "something is wrong" about right prices: nobody had shown it the price list."""
+    olive, _, _, _, ravi = await company(world)
+    agents = await team(world, olive)
+    await upload(world, olive, "Price list", "# Calendars\n\nA calendar costs 300 rupees from 20 pieces.")
+    c = await customer(world, ravi)
+    mail = {
+        "about": "order",
+        "to": c["email"],
+        "text": "40 calendars cost 300 rupees each [Price list, page 1], and delivery is free [Price list, page 1].",
+    }
+    world.models.script = [says("", ("draft_message", mail)), says("Waiting.")]
+    await world.chat(ravi, agents["Sales"], "write it")
+    case = json.loads(world.models.asked("review")[-1].messages[0].content)
+    assert "300 rupees from 20 pieces" in case["documents"]
+    assert case["human"] == "Ravi"
+    # the customer does not know our documents, so the marks are gone before anybody is asked
+    [a] = await world.waiting(ravi)
+    assert a["args"]["text"] == "40 calendars cost 300 rupees each, and delivery is free."
 
 
 async def test_a_reply_waits_for_the_person_and_is_kept_with_their_yes(world: World):
@@ -375,6 +417,8 @@ async def test_a_discount_goes_to_the_manager_and_only_then_may_be_offered(world
     world.models.script = [says("", draft), says("ok")]
     await world.chat(ravi, sales, "now write it")
     assert (await world.waiting(ravi))[0]["warning"] is None
+    case = json.loads(world.models.asked("review")[-1].messages[0].content)
+    assert "Approved discount: 10% for 50 calendars" in case["on_record"]  # or the checker warns about it
     [c] = (await world.api.get("/v1/customers", headers=ravi.everyday())).json()
     [d] = (await world.api.get(f"/v1/customers/{c['id']}", headers=ravi.everyday())).json()["discounts"]
     assert (d["percent"], d["decided_by"]) == (10.0, "Mira")

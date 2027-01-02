@@ -17,7 +17,7 @@ import socket
 from typing import Any
 from uuid import UUID, uuid4, uuid5
 
-from app import checks, documents, limits, memory, rooms
+from app import checks, documents, honest, limits, memory, rooms
 from app.db import Db, J, Row, Tx, notify
 from app.domain import ToolCall, ToolResult, ToolSpec
 from app.engine import context
@@ -35,6 +35,7 @@ from app.usage import allowance, day_budget, record_usage
 from app.web.telemetry import span
 
 log = logging.getLogger(__name__)
+TO_OUTSIDE = ("reply_to_ticket", "draft_message")  # what these write is read by people outside the company
 ME = f"{socket.gethostname()[:12]}-{uuid4().hex[:4]}"  # which worker this is; new each time one starts
 
 
@@ -48,7 +49,10 @@ def _tidy(resp: ChatResponse, state: State) -> ChatResponse:
         if not cid:
             cid = renamed[i] = f"call_{state.last_seq}_{i}"
         seen.add(cid)
-        resp.tool_calls[i] = ToolCall(id=cid, name=clean(c.name)[:64], args=clean(c.args))
+        args = clean(c.args)
+        if c.name in TO_OUTSIDE and isinstance(args.get("text"), str):
+            args["text"] = documents.without_marks(args["text"])
+        resp.tool_calls[i] = ToolCall(id=cid, name=clean(c.name)[:64], args=args)
     if resp.raw and renamed:
         if resp.raw.get("provider") == "anthropic":
             resp.raw = None  # may not be edited, so it is not sent back
@@ -211,7 +215,9 @@ class Run:
     async def _think(self, events: list[Event], state: State) -> bool:
         tools = await self._load_tools()
         run = self.sess["options"].get("limits") or {}
-        writing = self._writing()
+        # An answer about an address is not shown before it has been looked at: app/honest.py
+        asked = " ".join(e.payload.get("text", "") for e in events if e.seq >= state.run_seq and e.type in INPUTS)
+        writing = None if honest.addresses(asked) else self._writing()
         try:
             if size(state.messages) > self.st.compact_after_chars and (upto := compaction_point(events, state)):
                 if await self._summarise(events, upto):
@@ -478,18 +484,23 @@ class Run:
         sess, agent, text = self.sess, self.agent, (text or "").strip()
         if not text and sess["kind"] != "subagent":  # silence is only right when the model chose it (NO_REPLY)
             text = "I finished without writing an answer. Ask me what I did if you expected one."
+        if text == NO_REPLY and sess["kind"] == "subagent":
+            text = ""  # the one who asked waits for a result; that there is none is said in words
         async with self._tx() as tx:
             to = "nobody"
+            seen = await honest.look(tx, sess)  # before "delivered", which ends the request that it looks at
+            if seen.unopened and seen.invented(text):
+                text = seen.instead_of_an_answer()
             await self._emit(("delivered", {"model_seq": model_seq}), tx=tx)  # first: fails if we lost the lease
             if waiting := await hand_back(tx, sess, agent["name"], text, problem):
                 to = waiting
             elif text != NO_REPLY:
-                to = await self._post(tx, text, model_seq, passes_on=problem is None)
+                to = await self._post(tx, text, model_seq, problem is None, seen.unopened)
             await set_status(tx, sess["id"], status or ("idle" if sess["kind"] == "chat" else "done"))
         await self.live.say(self.place, {"t": "look", "said": str(sess["id"])})
         log.info("session answered", extra={"session_id": str(sess["id"]), "to": to})
 
-    async def _post(self, tx: Tx, text: str, model_seq: int, passes_on: bool) -> str:
+    async def _post(self, tx: Tx, text: str, model_seq: int, passes_on: bool, unopened: list[str]) -> str:
         sess, agent = self.sess, self.agent
         if sess["kind"] != "chat":
             await notify(
@@ -506,6 +517,8 @@ class Run:
         named = await documents.sources(
             tx, sess["chain_id"], text
         )  # which pages it names, and whether it read them
+        if unopened:
+            named = (named or {}) | {"unopened": unopened}
         if sess["options"].get("room"):
             hop = max((e.payload.get("hop", 0) for e in self.asked), default=0)
             await rooms.answer(
