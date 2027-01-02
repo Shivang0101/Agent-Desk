@@ -41,7 +41,7 @@ export default function Room({ params }: { params: Promise<{ id: string }> }) {
     end.current?.scrollIntoView({ behavior: "smooth" });
     if (last && !touring() && document.visibilityState === "visible") void api("POST", `/v1/rooms/${id}/read`).catch(() => {});
   }, [last?.id]);
-  useEffect(() => end.current?.scrollIntoView({ behavior: "smooth" }), [live.writing.length]);
+  useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth" }); }, [live.writing.length]);
 
   const type = (t: string) => { setText(t); attempt.current = crypto.randomUUID(); };
   const call = (name: string) => {
