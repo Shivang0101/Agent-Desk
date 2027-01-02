@@ -26,8 +26,9 @@ async def people(world: World):
     return olive, agent
 
 
-def rows(world: World):
-    return world.rows("SELECT data FROM list_rows")
+def rows(world: World, who):
+    """This workspace's rows only: the test database is shared by every test."""
+    return world.rows("SELECT data FROM list_rows WHERE tenant_id = :t", t=who.tenant_id)
 
 
 async def test_quotes_from_a_page_that_was_not_opened_are_neither_saved_nor_shown(world: World):
@@ -39,7 +40,7 @@ async def test_quotes_from_a_page_that_was_not_opened_are_neither_saved_nor_show
         says(f'Ravi writes: "{QUOTE}"'),
     ]
     thread = await world.chat(olive, agent, "Open example.com/ravi and keep what Ravi says")
-    assert await rows(world) == []
+    assert await rows(world, olive) == []
     assert "Not saved: example.com/ravi was not opened" in world.models.asked()[-1].messages[-1].content
     last = (await messages_in(world, olive, thread))[-1]
     assert QUOTE not in last["content"] and "could not open example.com/ravi" in last["content"]
@@ -54,7 +55,7 @@ async def test_the_address_itself_and_what_was_written_may_be_kept(world: World)
         says("Kept. I have not opened the page."),
     ]
     thread = await world.chat(olive, agent, "Ravi applied for the sales job: example.com/ravi. Keep that.")
-    assert len(await rows(world)) == 1
+    assert len(await rows(world, olive)) == 1
     last = (await messages_in(world, olive, thread))[-1]
     assert last["content"] == "Kept. I have not opened the page."
     assert last["sources"] == {"unopened": ["example.com/ravi"]}
@@ -70,7 +71,7 @@ async def test_a_page_that_opened_may_be_quoted(world: World):
         says(f'The page says: "{QUOTE}"'),
     ]
     thread = await world.chat(olive, agent, f"Open {url} and keep what Ravi says")
-    assert len(await rows(world)) == 1
+    assert len(await rows(world, olive)) == 1
     last = (await messages_in(world, olive, thread))[-1]
     assert QUOTE in last["content"] and last["sources"] is None
 
