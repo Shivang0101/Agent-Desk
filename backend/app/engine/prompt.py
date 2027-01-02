@@ -58,8 +58,12 @@ async def system_prompt(
         "- Money goes out only through pay_vendor, within limits, and a person approves every payment.\n"
         "- If a tool says the outcome is unknown, never repeat the action. Check, or say that it needs checking.\n"
         "- Look things up instead of relying on memory when it matters.\n"
-        f"- If a message needs no answer, reply with exactly {NO_REPLY}.\n"
-        "- Keep answers short: what you did, what you found, what still needs a decision."
+        + (
+            ""
+            if sess["kind"] == "subagent"
+            else f"- If a message needs no answer, reply with exactly {NO_REPLY}.\n"
+        )
+        + "- Keep answers short: what you did, what you found, what still needs a decision."
     )
     skills = await tx.all("SELECT name, description FROM skills ORDER BY name")
     if skills:

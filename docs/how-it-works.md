@@ -56,8 +56,8 @@ The lease runs out after 20 seconds (a living worker renews it), another worker 
 
 The models stand in a list (`model_main` in `app/settings.py`), and the first one with a key answers. When it fails, the next
 one is asked at once, with the same history, so a job can start with Gemini and end with Groq. A silent one counts as failed after the time
-in `config/models.yaml`, and gets longer in the second round. A model that is busy (too many
-requests, a timeout, an error of its own) then rests: 30 seconds, twice as long each time it fails again, or as long as it
+in `config/models.yaml`, and gets longer in the second round. One that has begun to write may go on. A model that is busy (too many
+requests, a timeout, an error of its own) then rests: 30 seconds, or two minutes when it said nothing at all, twice as long each time it fails again, or as long as it
 asked for. A wrong key rests for 15 minutes. Resting means standing at the end of the list, never being left out. Only when
 every model failed does the agent wait and ask the busy ones again, up to twice. When nothing works, the
 person gets one sentence that says what to do about it.
@@ -161,7 +161,7 @@ A crash in the middle loses nothing. A run is rows, and any worker goes on with 
 
 ## What the checker does
 
-Before a person sees an answer to a customer, a message, a discount, a refund or a change in GitHub, a second model reads it with the ticket and says "fine", "look again" or "wrong", and why
+Before a person sees an answer to a customer, a message, a discount, a refund or a change in GitHub, a second model reads it with the ticket, the approved discounts and the passages of your documents that fit, and says "fine", "look again" or "wrong", and why
 (`advise` in `app/guard/reviewer.py`). It can neither approve nor refuse, and when it fails, the request says that nobody checked. Next to it stands a check without an AI: a percentage or a refund that the
 text promises is compared with what was approved.
 

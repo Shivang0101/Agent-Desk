@@ -11,7 +11,7 @@
 body { margin: 0; background: var(--bg); color: var(--ink); font-size: 14px; line-height: 1.5; }
 a { color: inherit; }
 .shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
-.side { border-right: 1px solid var(--line); padding: 18px 12px; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+.side { border-right: 1px solid var(--line); padding: 18px 12px; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; height: 100vh; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .brand { font-weight: 700; font-size: 16px; padding: 4px 10px 14px; letter-spacing: .2px; }
 .brand small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
 .nav-link { display: flex; justify-content: space-between; padding: 7px 10px; border-radius: 8px; text-decoration: none; color: var(--ink); }
@@ -30,7 +30,7 @@ h2 { font-size: 15px; margin: 0; }
 .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .stack { display: flex; flex-direction: column; gap: 10px; }
-.btn { border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 6px 12px; border-radius: 8px; cursor: pointer; font: inherit; text-decoration: none; }
+.btn { border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 6px 12px; border-radius: 8px; cursor: pointer; font: inherit; text-decoration: none; flex-shrink: 0; }
 .btn:hover { border-color: var(--muted); }
 .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .btn.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); }
@@ -106,7 +106,7 @@ input[type="checkbox"] { width: auto; accent-color: var(--accent); }
 .msg { white-space: pre-wrap; } .msg .text { white-space: normal; }
 
 .grid.wide { grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); align-items: start; }
-.grid > .card { margin-bottom: 0; }
+.grid > .card { margin-bottom: 0; } .grid { margin-bottom: 14px; }
 .facts { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 4px 10px; margin: 10px 0; }
 .facts dt { color: var(--muted); font-size: 13px; } .facts dd { margin: 0; overflow-wrap: anywhere; }
 .bar { display: block; height: 4px; border-radius: 4px; background: var(--line); margin-top: 5px; overflow: hidden; }
@@ -114,7 +114,7 @@ input[type="checkbox"] { width: auto; accent-color: var(--accent); }
 .tools { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 0 0 10px; }
 .tools legend { font-weight: 600; font-size: 13px; } .tools .check { margin-bottom: 4px; }
 
-.stops { margin: 10px 0 0; padding-left: 20px; display: grid; gap: 2px 24px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
+.stops { margin: 10px 0 0; padding-left: 20px; display: grid; gap: 2px 36px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
 @media (max-width: 860px) { input, textarea, select { font-size: 16px; } .btn { padding: 9px 14px; } }  /* below 16px an iPhone zooms in on every field */
 
 dialog.card { max-width: 440px; width: calc(100% - 32px); color: var(--ink); } dialog p { margin: 8px 0 14px; }

@@ -1,5 +1,23 @@
 # What changed
 
+## 0.13.1
+
+What the first day with a real AI showed. All eight agents were tried on the live site, with a made-up shop.
+
+**Repaired**
+
+- **A new check could not be saved** unless one chose a tool that the agent has to use and one that it must not. And "2,500" in the words that have to be in an answer became "2" and "500".
+- **The checker warned about things that were right.** It now gets the passages of your documents that fit, the discounts that were approved, and the name of the person whom the agent calls "me".
+  It says "wrong" only when one of these says something else.
+- **The checker often had no answer**, because a silent model used up all its time. Now the next one is asked while there is time.
+- **Less waiting when a model says nothing.** Gemini gets 20 seconds to begin instead of 40, and rests longer afterwards. An answer that is being written may take as long as it needs.
+- **Marks such as [Price list, page 1] stay out of messages to customers**, who do not know your documents.
+- An agent that had nothing to say to a colleague answered with a sign that only the program understands.
+- Looking up something without a word in it, such as "?!", ended with an error.
+- Buttons no longer break into two lines, the menu has a slim scroll bar, and the page Admin has its gap back.
+
+**To update:** merge to `main`; the server follows by itself. The database does not change.
+
 ## 0.13
 
 A wrong answer happens once, and everybody can see how all of this was tested.
