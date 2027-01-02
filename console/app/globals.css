@@ -155,3 +155,13 @@ td select, td input[type="number"] { max-width: 190px; }
 .track path { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; } .track .faint { opacity: .25; }
 .track line { stroke: var(--muted); vector-effect: non-scaling-stroke; } .track .kill { opacity: .45; stroke-dasharray: 2 3; } .track .cursor { stroke: var(--ink); }
 .happened { list-style: none; padding: 0; margin: 0 0 10px; min-height: 108px; } .when { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; }
+.welcome header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+.welcome header nav { display: flex; gap: 16px; }
+.byline { margin: 0 0 12px; color: var(--muted); } .byline b { color: var(--ink); }
+.welcome video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 8px; background: var(--line); margin-top: 10px; }
+.arch { overflow-x: auto; margin: 10px 0; } .arch svg { display: block; width: 100%; min-width: 640px; height: auto; }
+.arch rect { fill: var(--bg); stroke: var(--line); } .arch .strong rect { stroke: var(--accent); stroke-width: 2; }
+.arch text { fill: var(--muted); font-size: 11.5px; } .arch .name { fill: var(--ink); font-size: 13.5px; font-weight: 700; }
+.arch .wire { fill: none; stroke: var(--muted); } .arch .ask { stroke: var(--accent); stroke-dasharray: 4 3; } .arch marker path { fill: var(--muted); }
+.arch .label { fill: var(--accent); font-size: 11.5px; }
+.choice { border-bottom: 1px solid var(--line); padding: 8px 0; } .choice:last-child { border-bottom: 0; } .choice summary { font-weight: 600; } .choice p { margin: 6px 0 0; }

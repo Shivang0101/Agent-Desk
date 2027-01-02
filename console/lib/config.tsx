@@ -2,7 +2,10 @@
 import { createContext, useContext, type ReactNode } from "react";
 
 /** Read from the environment when the server starts, so one built image works everywhere. */
-export type Config = { appName: string; loginUrl: string; clientId: string; approvalsClientId: string; welcome: boolean; choosePassword: boolean; repoUrl: string };
+export type Config = { appName: string; loginUrl: string; clientId: string; approvalsClientId: string; welcome: boolean; choosePassword: boolean; repoUrl: string; author: Author };
+
+/** Who made this, shown to visitors. Every part may be left empty. */
+export type Author = { name: string; github: string; linkedin: string };
 
 const Ctx = createContext<Config | null>(null);
 

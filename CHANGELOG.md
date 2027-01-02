@@ -1,5 +1,15 @@
 # What changed
 
+## 0.14
+
+**The front page, for someone who has two minutes**
+
+- Who built it, with links to the code, GitHub and LinkedIn. Set `AUTHOR_NAME`, `AUTHOR_GITHUB`, `AUTHOR_LINKEDIN` and `REPO_URL`
+  to your own, or to nothing, on your copy.
+- A video of under two minutes that shows the product and how it is built, and a drawing of the parts.
+- A page **Decisions**: why it is built this way, and what broke in the first long test. It shows the text of `docs/decisions.md`;
+  after a change there, run `python docs/collect.py`.
+
 ## 0.13.1
 
 What the first day with a real AI showed. All eight agents were tried on the live site, with a made-up shop.
