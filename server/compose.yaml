@@ -116,6 +116,8 @@ services:
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:?}
       GUARD_PUBLIC_URL: https://${SITE:?}
       TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
     depends_on: { postgres: { condition: service_healthy } }
     networks: [front, back]
 

@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field, SecretStr, field_validator
 from app import limits
 from app.db import Db, Row, Tx, audit, make_engine
 from app.domain import Person
-from app.guard import desk, drills, people
+from app.guard import desk, drills, google, people
 from app.guard.connectors import CATALOG
 from app.guard.money import PaymentProblem, currency_of, fmt, to_minor
 from app.guard.oauth import OAuthError
@@ -612,7 +612,9 @@ async def connectors(g: G, who: Who) -> dict[str, Any]:
             INSTALL + "WHERE kind = 'workspace' OR owner_member_id = :m ORDER BY label", m=who.member_id
         )
         links = await tx.all("SELECT * FROM agent_connectors ORDER BY connector_key")
-    return {"catalog": CATALOG, "installs": installs, "agent_connectors": links}
+    google_ready = bool(g.st.google_client_id and g.st.google_client_secret)
+    catalog = [x | {"ready": google_ready or not google.of(x["mcp_url"])} for x in CATALOG]
+    return {"catalog": catalog, "installs": installs, "agent_connectors": links}
 
 
 @router.post("/connectors", status_code=201)

@@ -144,6 +144,8 @@ again and looks for anything that does not belong there.
 - **Copies of backups** elsewhere are locked with `MASTER_KEY`, and the address for them can only add files. Someone who takes over the server
   can read what is on it, but not remove the copies.
 - **Web search:** the words of a query go to Tavily. After an agent has read private data, a search asks a person first, like any other site.
+- **Google:** only reading and drafting tools are offered to agents, and the other permissions asked are read-only or for new files.
+  `gmail.compose` could also send; no tool does. Whoever took over the guard could use that token.
 - **GitHub:** whoever can merge to `main`, or reads the secret `SERVER`, decides what runs on the server. Protect `main`.
 
 ## Known limits

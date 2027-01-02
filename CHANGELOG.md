@@ -33,6 +33,12 @@
   second step of theirs is still asked. Whoever holds the link can set the password, so it goes to that person only.
 - **The down alert is on** as soon as the server is connected to GitHub. Set the variable `WATCH` to `off` to stop it.
 
+**Gmail, Google Drive and Calendar, to read and draft**
+
+- Three apps on the page **Connections**, through Google's own MCP servers. Agents read mail, files and events, write mail
+  drafts and new files after your yes, and can send, share, change and delete nothing. They need an app of your own at Google:
+  [docs/google.md](docs/google.md). Tested against a stand-in, not yet against Google.
+
 ## 0.13.1
 
 What the first day with a real AI showed. All eight agents were tried on the live site, with a made-up shop.

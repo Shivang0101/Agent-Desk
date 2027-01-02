@@ -22,6 +22,7 @@ from uuid import UUID
 import httpx
 
 from app.db import Row, Tx
+from app.guard import google
 from app.guard.vault import Vault
 from app.safety.netguard import check_url
 from app.settings import Settings
@@ -63,7 +64,24 @@ class OAuth:
             data = {}
         return r.status_code, data if isinstance(data, dict) else {}
 
+    def _google(self) -> tuple[str, str]:
+        """The site's own app at Google, which the person who runs it makes once."""
+        client, secret = self.st.google_client_id, self.st.google_client_secret
+        if not client or not secret:
+            raise BadLink(
+                "Google is not set up on this site yet. On the server: desk key GOOGLE_CLIENT_ID, then desk key GOOGLE_CLIENT_SECRET"
+            )
+        return client, secret.get_secret_value()
+
     async def discover(self, mcp_url: str) -> dict[str, Any]:
+        if app := google.of(
+            mcp_url
+        ):  # Google's addresses are fixed, and it is asked for no more than this app needs
+            return {
+                "authorization_endpoint": google.AUTHORIZE,
+                "token_endpoint": google.EXCHANGE,
+                "scopes": list(app.scopes),
+            }
         u = urlparse(mcp_url)
         origin, path = f"{u.scheme}://{u.netloc}", u.path.rstrip("/")
         server, scopes = origin, None
@@ -123,7 +141,8 @@ class OAuth:
 
     async def start(self, tx: Tx, install: Row, member_id: UUID) -> str:
         meta = await self.discover(install["mcp_url"])
-        client_id = await self._client_id(tx, install, meta)
+        app = google.of(install["mcp_url"])
+        client_id = self._google()[0] if app else await self._client_id(tx, install, meta)
         state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
         await tx.run(
             "INSERT INTO oauth_states (state_hash, tenant_id, member_id, install_id, verifier, expires_at) "
@@ -146,6 +165,9 @@ class OAuth:
         }
         if meta["scopes"]:
             query["scope"] = " ".join(str(x) for x in meta["scopes"])
+        if app:  # without these Google gives a token for one hour and nothing to renew it with
+            del query["resource"]
+            query |= {"access_type": "offline", "prompt": "consent"}
         end = meta["authorization_endpoint"]
         return f"{end}{'&' if '?' in end else '?'}{urlencode(query)}"
 
@@ -173,7 +195,11 @@ class OAuth:
 
     async def _token(self, tx: Tx, install: Row, form: dict[str, str]) -> str:
         meta = await self.discover(install["mcp_url"])
-        form |= {"client_id": await self._client_id(tx, install, meta), "resource": install["mcp_url"]}
+        if google.of(install["mcp_url"]):
+            client, secret = self._google()
+            form |= {"client_id": client, "client_secret": secret}
+        else:
+            form |= {"client_id": await self._client_id(tx, install, meta), "resource": install["mcp_url"]}
         status, tok = await self._json("POST", meta["token_endpoint"], data=form)
         if status in (400, 401) and form["grant_type"] == "refresh_token":
             raise Ended("this connection has expired; connect it again")

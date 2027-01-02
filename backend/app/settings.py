@@ -77,6 +77,10 @@ class Settings(BaseSettings):
     # ---- api only
     slack_signing_secret: SecretStr | None = None
 
+    # ---- guard only: the site's own app in the Google Cloud console, for Gmail, Drive and Calendar (docs/google.md)
+    google_client_id: str = ""
+    google_client_secret: SecretStr | None = None
+
     # ---- worker and guard: model providers
     anthropic_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
@@ -168,6 +172,7 @@ class Settings(BaseSettings):
             "MASTER_KEY": self.master_key,
             "KMS_KEY_ID": self.kms_key_id,
             "TAVILY_API_KEY": self.tavily_api_key,
+            "GOOGLE_CLIENT_SECRET": self.google_client_secret,
         }
         if service != "guard":
             wrong += [

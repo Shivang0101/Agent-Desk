@@ -54,6 +54,9 @@ APP_OWNER_PASSWORD=$(secret)
 APP_API_PASSWORD=$(secret)
 APP_WORKER_PASSWORD=$(secret)
 APP_GUARD_PASSWORD=$(secret)
+# Gmail, Drive and Calendar (docs/google.md): desk key GOOGLE_CLIENT_ID, desk key GOOGLE_CLIENT_SECRET
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
 # AI keys: enter them with "desk key NAME"
 ANTHROPIC_API_KEY=
 OPENAI_API_KEY=

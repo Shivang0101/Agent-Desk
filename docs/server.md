@@ -79,6 +79,10 @@ scp -r -i "$HOME\my-desk_key.pem" azureuser@my-desk.centralindia.cloudapp.azure.
 
 - **Stop paying:** delete the server's resource group in the Azure portal. That also deletes the backups on it.
 
+## Gmail, Drive and Calendar
+
+Agents can read and draft, never send. It needs an app of your own in the Google Cloud console: [google.md](google.md).
+
 ## The score
 
 `desk score` asks a made-up company's agents the questions in `backend/app/config/score.yaml`, one after another, with your AI
