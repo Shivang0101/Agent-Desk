@@ -35,6 +35,7 @@ from app.usage import allowance, day_budget, record_usage
 from app.web.telemetry import span
 
 log = logging.getLogger(__name__)
+TO_OUTSIDE = ("reply_to_ticket", "draft_message")  # what these write is read by people outside the company
 ME = f"{socket.gethostname()[:12]}-{uuid4().hex[:4]}"  # which worker this is; new each time one starts
 
 
@@ -48,7 +49,10 @@ def _tidy(resp: ChatResponse, state: State) -> ChatResponse:
         if not cid:
             cid = renamed[i] = f"call_{state.last_seq}_{i}"
         seen.add(cid)
-        resp.tool_calls[i] = ToolCall(id=cid, name=clean(c.name)[:64], args=clean(c.args))
+        args = clean(c.args)
+        if c.name in TO_OUTSIDE and isinstance(args.get("text"), str):
+            args["text"] = documents.without_marks(args["text"])
+        resp.tool_calls[i] = ToolCall(id=cid, name=clean(c.name)[:64], args=args)
     if resp.raw and renamed:
         if resp.raw.get("provider") == "anthropic":
             resp.raw = None  # may not be edited, so it is not sent back
@@ -478,6 +482,8 @@ class Run:
         sess, agent, text = self.sess, self.agent, (text or "").strip()
         if not text and sess["kind"] != "subagent":  # silence is only right when the model chose it (NO_REPLY)
             text = "I finished without writing an answer. Ask me what I did if you expected one."
+        if text == NO_REPLY and sess["kind"] == "subagent":
+            text = ""  # the one who asked waits for a result; that there is none is said in words
         async with self._tx() as tx:
             to = "nobody"
             await self._emit(("delivered", {"model_seq": model_seq}), tx=tx)  # first: fails if we lost the lease
