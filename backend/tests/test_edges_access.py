@@ -250,6 +250,9 @@ async def test_every_address_needs_a_sign_in(world: World):
                     path
                 )  # the game for visitors; test_practice.py has its rules
                 continue
+            if path == "/v1/practice/answers":
+                assert r.status_code == 200, path  # the published score, about a made-up company
+                continue
             assert r.status_code == 401, f"{method} {path}: {r.status_code}"
 
 
