@@ -4,17 +4,22 @@
     python -m app.signin add NAME         a new password for someone, printed once
     python -m app.signin remove NAME
     python -m app.signin people
+    python -m app.signin two-step-off NAME
 
 Nobody can sign up here. There are two ways in: the person who runs the server adds someone, and this program makes
 the password; or an admin invites them on the website, and they choose their own password with that invitation. The
 guard is asked whether an invitation is open, because this program has no way into the database. It keeps a scrypt
 hash, never the password itself. Who may do what is not decided here either: someone who signs in without an
 invitation to a workspace sees an empty console.
+
+Two-step sign-in is each person's own choice: a code from an app on their phone (RFC 6238), and ten spare codes for the
+day the phone is gone. `desk two-step-off NAME` turns it off for somebody who lost both; nobody can on the website.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import fcntl
 import hashlib
@@ -32,6 +37,7 @@ import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import jwt
@@ -69,6 +75,38 @@ _USUAL = (
 
 def _hash(password: str, salt: bytes) -> bytes:
     return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32)
+
+
+def number_at(secret: str, at: int) -> str:
+    """The six digits that an authenticator app shows in this half minute."""
+    mac = hmac.new(base64.b32decode(secret), at.to_bytes(8, "big"), hashlib.sha1).digest()
+    start = mac[-1] & 15
+    return f"{(int.from_bytes(mac[start : start + 4], 'big') & 0x7FFFFFFF) % 1_000_000:06d}"
+
+
+def _spare(code: str) -> str:
+    return hashlib.sha256(re.sub(r"[^a-z0-9]", "", code.lower()).encode()).hexdigest()
+
+
+def _fits(second: dict[str, Any], typed: str) -> bool:
+    """Is it the code of now, or of the half minute before or after, and not one that was used already? Or a spare code,
+    which is then gone. Changes `second`, so the caller has to save."""
+    typed, now = typed.strip().replace(" ", ""), int(time.time()) // 30
+    if re.fullmatch(r"\d{6}", typed):
+        for at in (now - 1, now, now + 1):
+            if at > second.get("last", 0) and hmac.compare_digest(number_at(second["secret"], at), typed):
+                second["last"] = at
+                return True
+        return False
+    if (mark := _spare(typed)) in second.get("spare", []):
+        second["spare"].remove(mark)
+        return True
+    return False
+
+
+def _mark(p: dict[str, Any]) -> str:
+    """Changes with the password and with the second step, so that earlier sign-ins end."""
+    return f"{p['salt']}.{p['second']['since']}" if p.get("second") else p["salt"]
 
 
 def _key(name: str) -> str:
@@ -130,13 +168,21 @@ class People:
         password, salt = "-".join(groups), secrets.token_bytes(16)
         got = _hash(password, salt)
         with self.changing() as people:
-            pid = people.get(_key(name), {}).get("id") or f"p-{uuid.uuid4().hex}"
+            old = people.get(_key(name), {})
+            pid = old.get("id") or f"p-{uuid.uuid4().hex}"
             people[_key(name)] = {"id": pid, "name": name, "salt": salt.hex(), "hash": got.hex()}
+            if "second" in old:  # a new password does not take the second step away
+                people[_key(name)]["second"] = old["second"]
         return password
 
     def remove(self, name: str) -> bool:
         with self.changing() as people:
             return people.pop(_key(name), None) is not None
+
+    def two_step_off(self, name: str) -> bool:
+        with self.changing() as people:
+            p = people.get(_key(name))
+            return bool(p) and p.pop("second", None) is not None
 
     def signing_key(self) -> rsa.RSAPrivateKey:
         """Made at the first start and kept, so an update does not sign everyone out."""
@@ -155,6 +201,7 @@ class Password:
     # Since people choose passwords, the name that is tried counts more than the address: a whole office comes in at nine from
     # one address, and someone who guesses can use many. One name from one address, one name from anywhere, one address.
     HERE, NAME, ADDRESS = Policy("here", 3, 8), Policy("name", 10, 30), Policy("address", 240, 240)
+    NUMBER = Policy("number", 5, 8)  # six digits are a million: a guesser gets a few an hour, not all of them
 
     def __init__(self, people: People, signer: Signer, app_name: str, hops: int, guard: str = "") -> None:
         self.people, self.signer, self.app_name, self.hops = people, signer, app_name, hops
@@ -216,6 +263,149 @@ class Password:
         log.info("chose a password", extra={"person": pid})
         return Person(pid, name, int(time.time())), ""
 
+    # ---- somebody who lost their password, with a link from an admin
+    async def reset(
+        self, request: Request, code: str, who: dict[str, str], password: str, number: str
+    ) -> tuple[Person | None, str]:
+        found = next((p for p in self.people.all().values() if p["id"] == who["resets"]), None)
+        if not found:
+            return None, "This person does not sign in with a password here."
+        if why := weak(password.strip(), found["name"]):
+            return None, why
+        if found.get("second") and (why := await self._check_number(found["name"], number)):
+            return None, why
+        try:  # used up before anything changes, so that it works once
+            r = await self.http.post(
+                f"{self.guard}/guard/invitations/spend",
+                json={"code": code},
+                headers={"x-forwarded-for": caller_address(request, self.hops)},
+            )
+        except httpx.HTTPError:
+            return None, "This cannot be done right now. Try again in a minute."
+        if r.status_code != 200:
+            return None, "This link is not valid any more. Ask for a new one."
+        made = await self._make(password)
+        with self.people.changing() as people:
+            people[_key(found["name"])] |= made
+        log.info("chose a new password with a link", extra={"person": found["id"]})
+        return Person(found["id"], found["name"], int(time.time())), ""
+
+    # ---- the second step
+    async def _check_number(self, name: str, typed: str) -> str:
+        """Why not, or nothing. A code that was right is used up."""
+        ok, _, wait = await self.limiter.take(self.NUMBER, hashlib.sha256(_key(name).encode()).hexdigest()[:32])
+        if not ok:
+            return f"Too many tries. Wait {math.ceil(wait)} seconds."
+        with self.people.changing() as people:
+            p = people.get(_key(name))
+            if p and p.get("second") and _fits(p["second"], typed):
+                return ""
+        log.warning("code refused")
+        return "That code is not right. Take the newest one from your app, or a spare code."
+
+    def waits_for(self, person: Person) -> str:
+        p = self.people.all()[_key(person.name)]
+        if not p.get("second"):
+            return ""
+        return self.signer.sign(
+            {
+                "iss": self.signer.issuer,
+                "token_use": "second",  # the password was right; it is no sign-in yet
+                "who": _key(person.name),
+                "mark": _mark(p),
+                "auth_time": person.since,
+                "exp": int(time.time()) + 300,
+            }
+        )
+
+    async def second(self, request: Request, pending: str, number: str) -> tuple[Person | None, str]:
+        try:
+            c = self.signer.read(pending)
+        except jwt.PyJWTError:
+            return None, "That took too long. Go back and sign in again."
+        p = self.people.all().get(c.get("who", ""))
+        if c.get("token_use") != "second" or not p or not hmac.compare_digest(c["mark"], _mark(p)):
+            return None, "Go back and sign in again."
+        if why := await self._check_number(p["name"], number):
+            return None, why
+        return Person(p["id"], p["name"], c["auth_time"]), ""
+
+    def number_page(self, hidden: str, pending: str, problem: str) -> str:
+        return self._page(
+            "One more step",
+            f"""<form method="post">{hidden}<input type="hidden" name="pending" value="{html.escape(pending)}">
+<label>The 6 digits from your authenticator app, or a spare code<input name="number" required autofocus autocomplete="one-time-code" maxlength="20"></label>
+<!--problem--><button>Sign in</button></form>""",
+            problem,
+        )
+
+    async def second_step(self, person: Person | None, form: dict[str, str], request: Request) -> tuple[str, bool]:
+        if person is None:
+            return self._page("Two-step sign-in", '<p>Sign in first. <a href="/">Go to the site</a></p>'), False
+        problem = ""
+        if form:  # both ways need the password, so that an open computer is not enough
+            again, problem = await self.enter(request, person.name, form.get("password", ""))
+            if again is None:
+                problem = "The password is not right." if problem == WRONG else problem
+        p = self.people.all()[_key(person.name)]
+        if form and not problem and p.get("second"):
+            if not (problem := await self._check_number(person.name, form.get("number", ""))):
+                self.people.two_step_off(person.name)
+                log.info("turned two-step sign-in off", extra={"person": person.subject})
+                done = '<p role="status">Two-step sign-in is off.</p><p><a href="/you">Back</a></p>'
+                return self._page("Two-step sign-in", done), True
+        elif form and not problem:
+            spare = [
+                "-".join("".join(secrets.choice(_LETTERS) for _ in range(5)) for _ in range(2)) for _ in range(10)
+            ]
+            with self.people.changing() as people:
+                mine = people[_key(person.name)]
+                new = {"secret": mine.get("second_new", ""), "spare": [_spare(c) for c in spare]}
+                if new["secret"] and _fits(new, form.get("number", "")):
+                    mine["second"] = new | {"since": int(time.time())}
+                    del mine["second_new"]
+                else:
+                    problem = "That code is not right. Check that the app has the key, and take its newest code."
+            if not problem:
+                log.info("turned two-step sign-in on", extra={"person": person.subject})
+                codes = "".join(f"<li><code>{c}</code></li>" for c in spare)
+                return self._page(
+                    "Two-step sign-in is on",
+                    f"""<p role="status">From now on, signing in asks for a code. Everywhere else you are signed out.</p>
+<p><b>Keep these spare codes</b> somewhere safe, such as a password manager. Each works once, for the day your phone is gone.
+They are shown only now.</p><ul>{codes}</ul><p><a href="/you">I have kept them</a></p>""",
+                ), True
+        return self._second_form(person, problem), False
+
+    def _second_form(self, person: Person, problem: str) -> str:
+        fields = """<label>Your password<input name="password" type="password" required autocomplete="current-password" maxlength="200"></label>"""
+        number = """<label>The 6 digits from your app<input name="number" required autocomplete="one-time-code" inputmode="numeric" maxlength="20"></label>"""
+        p = self.people.all()[_key(person.name)]
+        if p.get("second"):
+            left = len(p["second"]["spare"])
+            return self._page(
+                "Two-step sign-in",
+                f"""<p>It is <b>on</b> for {html.escape(person.name)}. Spare codes left: {left}.</p><p>To turn it off:</p>
+<form method="post">{fields}{number.replace("from your app", "from your app, or a spare code").replace(' inputmode="numeric"', "")}
+<!--problem--><button>Turn it off</button></form><p><a href="/you">Back</a></p>""",
+                problem,
+            )
+        with self.people.changing() as people:  # the same key when the page is loaded again
+            mine = people[_key(person.name)]
+            secret = mine.setdefault("second_new", base64.b32encode(secrets.token_bytes(20)).decode())
+        label = quote(f"{self.app_name}:{person.name}")
+        link = f"otpauth://totp/{label}?secret={secret}&issuer={quote(self.app_name)}"
+        return self._page(
+            "Two-step sign-in",
+            f"""<p>With it, a password alone is not enough to sign in as you.</p>
+<ol><li>Open an authenticator app on your phone and choose to enter a setup key.</li>
+<li>Type this key: <code style="overflow-wrap:anywhere">{" ".join(secret[i : i + 4] for i in range(0, len(secret), 4))}</code><br>
+On the phone itself you can <a href="{html.escape(link)}">add it with one tap</a>.</li>
+<li>Enter your password and the code that the app shows.</li></ol>
+<form method="post">{fields}{number}<!--problem--><button>Turn it on</button></form><p><a href="/you">Back</a></p>""",
+            problem,
+        )
+
     async def change(self, request: Request, old: str, new: str) -> tuple[Person | None, str]:
         person = self.known(request)
         assert person
@@ -236,8 +426,8 @@ class Password:
         except jwt.PyJWTError:
             return None
         p = self.people.all().get(c.get("who", ""))
-        # `mark` changes with the password: a new one, or removing the person, ends every earlier sign-in here.
-        if c.get("token_use") != "cookie" or not p or not hmac.compare_digest(c["mark"], p["salt"]):
+        # `mark` changes with the password and the second step: a new one, or removing the person, ends every earlier sign-in.
+        if c.get("token_use") != "cookie" or not p or not hmac.compare_digest(c["mark"], _mark(p)):
             return None
         return Person(p["id"], p["name"], c["auth_time"])
 
@@ -259,7 +449,7 @@ class Password:
             "iss": self.signer.issuer,
             "token_use": "cookie",  # so that it is worth nothing as an access token
             "who": _key(person.name),
-            "mark": self.people.all()[_key(person.name)]["salt"],
+            "mark": _mark(self.people.all()[_key(person.name)]),
             "auth_time": person.since,
             "exp": person.since + STAY_S,
         }
@@ -299,6 +489,19 @@ input,button{{font:inherit;padding:.6rem;width:100%;box-sizing:border-box;margin
     def choose_page(self, hidden: str, problem: str, who: dict[str, str] | None, username: str) -> str:
         if who is None:
             return self._page("Invitation", "<!--problem-->", problem)
+        if who.get("resets"):
+            second = any(p["id"] == who["resets"] and p.get("second") for p in self.people.all().values())
+            number = '<label>The 6 digits from your authenticator app, or a spare code<input name="number" required autocomplete="one-time-code" maxlength="20"></label>'
+            return self._page(
+                "Choose a new password",
+                f"""<p>For {html.escape(who["name"])} in <b>{html.escape(who["workspace"])}</b>.</p>
+<form method="post">{hidden}<input type="hidden" name="username" value="{html.escape(who["name"])}" autocomplete="username">
+<label>A new password of your own<input name="password" type="password" required autofocus autocomplete="new-password" minlength="{LEAST}" maxlength="200"></label>
+<label>Once more<input name="again" type="password" required autocomplete="new-password" maxlength="200"></label>
+{number if second else ""}<!--problem--><button>Save it</button></form>
+<p>At least {LEAST} letters. Nobody else sees it, not even an admin.</p>""",
+                problem,
+            )
         return self._page(
             "Choose a password",
             f"""<p>Welcome, {html.escape(who["name"])}. You are invited to <b>{html.escape(who["workspace"])}</b>.</p>
@@ -370,10 +573,18 @@ def command(args: list[str]) -> int:
                 print("There is nobody with that name.")
                 return 1
             print("Removed. Someone who is signed in now stays in for up to an hour.")
+        case ["two-step-off", name]:
+            if not people.two_step_off(name):
+                print("There is nobody with that name who has two-step sign-in on.")
+                return 1
+            print("Off. They sign in with the password alone, and can turn it on again.")
         case ["people"]:
-            print("\n".join(p["name"] for p in people.all().values()) or "Nobody yet.")
+            names = (
+                p["name"] + ("  (two-step sign-in)" if p.get("second") else "") for p in people.all().values()
+            )
+            print("\n".join(names) or "Nobody yet.")
         case _:
-            print("Usage: add NAME, remove NAME, or people")
+            print("Usage: add NAME, remove NAME, two-step-off NAME, or people")
             return 1
     return 0
 

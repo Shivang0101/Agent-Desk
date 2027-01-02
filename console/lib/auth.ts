@@ -63,11 +63,11 @@ export async function signIn(kind: Kind, back = location.pathname + location.sea
 
 /** Leave for the page where someone with an invitation chooses a password. A form, because the invitation must not be in an
  * address: those end up in histories and logs. */
-export async function choosePassword(invitation: string): Promise<never> {
+export async function choosePassword(invitation: string, back = "/join"): Promise<never> {
   const form = document.createElement("form");
   form.method = "post";
   form.action = `${config().loginUrl}/choose`;
-  for (const [name, value] of [...(await prepare("approvals", "/join")), ["invitation", invitation]]) {
+  for (const [name, value] of [...(await prepare("approvals", back)), ["invitation", invitation]]) {
     const field = Object.assign(document.createElement("input"), { type: "hidden", name, value });
     form.append(field);
   }

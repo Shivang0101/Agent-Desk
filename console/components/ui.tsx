@@ -99,7 +99,7 @@ export function Form({ fields, submit, busy, onSave }: { fields: FieldDef[]; sub
   return (
     <form onSubmit={save} data-draft={submit}>
       {fields.map((f) => {
-        const common = { name: f.name, required: !f.optional, defaultValue: draft[f.name] ?? (f.value as string), "data-start": f.value as string, id: `f-${f.name}` };
+        const common = { name: f.name, required: !f.optional && !f.options?.some(([v]) => v === ""), defaultValue: draft[f.name] ?? (f.value as string), "data-start": f.value as string, id: `f-${f.name}` };
         if (f.type === "checkbox")
           return (
             <label key={f.name} className="check">

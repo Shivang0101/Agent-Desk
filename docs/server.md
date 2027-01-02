@@ -79,6 +79,13 @@ scp -r -i "$HOME\my-desk_key.pem" azureuser@my-desk.centralindia.cloudapp.azure.
 
 - **Stop paying:** delete the server's resource group in the Azure portal. That also deletes the backups on it.
 
+## The score
+
+`desk score` asks a made-up company's agents the questions in `backend/app/config/score.yaml`, one after another, with your AI
+keys, and puts the result on the page **About**: how many were right, which AI answered, and every answer. It takes some minutes
+and uses a share of the free AI limits, so run it when nobody is working. A run in which more than one question in ten got no answer
+is not kept. The made-up workspace is deleted afterwards.
+
 ## Inviting people
 
 **Admin**, **Invite many people**: paste a list with one person on each line, with name, mail, team and role. Only the name is needed. You get a link for each
@@ -96,7 +103,7 @@ may have 5 MB, and a scan cannot be read. Customers are typed in or added by *Su
 
 ## Three switches
 
-All are off. Each needs one thing that only you can make.
+The first two are off; each needs one thing that only you can make.
 
 **Agents that search the web.** Without it they open only pages whose address they know. Make a free account at app.tavily.com
 (1,000 searches a month, no card, December 2026) and copy its key. On the server: `desk key TAVILY_API_KEY`. All agents of a workspace
@@ -115,9 +122,9 @@ copy of `/opt/agent-desk/.env` in a safe place, such as a password manager: with
 To use one on a new server, put the old `MASTER_KEY` line into the new `/opt/agent-desk/.env`, download the file and run `desk restore FILE`.
 Old copies are not deleted; a lifecycle rule on the storage account can do that.
 
-**An email when the site is down.** GitHub looks every two hours whether the site answers, whether last night's backup was made and
-whether the disk has room. A failed look sends you GitHub's usual email about a failed run. On GitHub: **Settings**, **Secrets and
-variables**, **Actions**, **Variables**, **New repository variable**, name `WATCH`, value `on`. It uses the secret `SERVER` from step 4.
+**An email when the site is down.** On already, once step 4 is done. GitHub looks every two hours whether the site answers, whether last night's backup was made and
+whether the disk has room. A failed look sends you GitHub's usual email about a failed run. To stop it: **Settings**, **Secrets and
+variables**, **Actions**, **Variables**, **New repository variable**, name `WATCH`, value `off`.
 GitHub stops such schedules in a public repository after 60 days without a change, and tells you.
 
 ## What a visitor can do
@@ -139,7 +146,8 @@ time, and up to 30 more visitors wait in a line that shows their place.
 | *Not answering* | `desk logs api`, or the part that it names |
 | The run on GitHub fails at *look* | is the server on, and port 22 open? A new server needs a new `SERVER` secret |
 | "a change which this version does not know" | a file in `migrations/sql` that already ran was deleted. Put it back; undo things with a new file |
-| A lost password | `desk person NAME`, with the name they sign in with, makes a new one. An admin cannot do it on the site: it would open that person's conversations. Removing someone and adding them again makes a new person, who needs a new invitation |
+| A lost password | an admin presses **Reset password** on the page Admin and sends them the link, or on the server: `desk person NAME` |
+| A lost phone with two-step sign-in | a spare code; without one, `desk two-step-off NAME` on the server |
 | Lost or damaged data | `desk restore FILE`. Files that end in `.locked` work too |
 | The run *watch* on GitHub is red | open it: the last line names what is wrong |
 | "Permission denied" or "unprotected private key" with `ssh` | copy the key file to `$HOME` as in step 3, and use that copy |

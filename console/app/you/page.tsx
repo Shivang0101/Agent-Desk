@@ -25,7 +25,7 @@ export default function You() {
       <Card title="Profile">
         {m && <Form key={m.display_name + m.timezone} submit="Save" busy={busy} onSave={(v) => run(async () => { await api("PATCH", "/v1/me", v); await me.reload(); })}
           fields={[{ name: "display_name", label: "Name", value: m.display_name }, { name: "timezone", label: "Time zone", value: m.timezone }]} />}
-        {choosePassword && !tour && <p><a href={`${loginUrl}/password`}>Change your password</a></p>}
+        {choosePassword && !tour && <p><a href={`${loginUrl}/password`}>Change your password</a> · <a href={`${loginUrl}/two-step`}>Two-step sign-in</a></p>}
       </Card>
       {m && <Memory on={m.memory_on} reload={me.reload} />}
       {m?.allowance && (

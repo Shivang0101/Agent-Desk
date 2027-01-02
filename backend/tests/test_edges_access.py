@@ -14,7 +14,15 @@ from app import documents, schedules
 from app.guard.web import html_to_text
 from app.text import timezone
 
-PUBLIC = {"/healthz", "/readyz", "/v1/webhooks/slack", "/mcp", "/guard/invitations/look"}
+PUBLIC = {
+    "/healthz",
+    "/readyz",
+    "/v1/webhooks/slack",
+    "/mcp",
+    "/guard/invitations/look",
+    "/guard/invitations/spend",
+}
+# The two under invitations need no sign-in: the long code in the link is the secret (test_company.py has their rules).
 
 
 def app_of(client):
@@ -249,6 +257,9 @@ async def test_every_address_needs_a_sign_in(world: World):
                 assert r.status_code in (200, 404, 422), (
                     path
                 )  # the game for visitors; test_practice.py has its rules
+                continue
+            if path == "/v1/practice/answers":
+                assert r.status_code == 200, path  # the published score, about a made-up company
                 continue
             assert r.status_code == 401, f"{method} {path}: {r.status_code}"
 

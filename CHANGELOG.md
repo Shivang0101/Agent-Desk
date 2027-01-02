@@ -1,5 +1,56 @@
 # What changed
 
+## 0.14
+
+**The front page, for someone who has two minutes**
+
+- Who built it, with links to the code, GitHub and LinkedIn. Set `AUTHOR_NAME`, `AUTHOR_GITHUB`, `AUTHOR_LINKEDIN` and `REPO_URL`
+  to your own, or to nothing, on your copy.
+- A video of under two minutes that shows the product and how it is built, and a drawing of the parts.
+- A page **Decisions**: why it is built this way, and what broke in the first long test. It shows the text of `docs/decisions.md`;
+  after a change there, run `python docs/collect.py`.
+
+**Nothing made up about a page that did not open**
+
+- Asked to open a page that it could not, an agent wrote what the page "said" and saved it. Now the program notes which address
+  was not opened. While it is not: nothing is saved that says more than the person wrote, an answer that quotes words from nowhere
+  is not shown, and every other answer says which address was not opened. No AI is asked about this.
+- An answer that did name a page could still say that it named none, because some models write a narrow space in "page 1". Fixed,
+  also for marks that are taken out of messages to customers.
+
+**A score with a real AI**
+
+- `desk score` on the server asks the eight agents a fixed set of questions about a made-up company, with the AI that the server
+  has. The page **About** then shows how many were answered rightly, which AI answered, and every answer, the wrong ones first.
+  Where the command never ran, the page says that it was not measured.
+
+**Safer sign-in, on the small server**
+
+- **Two-step sign-in**, for whoever turns it on (page **You**): a code from an authenticator app after the password, and ten
+  spare codes. `desk two-step-off NAME` for somebody who lost both.
+- **Reset password** on the page **Admin**: a link that lets a person choose a new one. Admins can make it for members, owners
+  for anyone; for somebody who approves payments, only an owner who does too. The person is told, the history keeps it, and a
+  second step of theirs is still asked. Whoever holds the link can set the password, so it goes to that person only.
+- **The down alert is on** as soon as the server is connected to GitHub. Set the variable `WATCH` to `off` to stop it.
+
+## 0.13.1
+
+What the first day with a real AI showed. All eight agents were tried on the live site, with a made-up shop.
+
+**Repaired**
+
+- **A new check could not be saved** unless one chose a tool that the agent has to use and one that it must not. And "2,500" in the words that have to be in an answer became "2" and "500".
+- **The checker warned about things that were right.** It now gets the passages of your documents that fit, the discounts that were approved, and the name of the person whom the agent calls "me".
+  It says "wrong" only when one of these says something else.
+- **The checker often had no answer**, because a silent model used up all its time. Now the next one is asked while there is time.
+- **Less waiting when a model says nothing.** Gemini gets 20 seconds to begin instead of 40, and rests longer afterwards. An answer that is being written may take as long as it needs.
+- **Marks such as [Price list, page 1] stay out of messages to customers**, who do not know your documents.
+- An agent that had nothing to say to a colleague answered with a sign that only the program understands.
+- Looking up something without a word in it, such as "?!", ended with an error.
+- Buttons no longer break into two lines, the menu has a slim scroll bar, and the page Admin has its gap back.
+
+**To update:** merge to `main`; the server follows by itself. The database does not change.
+
 ## 0.13
 
 A wrong answer happens once, and everybody can see how all of this was tested.

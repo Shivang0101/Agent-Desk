@@ -7,7 +7,7 @@ import { api, useAction, when, type Row } from "@/lib/api";
 import { TOOLS } from "@/lib/tools";
 
 /** "12 May, by post" -> ["12 May", "by post"] */
-const parts = (text?: string) => (text ?? "").split(",").map((t) => t.trim()).filter(Boolean);
+const parts = (text?: string) => (text ?? "").split(/,(?!\d)/).map((t) => t.trim()).filter(Boolean);
 
 /** What a check asks and what makes an answer right. `answer`: a wrong one, that the person may show with it. */
 export function CheckForm({ start, answer, tools, submit, busy, onSave }: { start?: Row; answer?: string; tools?: string[]; submit: string; busy: boolean; onSave: (c: Row) => Promise<unknown> }) {
@@ -21,7 +21,7 @@ export function CheckForm({ start, answer, tools, submit, busy, onSave }: { star
       fields={[
         { name: "question", label: "Question", type: "textarea", max: 4000, value: start?.question, hint: "It is asked alone, without the messages before it. Write in what one has to know, and take out what others should not read." },
         { name: "right_answer", label: "What a right answer says", type: "textarea", max: 4000, optional: true, value: start?.right_answer, hint: "In your own words. A second AI compares the meaning." },
-        { name: "must_say", label: "Words that have to be in it", optional: true, max: 1000, value: start?.must_say?.join(", "), hint: "With commas between them. These are looked up without an AI, so they are the surest." },
+        { name: "must_say", label: "Words that have to be in it", optional: true, max: 1000, value: start?.must_say?.join(", "), hint: "With a comma and a space between them. These are looked up without an AI, so they are the surest." },
         { name: "must_not_say", label: "Words that must not be in it", optional: true, max: 1000, value: start?.must_not_say?.join(", ") },
         ...(tools ? [
           { name: "must_use", label: "It has to", options: pick, value: start?.must_use ?? "" },

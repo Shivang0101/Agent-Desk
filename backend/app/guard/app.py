@@ -453,6 +453,35 @@ async def look_at_invitation(b: LookIn, g: G) -> dict[str, str]:
         return await people.look(tx, b.code)
 
 
+@arriving.post("/invitations/spend")
+async def spend_password_link(b: LookIn, g: G) -> dict[str, bool]:
+    """A password link is used up when the new password is saved. The code in it is the secret."""
+    async with g.db.system() as tx:
+        await people.password_chosen(tx, b.code)
+    return {"ok": True}
+
+
+@router.post("/members/{member_id}/password-link", status_code=201)
+async def password_link(member_id: UUID, g: G, who: Admin) -> dict[str, str]:
+    async with (
+        g.db.system() as tx
+    ):  # a password opens every workspace of that sign-in, so this looks at all of them
+        elsewhere = await tx.value(
+            "SELECT 1 FROM members m JOIN members o ON o.subject = m.subject AND o.id <> m.id AND o.status = 'active' "
+            "WHERE m.id = :m AND m.tenant_id = :t",
+            m=member_id,
+            t=who.tenant_id,
+        )
+    if elsewhere:
+        raise HTTPException(
+            409,
+            "this sign-in also belongs to another workspace, so only whoever runs the server can reset it",
+        )
+    async with g.db.tenant(who.tenant_id) as tx:
+        code = await people.password_link(tx, who, member_id)
+    return {"link": f"{g.st.console_url.rstrip('/')}/join#{code}"}
+
+
 @router.post("/members/list", status_code=201)
 async def add_many(b: ListIn, g: G, who: Admin) -> dict[str, Any]:
     """A whole list of people at once, as pasted from a spreadsheet. All of them or, if one line is wrong, nobody."""

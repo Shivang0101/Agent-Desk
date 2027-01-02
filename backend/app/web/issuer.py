@@ -14,7 +14,7 @@ import secrets
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Annotated, Any, Protocol
+from typing import Annotated, Any, Protocol, runtime_checkable
 from urllib.parse import urlencode
 
 import jwt
@@ -96,8 +96,24 @@ class Newcomers(Protocol):
         self, request: Request, code: str, username: str, password: str
     ) -> tuple[Person | None, str]: ...
     async def change(self, request: Request, old: str, new: str) -> tuple[Person | None, str]: ...
+    async def reset(
+        self, request: Request, code: str, who: dict[str, str], password: str, number: str
+    ) -> tuple[Person | None, str]: ...
     def choose_page(self, hidden: str, problem: str, who: dict[str, str] | None, username: str) -> str: ...
     def change_page(self, person: Person | None, problem: str, done: bool) -> str: ...
+
+
+@runtime_checkable
+class TwoSteps(Protocol):
+    """A door where a person can ask for a second step: a code after the password."""
+
+    def waits_for(self, person: Person) -> str:
+        """For someone with a second step: what the page that asks for the code has to send back. Else nothing."""
+
+    async def second(self, request: Request, pending: str, number: str) -> tuple[Person | None, str]: ...
+    def number_page(self, hidden: str, pending: str, problem: str) -> str: ...
+    async def second_step(self, person: Person | None, form: dict[str, str], request: Request) -> tuple[str, bool]:
+        """The page that turns the second step on and off, and whether the sign-in has to be remembered anew."""
 
 
 APPROVALS = (
@@ -115,6 +131,7 @@ def create_app(
     newcomers: Newcomers | None = None,
 ) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    steps = door if isinstance(door, TwoSteps) else None
     console = console_url.rstrip("/")
     app.add_middleware(CORSMiddleware, allow_origins=[console], allow_methods=["*"], allow_headers=["*"])
     codes: dict[str, dict[str, Any]] = {}
@@ -185,6 +202,8 @@ def create_app(
         request: Request,
         username: Annotated[str, Form()] = "",
         password: Annotated[str, Form()] = "",
+        pending: Annotated[str, Form()] = "",  # the password was right, and a code is asked
+        number: Annotated[str, Form()] = "",
     ) -> Response:
         check(client_id, redirect_uri)
         q = {
@@ -193,12 +212,32 @@ def create_app(
             "state": state,
             "code_challenge": code_challenge,
         }
-        person, problem = await door.enter(request, username, password)
-        if person is None:
-            return form(q, problem, 401 if problem else 200)
+        if pending and steps:
+            person, problem = await steps.second(request, pending, number)
+            if person is None:
+                return shown(steps.number_page(hide(q), pending, problem), 401)
+        else:
+            person, problem = await door.enter(request, username, password)
+            if person is None:
+                return form(q, problem, 401 if problem else 200)
+            if steps and (waiting := steps.waits_for(person)):
+                return shown(steps.number_page(hide(q), waiting, ""))
         response = back(person, q)
         door.remember(response, person)
         return response
+
+    if steps:
+
+        async def two_step(request: Request) -> Response:
+            person = door.known(request)  # the cookie is SameSite=lax, so another site cannot send this for them
+            sent = dict(await request.form()) if request.method == "POST" else {}
+            page, anew = await steps.second_step(person, {k: str(v) for k, v in sent.items()}, request)
+            response = shown(page, 200 if person else 401)
+            if anew and person:
+                door.remember(response, person)
+            return response
+
+        app.add_api_route("/two-step", two_step, methods=["GET", "POST"])
 
     if newcomers:
 
@@ -213,6 +252,7 @@ def create_app(
             username: Annotated[str, Form()] = "",
             password: Annotated[str, Form()] = "",
             again: Annotated[str, Form()] = "",
+            number: Annotated[str, Form()] = "",
         ) -> Response:
             """From the invitation link: first the empty form, then the same with a name and a password."""
             check(client_id, redirect_uri)
@@ -230,6 +270,8 @@ def create_app(
             person = None
             if password != again:
                 problem = "The two passwords are not the same."
+            elif who.get("resets"):
+                person, problem = await newcomers.reset(request, invitation, who, password, number)
             else:
                 person, problem = await newcomers.choose(request, invitation, username, password)
             if person is None:

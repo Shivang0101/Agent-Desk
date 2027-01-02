@@ -28,8 +28,14 @@ Postgres enforces it for the api, so a forgotten check in the code shows nothing
 - **Someone with a step in your job:** the plan and the results of the steps, not the chat it came from.
 - **Whoever runs the server** can read its database and its backups. No setting changes that. Say so to the people who use it.
 
-No admin can put another login on someone's name or give them a new password, because that would open their conversations. Someone who
-forgets a password gets a new one from the person who runs the server. `backend/tests/test_company.py` opens every address as a manager, a
+No admin can put another login on someone's name. On the small server an admin can make a **password link** for somebody who forgot
+theirs, and whoever opens that link chooses the password. So an admin who kept the link could sign in as them. That is a trade, and it is
+bounded: admins make links for members only, owners for anyone, and for somebody who approves payments only an owner who does too; a
+sign-in that also belongs to another workspace cannot be reset on the website at all; the person is told in their inbox and the history
+names who made the link; their old password stops working, so they notice; and a person with two-step sign-in is safe, because the link
+asks for their code. Turn two-step sign-in on if your chats have to stay yours even from an admin who is not honest.
+
+`backend/tests/test_company.py` opens every address as a manager, a
 stand-in, an admin and an owner, and asks the database directly, and looks for a colleague's words. `test_rooms.py` does the same for rooms: it gives a person private notes, chats, lists and leave, lets them call each agent in a room, and
 looks for those words in all that the AI was sent and in all that the others can open.
 
@@ -131,8 +137,10 @@ again and looks for anything that does not belong there.
   makes one of 98 random bits. Only scrypt hashes are kept. One name can be tried 8 times from one address and then 3 times a minute, and from
   all addresses together 30 times and then 10 a minute, so someone who keeps guessing at a name can make that person wait. One address gets 240 a
   minute, so that an office can come in at nine. A new password ends the sign-ins made with the old one. A token lasts up to an hour more.
+  **Two-step sign-in** (page *You*) adds the six digits of an authenticator app (RFC 6238), each accepted once, five tries and then
+  five a minute; ten spare codes are kept as hashes. The app's key is in the sign-in service's own volume, and in the backups.
 - **Weaker than AWS:** the key that locks saved app keys is in a file on the server, not in KMS. Whoever becomes administrator there has
-  everything. There is no second factor. Use it for a demo with practice money and test keys, not for a real company's bank account.
+  everything. A second factor is each person's choice, not required. Use it for a demo with practice money and test keys, not for a real company's bank account.
 - **Copies of backups** elsewhere are locked with `MASTER_KEY`, and the address for them can only add files. Someone who takes over the server
   can read what is on it, but not remove the copies.
 - **Web search:** the words of a query go to Tavily. After an agent has read private data, a search asks a person first, like any other site.

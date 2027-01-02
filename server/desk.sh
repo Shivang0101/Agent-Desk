@@ -10,10 +10,12 @@ usage() {
 Usage: desk COMMAND
   status                    which version runs, and whether everything answers
   check                     ask each AI model one tiny question
+  score                     ask the agents a fixed set of questions with the real AI, and show the result on the page About
   key NAME                  enter or change a key, for example: desk key GROQ_API_KEY
                             TAVILY_API_KEY lets agents search the web, BACKUP_URL sends each night's backup to another place
   person NAME               add someone who can sign in, or give them a new password
   remove-person NAME
+  two-step-off NAME         for someone who lost their phone and their spare codes
   people
   workspace COMPANY NAME    make a workspace, and print the link that makes you its owner
   logs [PART]               follow the logs; stop with Ctrl+C
@@ -275,9 +277,11 @@ shift || true
 case $command in
   status) status ;;
   check) compose exec -T worker python -m app.cli check-ai ;;
+  score) compose run --rm migrate python -m app.cli score ;;
   key) key "${1:-?}" ;;
   person) compose exec -T sign-in python -m app.signin add "${1:?a name}" ;;
   remove-person) compose exec -T sign-in python -m app.signin remove "${1:?a name}" ;;
+  two-step-off) compose exec -T sign-in python -m app.signin two-step-off "${1:?a name}" ;;
   people) compose exec -T sign-in python -m app.signin people ;;
   workspace) compose run --rm migrate python -m app.cli create-workspace "${1:?the company}" "${2:?your name}" --examples ;;
   logs) compose logs --follow --tail 100 "$@" ;;

@@ -68,7 +68,7 @@ ROBBERY_MODEL=groq:openai/gpt-oss-120b
 ROBBERY_SPARE_MODELS=groq:openai/gpt-oss-20b
 ROBBERY_GAME=true
 APP_NAME=Agent Desk
-# Shown to visitors as "Read the code". Leave it empty while the repository is private
+# Shown to visitors as "Read the code". Empty: the repository that this came from
 REPO_URL=
 T
   chown "$user:$user" "$env"

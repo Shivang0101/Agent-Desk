@@ -1,6 +1,6 @@
 # Looks at the server every two hours, and turns red when something is wrong. GitHub then sends an email to the person who
-# last changed this schedule. Off until the repository has a variable WATCH with the value on: Settings, Secrets and
-# variables, Actions, Variables. In a private repository it uses about 370 of the 2000 free minutes a month.
+# last changed this schedule. On when the secret SERVER is set; a repository variable WATCH with the value off stops it (Settings,
+# Secrets and variables, Actions, Variables). In a private repository it uses about 370 of the 2000 free minutes a month.
 name: watch
 
 on:
@@ -11,7 +11,7 @@ permissions: {}
 
 jobs:
   look:
-    if: vars.WATCH == 'on' || github.event_name == 'workflow_dispatch'
+    if: vars.WATCH != 'off' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
