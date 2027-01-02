@@ -11,6 +11,7 @@ import { Guide } from "./guide";
 import { Welcome } from "./welcome";
 
 const PUBLIC = ["/signin", "/join", "/pay/", "/rob", "/tour"];
+const READING = ["/about", "/decisions"];
 
 /** The side menu around every page, except sign-in, invitations and the customer's payment page. On a public site
  * someone who has not signed in sees at the first address what this is, and not a password box. */
@@ -22,7 +23,7 @@ export function Shell({ children }: { children: ReactNode }) {
   useEffect(() => { setVisitor(!token("everyday")); setTour(touring()); }, []);
   if (PUBLIC.some((p) => path.startsWith(p))) return <>{children}</>;
   if (welcome && path === "/" && visitor !== false && !tour) return visitor ? <Welcome /> : null;
-  if (path === "/about" && visitor !== false && !tour) return visitor ? <>{children}</> : null; // anyone may read it
+  if (READING.includes(path) && visitor !== false && !tour) return visitor ? <>{children}</> : null; // anyone may read these
   return (
     <div className="shell">
       <Menu path={path} tour={Boolean(tour)} />
@@ -108,6 +109,7 @@ function Menu({ path, tour }: { path: string; tour: boolean }) {
       {admin && games.data?.crash && item("/crash", "Kill it live")}
       {item("/you", "You")}
       {item("/about", "About")}
+      {item("/decisions", "Decisions")}
       <div className="spacer" />
       {me.data?.workspace.status === "stopped" && <p className="warning">All agents are stopped.</p>}
       {me.error && <p className="error">{me.error}</p>}

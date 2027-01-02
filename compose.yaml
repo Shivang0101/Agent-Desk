@@ -146,6 +146,10 @@ services:
       OIDC_APPROVALS_CLIENT_ID: approvals
       API_URL: http://api:8000 # on AWS the load balancer does this routing, not the console
       GUARD_URL: http://guard:8000
+      REPO_URL: ${REPO_URL:-}
+      AUTHOR_NAME: ${AUTHOR_NAME:-}
+      AUTHOR_GITHUB: ${AUTHOR_GITHUB:-}
+      AUTHOR_LINKEDIN: ${AUTHOR_LINKEDIN:-}
 
 volumes:
   database:

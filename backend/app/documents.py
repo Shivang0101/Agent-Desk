@@ -205,7 +205,7 @@ async def find(tx: Tx, question: str, vec: tuple[str, str] | None = None, most: 
     by_word = await tx.all(
         f"{cols}, ts_rank(p.search, q.q, 1) AS score FROM document_pieces p JOIN documents d ON d.id = p.document_id, "
         "(SELECT to_tsquery('english', :q) AS q) q WHERE p.search @@ q.q ORDER BY score DESC, p.document_id, p.seq LIMIT :n",
-        q=" | ".join(f"'{w}'" for w in asked) or "''",
+        q=" | ".join(f"'{w}'" for w in asked),
         n=most,
     )
     by_meaning = (
@@ -235,6 +235,19 @@ def _shown(r: Row) -> str:
     # No line of the text itself may look like one of our own headings, or a document could name another as its source.
     text = re.sub(r"(?m)^#+", "", r["content"])
     return f"### {mark(r)}{' ' + SAFE_NAME.sub(' ', r['heading']) if r['heading'] else ''}\n{text}"
+
+
+async def passages(tx: Tx, text: str, most: int = 6, chars: int = 4500) -> str:
+    """What the documents say about the things in a text, for the one who checks it. By words only: nobody waits for an embedding."""
+    return "\n\n".join(_shown(r) for r in (await find(tx, text[:1500]))[:most])[:chars]
+
+
+_MARK = re.compile(r"[ \t]*\[[^\[\]\n]{1,160}, page \d{1,4}\]")
+
+
+def without_marks(text: str) -> str:
+    """For somebody outside, who does not know our documents: [Price list 2027, page 1] would only puzzle them."""
+    return _MARK.sub("", text)
 
 
 async def for_agent(tx: Tx, question: str, vec: tuple[str, str] | None) -> str:

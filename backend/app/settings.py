@@ -98,8 +98,8 @@ class Settings(BaseSettings):
         "nvidia:nvidia/nemotron-3-ultra-550b-a55b, nvidia:z-ai/glm-5.3-flash"
     )
     # Smaller jobs. When none of these can answer, the models for the main job are used.
-    model_fast: str = "anthropic:claude-haiku-5-5, openai:gpt-6-luna"
-    model_review: str = "anthropic:claude-haiku-5-5, openai:gpt-6-luna"
+    model_fast: str = "anthropic:claude-haiku-5-5, openai:gpt-6-luna, gemini:gemini-3.5-flash-lite"
+    model_review: str = "anthropic:claude-haiku-5-5, openai:gpt-6-luna, gemini:gemini-3.5-flash-lite"
     # Finds memories by meaning. The first one with a key is used; without any, words are compared. "none" switches it off.
     embedding_model: str = "gemini:gemini-embedding-2, openai:text-embedding-3-small"
     model_timeout_s: int = 300
