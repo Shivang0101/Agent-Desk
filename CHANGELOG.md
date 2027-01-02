@@ -36,8 +36,9 @@
 **Gmail, Google Drive and Calendar, to read and draft**
 
 - Three apps on the page **Connections**, through Google's own MCP servers. Agents read mail, files and events, write mail
-  drafts and new files after your yes, and can send, share, change and delete nothing. They need an app of your own at Google:
-  [docs/google.md](docs/google.md). Tested against a stand-in, not yet against Google.
+  drafts and new files, and can send, share, change and delete nothing. A draft asks you first, unless the agent's second model
+  finds it clearly asked for. They need an app of your own at Google: [docs/google.md](docs/google.md). Tested against a
+  stand-in, not yet against Google.
 
 ## 0.13.1
 
