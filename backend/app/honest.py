@@ -78,39 +78,48 @@ class Seen:
 
 
 async def look(tx: Tx, sess: Row) -> Seen:
+    # First only this request, which is small: almost all of them name no address and fail to open none.
+    now = await tx.all(
+        "SELECT type, payload FROM events WHERE session_id = :s AND seq > coalesce((SELECT max(seq) FROM events WHERE session_id = :s "
+        "AND type IN ('delivered', 'stopped')), 0) AND (type IN ('user_message', 'agent_message') OR (type = 'tool_result' "
+        "AND payload->>'name' = 'web_fetch' AND payload->>'is_error' = 'true') OR (type = 'tool_call' AND payload->>'name' = 'web_fetch')) ORDER BY seq",
+        s=sess["id"],
+    )
+    asked: dict[str, str] = {}
+    urls: dict[str, dict[str, str]] = {}
+    failed: dict[str, str] = {}
+    for e in now:
+        p = e["payload"]
+        if e["type"] == "tool_call":
+            urls[p["call_id"]] = addresses(str(p["args"].get("url", "")))
+        elif e["type"] == "tool_result":
+            failed.update(urls.get(p["call_id"], {}))
+        else:
+            asked.update(addresses(str(p.get("text", ""))))
+    if not asked and not failed:
+        return Seen(unopened=[], read="")
+    # Then everything that was read in this work, also by an agent that was asked for a part of it.
     events = await tx.all(
-        "SELECT e.session_id, e.seq, e.type, e.payload FROM events e JOIN sessions s ON s.id = e.session_id WHERE s.chain_id = :c "
-        "AND e.type IN ('user_message', 'agent_message', 'note', 'tool_call', 'tool_result', 'delivered', 'stopped') ORDER BY e.created_at, e.seq",
+        "SELECT e.session_id, e.type, e.payload FROM events e JOIN sessions s ON s.id = e.session_id WHERE s.chain_id = :c "
+        "AND e.type IN ('user_message', 'agent_message', 'note', 'tool_call', 'tool_result') ORDER BY e.created_at, e.seq",
         c=sess["chain_id"],
     )
-    mine = [e for e in events if e["session_id"] == sess["id"]]
-    since = max((e["seq"] for e in mine if e["type"] in ("delivered", "stopped")), default=0)
-    now = [e for e in mine if e["seq"] > since]
-    asked: dict[str, str] = {}
-    for e in now:
-        if e["type"] in ("user_message", "agent_message"):
-            asked.update(addresses(str(e["payload"].get("text", ""))))
     calls = {(e["session_id"], e["payload"]["call_id"]): e["payload"] for e in events if e["type"] == "tool_call"}
     opened: set[str] = set()
     apps: set[str] = set()
-    failed: dict[str, str] = {}
     read: list[str] = []
     for e in events:
         p = e["payload"]
         if e["type"] in ("user_message", "agent_message", "note"):
             read.append(str(p.get("text", "")))
-        if e["type"] != "tool_result":
-            continue
-        call = calls.get((e["session_id"], p.get("call_id")))
-        name = str(p.get("name", ""))
-        url = addresses(str(call["args"].get("url", ""))) if call and name == "web_fetch" else {}
-        if p.get("is_error"):
-            if e["session_id"] == sess["id"] and e["seq"] > since:
-                failed.update(url)
+        if e["type"] != "tool_result" or p.get("is_error"):
             continue
         read.append(str(p.get("content", "")))
-        opened.update(url)
-        if name.startswith("mcp_"):
+        call = calls.get((e["session_id"], p.get("call_id")))
+        name = str(p.get("name", ""))
+        if call and name == "web_fetch":
+            opened.update(addresses(str(call["args"].get("url", ""))))
+        elif name.startswith("mcp_"):
             apps.add(name.split("_")[1])
     unopened = [
         shown
