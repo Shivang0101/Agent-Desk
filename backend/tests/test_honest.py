@@ -27,7 +27,7 @@ async def people(world: World):
 
 
 def rows(world: World):
-    return world.rows("SELECT data FROM list_items")
+    return world.rows("SELECT data FROM list_rows")
 
 
 async def test_quotes_from_a_page_that_was_not_opened_are_neither_saved_nor_shown(world: World):
