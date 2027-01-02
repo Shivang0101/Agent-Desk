@@ -10,6 +10,14 @@
 - A page **Decisions**: why it is built this way, and what broke in the first long test. It shows the text of `docs/decisions.md`;
   after a change there, run `python docs/collect.py`.
 
+**Nothing made up about a page that did not open**
+
+- Asked to open a page that it could not, an agent wrote what the page "said" and saved it. Now the program notes which address
+  was not opened. While it is not: nothing is saved that says more than the person wrote, an answer that quotes words from nowhere
+  is not shown, and every other answer says which address was not opened. No AI is asked about this.
+- An answer that did name a page could still say that it named none, because some models write a narrow space in "page 1". Fixed,
+  also for marks that are taken out of messages to customers.
+
 ## 0.13.1
 
 What the first day with a real AI showed. All eight agents were tried on the live site, with a made-up shop.

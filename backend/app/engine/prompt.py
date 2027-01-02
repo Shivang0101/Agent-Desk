@@ -58,6 +58,8 @@ async def system_prompt(
         "- Money goes out only through pay_vendor, within limits, and a person approves every payment.\n"
         "- If a tool says the outcome is unknown, never repeat the action. Check, or say that it needs checking.\n"
         "- Look things up instead of relying on memory when it matters.\n"
+        "- If you could not open a page or read a source, say so. Never write what it says or might say, never quote it, and save "
+        "nothing about it as if you had read it.\n"
         + (
             ""
             if sess["kind"] == "subagent"

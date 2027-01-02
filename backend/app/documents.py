@@ -25,7 +25,7 @@ from app.db import Db, Row, Tx, notify
 from app.memory import vector, words
 from app.models.types import Models
 from app.safety.injection import wrap_untrusted
-from app.text import clean
+from app.text import clean, usual
 
 log = logging.getLogger(__name__)
 KINDS = {"policy": "policy", "prices": "price list", "guide": "guide", "other": "document"}
@@ -242,7 +242,9 @@ async def passages(tx: Tx, text: str, most: int = 6, chars: int = 4500) -> str:
     return "\n\n".join(_shown(r) for r in (await find(tx, text[:1500]))[:most])[:chars]
 
 
-_MARK = re.compile(r"[ \t]*\[[^\[\]\n]{1,160}, page \d{1,4}\]")
+_MARK = re.compile(
+    r"[^\S\n]*[\[\u3010\uff3b][^\[\]\u3010\u3011\uff3b\uff3d\n]{1,160},[^\S\n]*page[^\S\n]+\d{1,4}[\]\u3011\uff3d]"
+)
 
 
 def without_marks(text: str) -> str:
@@ -302,7 +304,12 @@ async def page_for_agent(tx: Tx, title: str, page: int) -> tuple[str, bool]:
 
 # ------------------------------------------------------------------ where an answer comes from
 _GIVEN = re.compile(r"(?m)^### \[([^\[\]\n]+), page (\d+)\]")
-_NAMED = re.compile(r"\[([^\[\]\n]{1,130}), page (\d{1,4})\]")
+_NAMED = re.compile(r"\[([^\[\]\n]{1,130}?), *(?:page|p\.) *(\d{1,4})\]", re.IGNORECASE)
+
+
+def _same(text: str) -> str:
+    """For comparing a title and a page number with what an answer says: without stress marks and look-alike characters."""
+    return re.sub(r"[*_`]", "", usual(text)).lower()
 
 
 async def sources(tx: Tx, chain_id: UUID, text: str) -> dict[str, Any] | None:
@@ -313,20 +320,22 @@ async def sources(tx: Tx, chain_id: UUID, text: str) -> dict[str, Any] | None:
         "AND e.payload->>'name' IN ('search_documents', 'read_document') ORDER BY e.created_at DESC LIMIT 60",
         c=chain_id,
     )
-    given = {(t.lower(), int(p)): t for r in results for t, p in _GIVEN.findall(r["c"] or "")}
-    low = text.lower()
-    named = {k: t for k, t in given.items() if re.search(re.escape(f"{k[0]}, page {k[1]}") + r"(?!\d)", low)}
-    unread = {(t.lower(), int(p)): t for t, p in _NAMED.findall(text) if (t.lower(), int(p)) not in given}
+    given = {(_same(t), int(p)): t for r in results for t, p in _GIVEN.findall(r["c"] or "")}
+    said = _same(text)
+    named = {
+        k: t for k, t in given.items() if re.search(re.escape(k[0]) + rf",? *(?:page|p\.) *{k[1]}(?!\d)", said)
+    }
+    unread = {(_same(t), int(p)): t for t, p in _NAMED.findall(usual(text)) if (_same(t), int(p)) not in given}
     if not given and not unread:
         return None
     ids = {
         r["title"].lower(): str(r["id"])
         for r in await tx.all(
-            "SELECT id, title FROM documents WHERE lower(title) = ANY(:t)", t=[k[0] for k in named]
+            "SELECT id, title FROM documents WHERE lower(title) = ANY(:t)", t=[t.lower() for t in named.values()]
         )
     }
     return {
-        "named": [{"title": t, "page": k[1], "id": ids.get(k[0])} for k, t in sorted(named.items())],
+        "named": [{"title": t, "page": k[1], "id": ids.get(t.lower())} for k, t in sorted(named.items())],
         "unread": [{"title": t, "page": k[1]} for k, t in sorted(unread.items())],
     }
 
