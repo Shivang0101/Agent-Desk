@@ -27,7 +27,9 @@ Google's guide: [Configure the Google Workspace MCP servers](https://developers.
 On the page **Connections** press **Gmail**, **Google Drive** or **Google Calendar**, and sign in at Google. Then add it to an
 agent in the agent's settings. An agent that has limits also needs the tools named there, for example `mcp_gmail_*`.
 
-Reading needs no yes. A draft and a new file each ask you first.
+Reading needs no yes. A draft or a new file asks you first. One exception: where an agent has *Let a second model check risky
+actions* on (it is on for a new agent), that model may let a clearly asked-for draft through without asking. Switch it off on the
+agent to be asked every time.
 
 ## What Google limits
 

@@ -54,7 +54,7 @@ async def connect(w: World, owner, agent, log: list[str], monkeypatch: pytest.Mo
 
 async def test_an_agent_can_read_and_draft_and_never_send(world: World, monkeypatch: pytest.MonkeyPatch):
     owner, log = await world.workspace(), []
-    agent = await world.agent(owner)
+    agent = await world.agent(owner, auto_review=False)  # no second model to let the draft through
     await connect(world, owner, agent, log, monkeypatch)
     world.models.script = [
         says("", ("mcp_gmail_search_threads", {"query": "order 31"})),
@@ -85,7 +85,7 @@ async def test_signing_in_asks_google_for_little(world: World, monkeypatch: pyte
     body = {"connector_key": "gmail", "label": "Gmail", "mcp_url": GMAIL.mcp_url, "auth_kind": "oauth"}
     r = await world.guard.post("/guard/connectors", headers=owner.approvals(), json=body)
     assert r.status_code == 400 and "not set up" in r.text, r.text
-    assert await world.rows("SELECT 1 FROM connector_installs") == []
+    assert await world.rows("SELECT 1 FROM connector_installs WHERE tenant_id = :t", t=owner.tenant_id) == []
 
     monkeypatch.setattr(world.svc.st, "google_client_id", "1-abc.apps.googleusercontent.com")
     monkeypatch.setattr(world.svc.st, "google_client_secret", SecretStr("not-a-real-secret"))
